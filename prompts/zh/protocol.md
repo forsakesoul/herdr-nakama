@@ -3,10 +3,10 @@
 ## 按需章节
 
 - 重读规则默认只含核心章节。需要下列章节时，用映射中的规则命令加 `--section <key>`（可逗号分隔，或重复给出）读取对应正文：
-- skill-arch：使用手动 Skill 或进行架构任务
+- skill-arch：使用 Skill（宿主自动发现或手动）或进行架构任务
 - multi：映射有多个 Worker 或多个 Advisor
 - team-change：收到 [TEAM_UPDATE]，或增减、替换角色
-- replay：WAITING 请求的对方已 idle/done 但仍无回报
+- replay：WAITING 请求的对方已 idle/done 但仍无回报，或收到 RESULT_REPLAY 而没有已保存的完整结果
 - cancel：用户要求取消，或收到 CANCEL_REQUEST
 - user-compact：用户要求压缩当前会话
 <!-- role:owner -->

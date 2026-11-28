@@ -3,10 +3,10 @@
 ## オンデマンドの章
 
 - 規則の再読込は既定でコア章だけを含みます。以下の章が必要なときは、マッピングの規則コマンドに `--section <key>`（カンマ区切り、または繰り返し指定）を付けて対応する本文を読んでください：
-- skill-arch：手動 Skill を使う、またはアーキテクチャタスク
+- skill-arch：Skill（ホストが自動検出したもの、または手動のもの）を使う、またはアーキテクチャタスク
 - multi：マッピングに Worker または Advisor が複数いる
 - team-change：[TEAM_UPDATE] を受け取った、またはロールを追加・削除・置き換えた
-- replay：WAITING のリクエストの相手が idle/done なのに報告がまだない
+- replay：WAITING のリクエストの相手が idle/done なのに報告がまだない、または RESULT_REPLAY を受け取ったが保存済みの完全な結果がない
 - cancel：ユーザーが取り消しを求めた、または CANCEL_REQUEST を受け取った
 - user-compact：ユーザーが現在のセッションの圧縮を求めた
 <!-- role:owner -->

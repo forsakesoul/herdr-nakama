@@ -138,8 +138,8 @@ h2::before{content:"";display:inline-block;width:20px;height:20px;margin-right:1
   <section id="crew-en">
     <div class="section-heading"><h2>The crew</h2><span>OWNER / WORKER / ADVISOR</span></div>
     <div class="crew">
-      <div class="card"><span class="role-index">01</span><h3>Owner · captain</h3><p>Investigates, freezes the handoff and accepts the result. Never writes project code.</p></div>
-      <div class="card"><span class="role-index">02</span><h3>Worker · crew at work</h3><p>One or more; each changes only the files assigned to it. Reports back when done, blocked or out of context.</p></div>
+      <div class="card"><span class="role-index">01</span><h3>Owner · captain</h3><p>Investigates, freezes the handoff and accepts the result. Writes project code only for trivial changes (a version number, plain doc wording) when nothing else is in flight.</p></div>
+      <div class="card"><span class="role-index">02</span><h3>Worker · crew at work</h3><p>One or more; each changes the rest of the code, only in the files assigned to it. Reports back when done, blocked or out of context.</p></div>
       <div class="card"><span class="role-index">03</span><h3>Advisor · navigator<span class="tag">optional</span></h3><p>Optional. Checks the plan and reviews the diff independently.</p></div>
     </div>
   </section>
@@ -201,8 +201,8 @@ nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
   <section id="crew-zh">
     <div class="section-heading"><h2>船员分工</h2><span>OWNER / WORKER / ADVISOR</span></div>
     <div class="crew">
-      <div class="card"><span class="role-index">01</span><h3>Owner · 船长</h3><p>调研、冻结交接包、验收结果，自己不改项目代码。</p></div>
-      <div class="card"><span class="role-index">02</span><h3>Worker · 动手的船员</h3><p>一个或多个；每人只修改分配给自己的文件。完成、受阻或上下文快用完时主动回报。</p></div>
+      <div class="card"><span class="role-index">01</span><h3>Owner · 船长</h3><p>调研、冻结交接包、验收结果。默认不写项目代码，仅在无在途工作时直写版本号、纯文档措辞等琐碎改动。</p></div>
+      <div class="card"><span class="role-index">02</span><h3>Worker · 动手的船员</h3><p>一个或多个；负责其余代码的修改，每人只修改分配给自己的文件。完成、受阻或上下文快用完时主动回报。</p></div>
       <div class="card"><span class="role-index">03</span><h3>Advisor · 航海士<span class="tag">可选</span></h3><p>可选。独立核验方案、审查 diff。</p></div>
     </div>
   </section>
@@ -264,8 +264,8 @@ nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
   <section id="crew-ja">
     <div class="section-heading"><h2>一味の役割</h2><span>OWNER / WORKER / ADVISOR</span></div>
     <div class="crew">
-      <div class="card"><span class="role-index">01</span><h3>Owner · 船長</h3><p>調査し、引き継ぎを確定し、結果を受け入れます。プロジェクトのコードは書きません。</p></div>
-      <div class="card"><span class="role-index">02</span><h3>Worker · 手を動かす船員</h3><p>コードを変更する存在（複数可）。各自、割り当てられたファイルだけを変更します。完了・ブロック・コンテキスト不足のときに報告します。</p></div>
+      <div class="card"><span class="role-index">01</span><h3>Owner · 船長</h3><p>調査し、引き継ぎを確定し、結果を受け入れます。進行中の作業がないときに限り、バージョン番号や純粋なドキュメントの文言といった些細な変更だけを直接書きます。</p></div>
+      <div class="card"><span class="role-index">02</span><h3>Worker · 手を動かす船員</h3><p>残りのコードを変更する存在（複数可）。各自、割り当てられたファイルだけを変更します。完了・ブロック・コンテキスト不足のときに報告します。</p></div>
       <div class="card"><span class="role-index">03</span><h3>Advisor · 航海士<span class="tag">任意</span></h3><p>任意。方針を検証し、diff を独立にレビューします。</p></div>
     </div>
   </section>

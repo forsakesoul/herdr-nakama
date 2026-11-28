@@ -3,10 +3,10 @@
 ## On-demand sections
 
 - A rules re-read includes only the core sections by default. For the sections below, run the rules command from the mapping with `--section <key>` (comma-separated, or repeated) to read the matching text:
-- skill-arch: using a manual Skill or an architecture task
+- skill-arch: using a Skill (host-discovered or manual) or an architecture task
 - multi: the mapping has several Workers or several Advisors
 - team-change: a [TEAM_UPDATE] arrives, or roles are added, removed or replaced
-- replay: the recipient of a WAITING request is idle/done but there is still no report
+- replay: the recipient of a WAITING request is idle/done but there is still no report, or a RESULT_REPLAY arrives with no saved complete result
 - cancel: the user asks to cancel, or a CANCEL_REQUEST arrives
 - user-compact: the user asks to compact the current session
 <!-- role:owner -->

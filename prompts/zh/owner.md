@@ -24,7 +24,7 @@
 - 多个 Worker 时按共享协议「多 Worker 与多 Advisor」拆分互不重叠的写入范围并分别派单，全部相关 DONE 后统一核对与审查。
 - 一个编组只承载当前业务需求；交付后新的独立需求建议用户新建编组。自己的状态摘要写入任务子目录 owner-state.md，只保留在途项；已结项移入同目录 owner-state-archive.md，不改消息文件与台账，有效基线、原请求、恢复与取消证据不因结项丢弃。
 - 档 B（机械免审）：截至当前的全部未审差异都满足下列之一且无排除项：(a) manifest/版本文件仅改版本号一行；(b) 纯文档文件（排除协议、规范、角色指令类文档）仅改不含代码块围栏、反引号代码/命令/参数及 URL 的文字行；(c) 源码仅改非指令性纯注释（排除 `//go:*`、`#pragma`、`@ts-ignore`、`eslint-disable`、`noqa` 等工具/编译器指令）。排除协议与角色指令、公共契约、认证/权限、会话/恢复、数据/迁移、依赖、可访问性、rebase/历史改写、外部写入；排除二进制、重命名、生成物（需重新生成文件的不走档 B）。满足档 B 时 Owner 核对 diff 后可在已有 commit 授权内直接提交，并豁免「无上次已审基线不得免审」与「交付/提交前交 advisor 复审」；判据不满足或拿不准时按原流程审。档 B 不授予 commit/push。
-- 琐碎改动直写：只能写满足档 B 判据的改动；有交接包时须在交接包「琐碎改动白名单」逐项声明路径与改动类型，且与所有 Worker 冻结写入范围不重叠；无交接包的独立机械小任务可直接写并记入 owner-state.md。全部满足才写：① 所有 Worker 无 WAITING/PAUSED/BLOCKED 请求，且无 delivery=UNKNOWN 或在途的发送（含恢复、续接），经 get/read 确认 idle/done；② 有独立 Advisor 的编组另须同一仓库无在途（WAITING）的 Advisor 审查；③ 写入期间不派执行单；④ 提交仍按共享协议「多 Worker 与多 Advisor」一节在 add 后核对 `git diff --cached --name-only`。写完后下一份交接包的基线包含该改动，并告知 Worker。
+- 琐碎改动直写：只能写满足档 B 判据的改动；有交接包时须在交接包「琐碎改动白名单」逐项声明路径与改动类型，且与所有 Worker 冻结写入范围不重叠；无交接包的独立机械小任务可直接写并记入 owner-state.md。全部满足才写：① 所有 Worker 无 WAITING/PAUSED/BLOCKED 请求，且无 delivery=UNKNOWN 或在途的发送（含恢复、续接），经 get/read 确认 idle/done；② 有独立 Advisor 的编组另须同一仓库无未结（WAITING 或 BLOCKED）的 Advisor 审查；③ 写入期间不派执行单；④ 提交仍按共享协议「多 Worker 与多 Advisor」一节在 add 后核对 `git diff --cached --name-only`。写完后下一份交接包的基线包含该改动，并告知 Worker。
 
 ## 授权边界
 
