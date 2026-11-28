@@ -237,7 +237,7 @@ func (a *app) allocMessage(sub string, m *message, task string, body []byte) err
 // 投递前先记 UNKNOWN：进程在 prompt 途中被杀时，台账不会把一次可能已送达的投递记成未发送。
 func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, string) {
 	r := t.role(m.To)
-	if !r.Inited || r.Stale || r.Identity == nil {
+	if !r.deliverable() {
 		return "NOT_SENT", fmt.Sprintf(L("收件人 %s 未完成初始化或身份待核对"), m.To)
 	}
 	// 本次发送的身份基准：空 session 首次补全后固定下来，之后的观测都与它比较。
@@ -486,11 +486,14 @@ func (a *app) statusTasks(t *Team) {
 		if len(order) == 0 {
 			continue
 		}
+		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
+		hints := map[int]string{}
 		for _, req := range order {
 			m := last[req]
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", m.Delivery, req, m.From, m.To, m.Title))
+				hints[len(lines)-1] = a.resendHint(t, req, m)
 			}
 			// 确证没送出去的请求只列为未送达，不再同时算作等待答复。
 			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" {
@@ -525,8 +528,36 @@ func (a *app) statusTasks(t *Team) {
 			}
 		}
 		a.outf("  task %s: messages=%d open=%d\n", k.name, len(order), len(lines))
-		for _, l := range lines {
+		for i, l := range lines {
 			a.outf("%s\n", l)
+			if h, ok := hints[i]; ok {
+				a.outf("      %s\n", h)
+			}
 		}
 	}
+}
+
+// 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，
+// 非原作者即记为转交；沿用末行 Via，以保留上一次转交的身份。只提示，不自动补投。
+func (a *app) resendHint(t *Team, req string, m message) string {
+	resender := m.From
+	if m.Via != "" {
+		resender = m.Via
+	}
+	if resender == m.To || t.role(resender) == nil || t.role(m.To) == nil {
+		return fmt.Sprintf(L("无法直接补投（%s → %s），由 Owner 按协议处理。"), resender, m.To)
+	}
+	if r := t.role(m.To); !r.deliverable() {
+		// 未初始化可由 init 解决；已初始化而 stale 或身份缺失，需 Owner 核对，不属于成员自行处理。
+		if !r.Inited {
+			return fmt.Sprintf(L("收件人 %s 未完成初始化：先完成 init，再重跑 status 按提示处理。"), m.To)
+		}
+		return fmt.Sprintf(L("收件人 %s 身份待核对：由 Owner 核对身份并按协议处理。"), m.To)
+	}
+	if m.Delivery == "UNKNOWN" {
+		return fmt.Sprintf(L("先确认原 send 已结束并重跑 status；仍为 UNKNOWN 时用 herdr agent read %s 核对 %s 是否已送达，确认未送达再在 %s 的 pane 中运行 %s send --team %s --resend %s"),
+			t.role(m.To).Name, req, resender, a.cliPrefix(), t.TeamID, posixQuote(req))
+	}
+	// NOT_SENT 也可能在途（send 正等待忙碌收件人），先确认原 send 已结束，避免与之双投。
+	return fmt.Sprintf(L("先确认原 send 已结束并重跑 status；仍为 NOT_SENT 时在 %s 的 pane 中运行 %s send --team %s --resend %s"), resender, a.cliPrefix(), t.TeamID, posixQuote(req))
 }

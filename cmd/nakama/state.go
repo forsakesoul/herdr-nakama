@@ -190,6 +190,9 @@ func keyInstance(key string) int {
 
 func (t *Team) role(key string) *Role { return t.Roles[key] }
 
+// deliverable 是投递前对成员的共同前置条件：已初始化、未 stale、身份已记录。投递与补投提示共用，避免条件分叉。
+func (r *Role) deliverable() bool { return r.Inited && !r.Stale && r.Identity != nil }
+
 func (t *Team) owner() *Role { return t.Roles[ownerKey] }
 
 func (t *Team) hasAdvisor() bool { return len(t.membersOf("advisor")) > 0 }
