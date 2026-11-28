@@ -725,7 +725,7 @@ func TestRebindSessionDriftSameTerminalConfirmed(t *testing.T) {
 	st := e.mustRun("status", "--team", id)
 	has(t, st, "task op_drift: messages=1 open=1", "未送达请求计入 open，补投提示不计入")
 	has(t, st, "NOT_SENT op_drift/W1-000 W1→O1", "列出未送达请求")
-	has(t, st, "补投：在 W1 的 pane 中运行", "提示补投者")
+	has(t, st, "先确认原 send 已结束并重跑 status；仍为 NOT_SENT 时在 W1 的 pane 中运行", "NOT_SENT 先确认在途结束再补投")
 	has(t, st, "--resend 'op_drift/W1-000'", "提示带引号的补投命令")
 	eq(t, e.count("agent", "prompt"), prompts, "status 不投递")
 	has(t, e.mustRun("send", "--team", id, "--resend", "op_drift/W1-000"), "delivery=SENT to=O1", "确认后可按原请求补投")

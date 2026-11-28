@@ -103,7 +103,7 @@ func TestSendRelayNoDeliverAndSync(t *testing.T) {
 	// 补投提示：经 A1 转交的 UNKNOWN 以末行转交者为补投者，先核对收件人实际是否送达。
 	e.mustFail("send", "--team", id, "--from", "A1", "--resend", "op_x/W1-000")
 	st := e.mustRun("status", "--team", id)
-	has(t, st, "先用 herdr agent read "+owner+" 核对 op_x/W1-000 是否已送达", "UNKNOWN 先核对再补投")
+	has(t, st, "先确认原 send 已结束并重跑 status；仍为 UNKNOWN 时用 herdr agent read "+owner+" 核对 op_x/W1-000 是否已送达", "UNKNOWN 先确认在途结束再核对")
 	has(t, st, "在 A1 的 pane 中运行", "转交者优先作为补投者")
 	has(t, st, "--resend 'op_x/W1-000'", "补投命令带引号的请求号")
 	hasNot(t, st, "在 W1 的 pane 中运行", "末行转交后不指向原作者")
@@ -610,4 +610,25 @@ func TestInitPinsSessionThatArrivesWithFirstPrompt(t *testing.T) {
 	e.rowSet(name, e.str("roles", "W1", "pane"), e.str("roles", "W1", "identity", "terminal_id"), "codex", "sess-other")
 	e.mustFail(send...)
 	e.mustFail("rules", "--team", id, "--from", "W1")
+}
+
+// 收件人在册但未初始化：status 不给可执行的补投命令，只提示先完成初始化。
+func TestStatusHintForUninitializedRecipient(t *testing.T) {
+	e, id, body := sendSetup(t, true)
+	t.Setenv("FAKE_WORKING_SUFFIX", "_execute")
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_y", "--to", "W1", "--title", "派单：y", "--file", body), "delivery=NOT_SENT", "W1 忙碌时未送达")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	e.stateSet(func(m map[string]any) { dig(m, "roles", "W1").(map[string]any)["inited"] = false })
+	st := e.mustRun("status", "--team", id)
+	has(t, st, "收件人 W1 未完成初始化：先完成 init", "提示先完成初始化")
+	hasNot(t, st, "--resend", "未初始化收件人不给补投命令")
+
+	// 已初始化但 stale：交 Owner 核对身份，同样不给补投命令。
+	e.stateSet(func(m map[string]any) {
+		r := dig(m, "roles", "W1").(map[string]any)
+		r["inited"], r["stale"] = true, true
+	})
+	st = e.mustRun("status", "--team", id)
+	has(t, st, "收件人 W1 身份待核对：由 Owner 核对身份", "stale 收件人交 Owner 核对")
+	hasNot(t, st, "--resend", "stale 收件人不给补投命令")
 }
