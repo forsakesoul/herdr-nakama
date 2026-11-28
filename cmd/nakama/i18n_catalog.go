@@ -408,4 +408,8 @@ var catalog = map[string][2]string{
 	"角色 %s 的 session 漂移伴随 terminal 或任务名变化，证据不足":                                 {"role %s: session drift accompanied by a terminal or task name change; evidence insufficient", "ロール %s：session の変化に terminal またはタスク名の変化が伴っており、根拠不足です"},
 	"锚点 session 漂移伴随 terminal 变化，证据不足":                                          {"anchor session drift accompanied by a terminal change; evidence insufficient", "アンカーの session 変化に terminal の変化が伴っており、根拠不足です"},
 	"编组 %s 有未完成的 rebind 计划；先重跑 rebind 对账，或 rebind --discard-pending 放弃后再 init。": {"team %s has an unfinished rebind plan; re-run rebind to reconcile, or abandon it with rebind --discard-pending before init.", "チーム %s に未完了の rebind 計画があります。rebind を再実行して照合するか、rebind --discard-pending で破棄してから init してください。"},
+
+	"补投：在 %s 的 pane 中运行 %s send --team %s --resend %s":                                       {"resend: in %s's pane run %s send --team %s --resend %s", "再送：%s の pane で %s send --team %s --resend %s を実行してください"},
+	"先用 herdr agent read %s 核对 %s 是否已送达；确认未送达再在 %s 的 pane 中运行 %s send --team %s --resend %s": {"first run herdr agent read %s to check whether %s was delivered; only if it was not, run in %s's pane: %s send --team %s --resend %s", "まず herdr agent read %s で %s が届いたか確認し、届いていないと確認できた場合のみ %s の pane で %s send --team %s --resend %s を実行してください"},
+	"无法直接补投（%s → %s），由 Owner 按协议处理。":                                                         {"cannot resend directly (%s → %s); the Owner handles it per protocol.", "直接再送できません（%s → %s）。プロトコルに従い Owner が対応します。"},
 }
