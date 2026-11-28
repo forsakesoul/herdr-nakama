@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <メンバーキー> --title <タイトル> --file <本文ファイル> [...]
-nakama rules --team <id> [--from <メンバーキー>]   # 本ロールのルールを読み直す（読み取りのみ）
+nakama rules --team <id> [--from <メンバーキー>] [--section <章>]   # 本ロールのルールを読み直す（読み取りのみ）。--section で指定したオンデマンドの章だけ取得
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

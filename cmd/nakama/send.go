@@ -29,6 +29,8 @@ type message struct {
 	Delivery string            `json:"delivery"` // NOT_SENT | SENT | UNKNOWN | SYNC（同步答复，不反向投递）
 	Note     string            `json:"note,omitempty"`
 	Via      string            `json:"via,omitempty"` // 转交者（通用转交）
+	// 指针区分：投递行一律带该字段（含 0），旧台账与非投递行没有。只采数据，不据此改变投递判定。
+	WaitMs *int64 `json:"wait_ms,omitempty"`
 }
 
 const ledgerName = "ledger.jsonl"
@@ -236,8 +238,13 @@ func (a *app) allocMessage(sub string, m *message, task string, body []byte) err
 // deliver 向在册收件人投递一次：只有 idle/done 才投递，working 有界等待一次；返回 delivery 与原因。
 // 投递前先记 UNKNOWN：进程在 prompt 途中被杀时，台账不会把一次可能已送达的投递记成未发送。
 func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, string) {
+	// 重投时 m 来自台账，旧值不得带出；耗时只计收件人状态等待，不含 agent prompt 本身。
+	m.WaitMs = nil
+	start := time.Now()
+	mark := func() { ms := time.Since(start).Milliseconds(); m.WaitMs = &ms }
 	r := t.role(m.To)
 	if !r.deliverable() {
+		mark()
 		return "NOT_SENT", fmt.Sprintf(L("收件人 %s 未完成初始化或身份待核对"), m.To)
 	}
 	// 本次发送的身份基准：空 session 首次补全后固定下来，之后的观测都与它比较。
@@ -269,16 +276,22 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	switch {
 	case msg != "":
+		mark()
 		return "NOT_SENT", msg
 	case st != "idle" && st != "done":
+		mark()
 		return "NOT_SENT", fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 	case a.interrupted():
+		mark()
 		return "NOT_SENT", "interrupted"
 	}
 	// 等待期间成员可能被移除或替换（send 不取锁）：投递前重读在册状态。只缩小窗口，重读与投递之间仍可能变更。
 	if cur, err := a.st.load(t.TeamID); err != nil || cur.role(m.To) == nil || cur.role(m.To).Name != r.Name || cur.role(m.To).Pane != r.Pane {
+		mark()
 		return "NOT_SENT", fmt.Sprintf(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
 	}
+	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
+	mark()
 	m.Delivery, m.Note = "UNKNOWN", "in-flight"
 	if a.appendLedger(sub, *m) != nil {
 		return "NOT_SENT", "ledger"

@@ -83,7 +83,7 @@ nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]
 nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]
-nakama rules --team <id> [--from <成员键>]
+nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -115,7 +115,7 @@ nakama update [--check] [--yes]
 
 新建的编组带一个任务目录 `<项目目录>/.nakama/<编组ID>/`，路径记录在状态里并写进各角色的初始化提示词。`.nakama/.gitignore` 的内容是 `*`，整个目录不出现在 `git status` 和 diff 中。
 
-- **用途**：成员之间的每条消息在这里各是一个文件。`nakama send` 首次使用时创建 `<task_id>/` 子目录，把每条消息写成 `<成员键>-<序号>.md`（如 `O1-000.md`、`W1-003.md`），开头是消息头和关联字段，其后是完整正文；另有 `ledger.jsonl` 记录每一次投递尝试。消息文件写入后不再修改。中途加入或替换的角色从这里读取最新交接。见“成员间消息”和[共享协议](../prompts/zh/protocol.md)。
+- **用途**：成员之间的每条消息在这里各是一个文件。`nakama send` 首次使用时创建 `<task_id>/` 子目录，把每条消息写成 `<成员键>-<序号>.md`（如 `O1-000.md`、`W1-003.md`），开头是消息头和关联字段，其后是完整正文；另有 `ledger.jsonl` 记录每一次投递尝试；投递行带 `wait_ms`（投递前等待收件人状态的毫秒数，不含 prompt 本身）。消息文件写入后不再修改。中途加入或替换的角色从这里读取最新交接。见“成员间消息”和[共享协议](../prompts/zh/protocol.md)。
 - **不自动清理**：任务完成不等于删除授权。Owner 交付时报告一次目录路径；只有你明确说可以删除，它才执行提示词里给出的清理命令。
 - **自己清理**：管理菜单的 `c`，或 `nakama clean`。不带选择参数时列出所有任务目录（文件数、大小、最后修改时间），在终端里输入编号选择并确认；`--team <id> --task <task_id>` 或 `--all` 直接选择，非交互环境需加 `--yes`。
 - **防误删**：只删除状态里记录的任务目录下的直接子目录，不跟随符号链接；该编组的 Worker 或 Advisor（含已停用实例）处于 working/blocked，或状态查不到时，默认拒绝，加 `--force` 才删。请求是否结清由 Owner 按协议判断，插件无法得知。
@@ -213,7 +213,7 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 
 `prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，运行时直接读取；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
 
-`protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。
+`protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。`<!-- section:<key> -->` 与 `<!-- /section -->` 之间的是按需章节：`rules` 默认输出不含它们，`rules --section <key>` 只输出所列章节，初始化 prompt 仍含全文；章节标记行从不输出。
 
 架构任务在已安装 `architecture` Skill（用户自定义，插件不提供）时按当前角色读取，未安装则按原交接契约继续并注明缺口。插件不自动安装 Skill、不改变角色分工或派生团队。模板变更不会刷新已有角色上下文；未完成初始化的旧组仍受原协议 hash 漂移检查保护，不清除状态绕过。
 

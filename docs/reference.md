@@ -83,7 +83,7 @@ nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <member key>]
 nakama send --team <id> --resend <req> [--to <member key>] [--from <member key>]
-nakama rules --team <id> [--from <member key>]
+nakama rules --team <id> [--from <member key>] [--section <key>[,<key>]]
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -115,7 +115,7 @@ After a team is initialized you can add, remove or replace Workers / Advisors, i
 
 A newly created team has a task directory `<project dir>/.nakama/<team id>/`; its path is recorded in the state and written into every role's init prompt. `.nakama/.gitignore` contains `*`, so the whole directory stays out of `git status` and diffs.
 
-- **Purpose**: every message between members is one file here. `nakama send` creates the `<task_id>/` subdirectory on first use and writes each message as `<member key>-<sequence>.md` (for example `O1-000.md`, `W1-003.md`) — the message header and correlation fields first, then the full body — plus a `ledger.jsonl` that records every delivery attempt. Message files are never modified afterwards. A role that joins or is replaced mid-task reads the latest handoff from here. See "Messages between members" and the [shared protocol](../prompts/en/protocol.md).
+- **Purpose**: every message between members is one file here. `nakama send` creates the `<task_id>/` subdirectory on first use and writes each message as `<member key>-<sequence>.md` (for example `O1-000.md`, `W1-003.md`) — the message header and correlation fields first, then the full body — plus a `ledger.jsonl` that records every delivery attempt; delivery rows carry `wait_ms` (milliseconds waited for the recipient before delivery, excluding the prompt itself). Message files are never modified afterwards. A role that joins or is replaced mid-task reads the latest handoff from here. See "Messages between members" and the [shared protocol](../prompts/en/protocol.md).
 - **No automatic cleanup**: finishing a task is not authorization to delete. The Owner reports the directory path once at delivery, and runs the cleanup command given in its prompt only after you explicitly say it may be deleted.
 - **Cleaning it yourself**: `c` in the management menu, or `nakama clean`. Without a selection it lists every task directory (file count, size, last modified) and, in a terminal, lets you pick by number and confirm; `--team <id> --task <task_id>` or `--all` select directly, and a non-interactive run needs `--yes`.
 - **Safeguards**: only direct subdirectories of the task directory recorded in the state are deleted, and symlinks are not followed; while that team's Worker or Advisor (including replaced instances) is working/blocked, or its state cannot be confirmed, it refuses by default, and deletes only with `--force`. Whether requests are settled is judged by the Owner under the protocol; the plugin cannot know.
@@ -213,7 +213,7 @@ without marking stale or writing state. `status` is read-only, observes by recor
 
 `prompts/<lang>/{protocol,owner,worker,advisor}.md` are the single source of truth for the shared protocol and role prompts and are read at runtime; `protocol_version` is the sha256 of the selected language's `protocol.md`. The Chinese text is the original; English and Japanese are translations that must keep the same `<!-- … -->` markers (checked by tests). Downstream projects reusing these templates should sync from this directory and verify the source version themselves. Authorization for manual Skills is written in the project context file or the request; the protocol itself ships no Skill allowlist.
 
-In `protocol.md`, the lines between `<!-- role:owner,worker -->` and `<!-- /role -->` are sent only to the listed roles; everything else goes to every role. `protocol_version` remains the sha256 of the whole file.
+In `protocol.md`, the lines between `<!-- role:owner,worker -->` and `<!-- /role -->` are sent only to the listed roles; everything else goes to every role. `protocol_version` remains the sha256 of the whole file. Lines between `<!-- section:<key> -->` and `<!-- /section -->` are on-demand sections: a default `rules` re-read omits them, `rules --section <key>` prints only the listed sections, and the init prompt includes them in full. Section markers are never printed.
 
 For architecture tasks, the `architecture` Skill (user-defined, not provided by the plugin) is read per role when installed; otherwise the original handoff contract continues and the gap is noted. The plugin does not install Skills, change role division or spawn teams. Template changes do not refresh existing role contexts; old teams that have not finished initialization remain protected by the original protocol-hash drift check, which is never bypassed by clearing state.
 

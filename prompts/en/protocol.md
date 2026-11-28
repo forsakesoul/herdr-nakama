@@ -1,11 +1,29 @@
 # General rules
 
+## On-demand sections
+
+- A rules re-read includes only the core sections by default. For the sections below, run the rules command from the mapping with `--section <key>` (comma-separated, or repeated) to read the matching text:
+- skill-arch: using a manual Skill or an architecture task
+- multi: the mapping has several Workers or several Advisors
+- team-change: a [TEAM_UPDATE] arrives, or roles are added, removed or replaced
+- replay: the recipient of a WAITING request is idle/done but there is still no report
+- cancel: the user asks to cancel, or a CANCEL_REQUEST arrives
+- user-compact: the user asks to compact the current session
+<!-- role:owner -->
+- reconcile: a resume instruction has delivery unknown, or a PAUSED/BLOCKED request gets a consumption report
+- claude-model: choosing or adjusting a Claude model and effort
+- owner-compact: coordinating a Worker's native compaction
+- patrol: setting a checkpoint after dispatch, or a request has been working for more than 30 minutes
+<!-- /role -->
+
 ## General verification
 
 - first choose verification methods from the current repository rules and this task's risk.
 - The Owner separates "affected checks that must run this round" from "the full Gate run once before final review" in the handoff; fix rounds run only the former by default, and the pre-delivery Gates are not lowered. Real runtime evidence maps to each acceptance item; entry point, expected behavior and environment are filled in as needed, and small tasks need not fill all four columns.
 - The Worker reuses existing tests and adds a minimal test or mock only for a concrete contract risk that existing verification cannot cover reliably, never out of habit; mark each item passed/failed/not run/blocked.
 - Local self-tests, CI, deployment, browser, permission evidence and tool cleanup are reported separately and cannot substitute for each other.
+- When the same repository, same base, matching patch sha256 and matching related untracked list and sha256 all hold, a given set of local command Gates is run by only one role; other roles run only targeted reproductions relevant to their own conclusions, and report by citing the other side's evidence req. The Owner no longer unconditionally re-runs the same tests the Worker already ran. This reuses only local command evidence of the same kind and does not change this section's requirement that evidence types are reported separately.
+- When hashing, patching, comparing byte-for-byte or reading GitHub data, if the machine has a command-output filter or rewriting tool (such as an RTK-style token compression proxy), take the output in its raw pass-through mode (such as `rtk proxy <cmd>`); do not treat filtered output as evidence.
 - patches, logs, JSON and screenshots are passed by path, size and key file:line only; the receiver locates what it needs with grep/tail. Read an image only when a visual judgment is needed and otherwise reuse others' conclusions; when an image is the key evidence for visual acceptance or a dispute, an independent Reviewer still reads it itself.
 
 ## Repository coding standards
@@ -13,11 +31,12 @@
 - conventions that lint/type checks cannot catch (component usage, shared hooks/components, state and error handling, etc.) are the easiest to miss.
 - The Owner quotes the applicable rules verbatim in the handoff package with their source (file:line), never just "read some document first"; the Worker keeps checking each one, and the report lists one by one only the rules not passed, not verified or not applicable (with reasons), merges the passing ones into one line by the handoff's rule numbers, and states the search results for similar existing code; when the Owner and Advisor review Standards, beyond the command Gates they must check each of these rules one by one, and passing lint/type-check does not replace this.
 
+<!-- section:skill-arch -->
 ## Skill use
 
 - Skills the host discovers automatically are used as the task needs.
 - Manual Skills the user pre-authorizes in the project context or the request may be used by each role within its duties: the Owner names the Skill, target role and reason under "Process Skill" in the handoff package, and the receiving role reads the corresponding SKILL.md from the host Skill directory and follows it; unauthorized manual Skills still require the user to choose them explicitly in the request.
-- Skills do not change roles, the single writer, the frozen scope, action authorization or the communication protocol; their steps that spawn Agents, write externally, commit/push, log in or access test/production environments run only within existing authorization and are disclosed, and anything affecting the agreed completion criteria goes to the Owner.
+- Skills do not change roles, the single writer (except the Owner's trivial direct writes), the frozen scope, action authorization or the communication protocol; their steps that spawn Agents, write externally, commit/push, log in or access test/production environments run only within existing authorization and are disclosed, and anything affecting the agreed completion criteria goes to the Owner.
 - Name browser resources by task_id and role instance, and clean up only resources you created.
 - A Skill's own handoff documents and checklists are evidence only and do not replace NOTICE, CONTEXT_READY or resume control.
 
@@ -26,6 +45,8 @@
 - for cross-module interfaces, shared state lifecycles, permission isolation or contract migration, if the host has the architecture Skill (user-defined, not provided by the plugin) installed, each role reads and uses it for its own role; the Owner adds call examples, trade-offs and key verification to the existing handoff package, the Advisor verifies independently, and the Worker implements along the frozen contract.
 - When it is not installed, continue with the handoff's seam, invariants and acceptance criteria and note the gap; do not install it automatically or spawn Agents because of it, and do not start the architecture process for small changes.
 
+<!-- /section -->
+<!-- section:claude-model -->
 <!-- role:owner -->
 ## Claude model allocation (only when using Claude)
 
@@ -46,6 +67,7 @@
 - Native compaction still follows the existing protocol; /compact is not a model switch or rebind.
 
 <!-- /role -->
+<!-- /section -->
 # Shared handoff protocol
 
 applies to every team and every role; the team only decides recipients and the review split.
@@ -124,6 +146,7 @@ applies to every team and every role; the team only decides recipients and the r
 - After the receiver consumes a valid resume, all later reports carry resume_req=the resume control req actually consumed and resumes=the pause/block notice req linked to that control, while responds_to always links the execution_request; refusing a resume cannot claim it was consumed.
 
 <!-- /role -->
+<!-- section:reconcile -->
 <!-- role:owner -->
 ### Resume reconciliation
 
@@ -133,6 +156,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Terminal requests and requests with a raised cancellation are not reopened by resume reconciliation.
 
 <!-- /role -->
+<!-- /section -->
 <!-- role:owner,worker -->
 ### reply state constraints
 
@@ -142,6 +166,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Results from old versions, old instances, wrong links or that cannot be proven complete are kept as evidence only and do not settle the current request; exceeding a wait limit, a pane being idle/done or a tool returning success never replaces a valid DONE.
 
 <!-- /role -->
+<!-- section:cancel -->
 ## Cancellation
 
 <!-- role:owner -->
@@ -161,6 +186,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Only after the Owner actually wait/reads the complete confirmation and the original request does it settle the business request per the cancellation wrap-up; command success does not mean the cancellation is complete.
 - On timeout or unclear delivery, get/read for evidence first, and re-deliver under the same control req only after confirming it did not arrive, without creating a new cancellation business item; the cancellation mark takes effect only once the receiver actually registers it and cannot be promised to beat a resume instruction already in flight.
 
+<!-- /section -->
 ## Delivery state and the reporting loop
 
 ### Delivery state
@@ -177,6 +203,7 @@ applies to every team and every role; the team only decides recipients and the r
 - READ_PENDING is also caught up per the original request; pauses/blocks resume on a valid ruling without repeat dispatch, and notices are not answered with ACKs.
 - When there is no new wake-up and both sides have ended, pending items will not recover by themselves: where the Owner has set a patrol checkpoint, the checkpoint handles them; where the Owner cannot set a checkpoint, or the Worker or Advisor itself still has pending reports, the current reply explicitly reports the pending items and this limitation.
 
+<!-- section:replay -->
 ### Missed-report remedy
 
 - only for a request that is WAITING with no raised cancellation, when get/read confirms the original recipient is idle/done and there is still no complete answer that can be linked, keep READ_PENDING.
@@ -184,6 +211,7 @@ applies to every team and every role; the team only decides recipients and the r
 - If the receiver has saved a complete answer (including synchronous answers), after checking the original request and its current validity it re-delivers it with --resend <original answer req>, keeping the original answer req and responds_to; if no complete result was saved, it verifies read-only and creates a new notice linked to the original request, reports BLOCKED if completion cannot be confirmed, and never fabricates DONE.
 - The catch-up itself creates no pending-report item; the original request transitions only on a valid report; PAUSED and BLOCKED go through a ruling, REPLIED, SUPERSEDED and CANCELLED get no catch-up, and no mutual nagging or automatic redo loops form.
 
+<!-- /section -->
 ## Handoff and report contents
 
 <!-- role:owner -->
@@ -201,6 +229,8 @@ applies to every team and every role; the team only decides recipients and the r
 - each time an execution or fix handoff package is frozen, number it <task ID>_h1, <task ID>_h2… incrementally, stating the current valid version, baseline and the version it replaces (none the first time); the package is sent with --reply async (reply_to goes in the header); the body states the user's actual authorization for communication within this team's task and requires the result to be actually delivered on completion/block without asking again whether to notify.
 - Without communication authorization, state the block first and never claim to be authorized.
 - How a busy Worker handles a new prompt is unverified; when a replacement is needed, record the change first and send the new version only after get/read confirms the Worker has stopped writing and is idle/done — never deliver a replacement handoff to a working Worker or promise an immediate pause.
+- Same-root-cause sweep: the handoff lists every path that shares the root cause of the issue (for example a single defect shared by the UNKNOWN and NOT_SENT branches), requires fixing them all in one round and verifying each path, rather than patching one point per round.
+- Incremental handoff: for a later fix to a live, uncompacted Worker, the package may say "same hN" and list only the changed part (issue, scope, acceptance increment), with the duty capsule and rule clauses by reference; the first handoff, a compaction recovery package (CONTEXT_RESUME), and a handoff to a replaced or new instance must remain self-contained.
 
 <!-- /role -->
 <!-- role:owner,worker -->
@@ -212,6 +242,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Read-only pre-read reports keep the original req with DONE/BLOCKED, carry no handoff or execution_request, and create no snapshot; the handoff-version and snapshot requirements apply only to execution and fix reports.
 
 <!-- /role -->
+<!-- section:multi -->
 ### Multiple Workers and multiple Advisors
 
 - When the mapping has several Workers, the Owner freezes a separate handoff package for each Worker with its own execution_request and reply state; handoff version numbers still increase within the task, and a new version for one Worker does not invalidate another Worker's valid version; the "currently valid version" is checked against the original request and its recipient.
@@ -221,6 +252,7 @@ applies to every team and every role; the team only decides recipients and the r
 - With several Advisors, each design verification, local clarification or review request goes to exactly one Advisor, and may be split by dimension; the same Advisor is not sent requests concurrently. An Advisor handles only requests addressed to it.
 - Workers do not dispatch to each other; local questions go to an idle Advisor or the Owner.
 
+<!-- /section -->
 ## Context and compaction
 
 ### Context policy
@@ -228,6 +260,7 @@ applies to every team and every role; the team only decides recipients and the r
 <!-- role:owner,worker -->
 - the Owner states the Worker's consolidation policy in the frozen handoff and records each role's engine, model and effective window (source: the host status bar, /status or the engine config), updating them when a model or window changes; the Owner may set an earlier absolute budget per task, whichever comes first.
 <!-- /role -->
+- For logs, diffs and test output, take only --stat, grep, tail and the failing sections by default; when the full text is needed, write it to a file and pass the path.
 - the preparation point is min(150k tokens, 50% of the effective window) and the handling point is min(200k tokens, 60% of the effective window). The effective window is the current model's window for this role, judged from the reliable current active context the host provides (including cached input) and the window reading; if the window is unknown but the host gives a used/remaining percentage, judge by 50%/60% used; if neither is available, choose a stop point by the task phase, note the reading gap, and never apply 150k/200k tokens directly. These are trial values, not quality inflection points.
 - Use only reliable readings, never cumulative consumption or guessed usage; without reliable readings, choose a safe stop point by the task phase and expected input, note the reading as unavailable, and do not poll tokens.
 <!-- role:owner,worker -->
@@ -239,6 +272,7 @@ applies to every team and every role; the team only decides recipients and the r
 <!-- /role -->
 - Each consolidation runs compaction at most once; with no new execution progress and an unchanged input budget after compaction, do not start consolidation again for the same phase; when native auto-compaction already satisfied this round's consolidation, reuse its evidence, and if compaction freed no space, do not loop.
 
+<!-- section:user-compact -->
 ### User-requested compaction (all roles)
 
 - when the user explicitly asks the current role session to compact, if the [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill (a user-defined compaction Skill, not bundled with the plugin) is installed, follow its automatic compaction branch to save this role's duties, current task and recovery state at a safe stop point, arrange a single native compaction of this session and resume after verifying it completed.
@@ -246,10 +280,11 @@ applies to every team and every role; the team only decides recipients and the r
 - Existing PAUSED/BLOCKED requests still continue only under valid Owner resume control; the recovery package is not a new ruling or authorization.
 - Without an explicit compaction request, continue to follow the thresholds and authorization rules of the context policy (the Owner and Advisor without automatic compaction authorization only report "threshold reached, not compacted" and the /compact entry point); without support, keep the recovery package and report the manual native compaction entry point, without simulating success.
 
+<!-- /section -->
 <!-- role:owner,worker -->
 ### Duty preservation
 
-- the Owner saves a duty capsule in the frozen handoff and recovery packages, written from these elements: single writer (with multiple Workers, the only writer within its own frozen scope), implement, test and self-review within the Owner's frozen scope, protect unrelated changes, plan conflicts go to the Owner, actually report per the communication protocol, keep commit/push/external-send authorization boundaries, never spawn Agents; plus the current valid task's authoritative seam, invariants, applicable rules, full acceptance criteria, completed/remaining items and the next action.
+- the Owner saves a duty capsule in the frozen handoff and recovery packages, written from these elements: single writer (with multiple Workers, the only writer within its own frozen scope; except the Owner's trivial direct writes), implement, test and self-review within the Owner's frozen scope, protect unrelated changes, plan conflicts go to the Owner, actually report per the communication protocol, keep commit/push/external-send authorization boundaries, never spawn Agents; plus the current valid task's authoritative seam, invariants, applicable rules, full acceptance criteria, completed/remaining items and the next action. A fix incremental package may reference the frozen capsule instead of copying it again.
 - The capsule contains no initialization-wait instruction; a resume cannot just say "continue", and must not change models or role instances, reset request numbers, or turn the writer into the Owner/Advisor.
 - A Worker resuming per the "Recovery information" verifies read-only the duty capsule, latest valid handoff, cancellation/invalidation records and workspace evidence; if any is missing, BLOCKED to gather evidence — never guess duties from a summary or drop acceptance.
 - The capsule keeps the necessary rules and evidence locations without copying whole history logs; consolidation cannot replace implementation or claim the task is done.
@@ -261,6 +296,7 @@ applies to every team and every role; the team only decides recipients and the r
 - With CONTEXT_READY the Worker also attaches the duty capsule, team/valid handoff version, the original execution request number execution_request, cwd/branch/HEAD, frozen scope and authorization, acceptance and invariants, protection of existing changes, completed/remaining items, failure and verification evidence and the next step; never credentials or replayable links.
 - The Owner keeps the complete recovery information before compacting; recovery first verifies identity and records, and nothing is reset by compaction, fixes or TEAM_UPDATE.
 
+<!-- section:owner-compact -->
 <!-- role:owner -->
 ### Owner compaction
 
@@ -271,6 +307,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Each consolidation request runs compaction at most once; if native auto-compaction already happened while preparing the stop point, first check this round's event and current usage and reuse its result; if reliable readings still exceed the handling threshold after compaction or no space was freed, the Owner rules — no looping compaction; if usage is unavailable, note the gap.
 
 <!-- /role -->
+<!-- /section -->
 ## Delivery, receiving and patrol
 
 <!-- role:worker -->
@@ -278,7 +315,7 @@ applies to every team and every role; the team only decides recipients and the r
 
 - NOTICEs for execution, fixes or context stop points default to reply_to=Owner, and local asynchronous requests report to their attached reply_to.
 - Check the actual recipient per the delivery wait; a busy recipient gets a bounded wait, and if it is still unavailable keep RELAY_PENDING and do not redirect the message to someone else.
-- The Worker remains the single writer (with multiple Workers, limited to its own frozen write scope); an Advisor's local verification request does not replace the Owner's frozen execution handoff and does not widen the change scope.
+- The Worker remains the single writer (with multiple Workers, limited to its own frozen write scope; except the Owner's trivial direct writes); an Advisor's local verification request does not replace the Owner's frozen execution handoff and does not widen the change scope.
 
 <!-- /role -->
 <!-- role:owner -->
@@ -291,6 +328,7 @@ applies to every team and every role; the team only decides recipients and the r
 - With no human review point, continue the authorized follow-up work instead of stopping at "received, waiting for the user to say continue".
 
 <!-- /role -->
+<!-- section:patrol -->
 <!-- role:owner -->
 ### Execution patrol (Owner)
 
@@ -304,6 +342,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Messages awaiting re-delivery follow "Send prerequisites and delivery wait": once the recipient is idle or done, re-deliver at a checkpoint with --resend <original req>; do not send a new req.
 
 <!-- /role -->
+<!-- /section -->
 <!-- role:advisor -->
 ### Independent Advisor output
 
@@ -319,7 +358,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Write the body as a draft file outside the task directory and pass it with --file; the handoff version goes into the message header through --set handoff=<handoff version>. A message file is never modified afterwards; a revision is a new send.
 - task, req, from, to, reply, reply_to, status, responds_to and handoff are carried in the message header by the send command's arguments and the body does not repeat them; the body carries only what the header lacks (such as the baseline, the replacement version, communication authorization). An inline message without a task directory must still write all header fields in full.
 - The prompt the recipient gets holds only the message header, correlation fields and file=<path>; the recipient has the complete result only after reading the complete file.
-- The task directory is not a project file and stays out of diffs, commits and review scope: the Advisor remains read-only for project files; the Worker remains the only writer of project code (within its own frozen scope).
+- The task directory is not a project file and stays out of diffs, commits and review scope: the Advisor remains read-only for project files; the Worker remains the only writer of project code (within its own frozen scope; except the Owner's trivial direct writes).
 - Files contain no credentials, cookies, tokens or replayable links.
 - Catch-up reads, RESULT_REPLAY, recovery after compaction, and roles that join or are replaced mid-task read only the message files (<role instance>-<sequence>.md), locating them by the responds_to, resumes and replaces links from the original req and the valid handoff, never guessing "latest" from file names; then they run the status command to check before asking other roles.
 - When the mapping gives no task directory, the send command is unavailable: inline the body in herdr agent prompt, keep req unique and increasing yourself, and record delivery.
@@ -327,9 +366,10 @@ applies to every team and every role; the team only decides recipients and the r
 ### Task directory cleanup
 
 - finishing a task is not authorization to delete, and no role deletes the task directory or its files on its own.
-- The Owner reports the path of the task subdirectory once at delivery; only after the user explicitly says it may be deleted does the Owner run the cleanup command from the mapping (replacing <task_id> with the actual directory name), never deleting with rm directly and never adding --force unless the user explicitly asks.
+- The Owner reports the path of the task subdirectory once at delivery; once the user has explicitly authorized deletion in the requirement or in prior authorization, or explicitly confirms deletion after delivery, the Owner may run the cleanup command from the mapping (replacing <task_id> with the actual directory name); before running it all requests must still be settled and delivery complete. Never delete with rm directly, and never add --force unless the user explicitly asks.
 - A task that still has WAITING/PAUSED/BLOCKED requests, READ_PENDING or RELAY_PENDING is not cleaned; state the blocker first.
 
+<!-- section:team-change -->
 ### Team changes
 
 - the user may add or remove the independent Advisor or replace the Worker / Advisor mid-task; the roles on the team receive [TEAM_UPDATE] and update the name→pane mapping, message instances and division of work from the one with the highest team_rev.
@@ -337,3 +377,5 @@ applies to every team and every role; the team only decides recipients and the r
 - Replaced or removed instances are listed under "Retired instances": send them no new work or resume instructions, and treat their late reports only as historical evidence.
 - For an unsettled request sent to a retired instance, the Owner verifies that it has stopped writing, records SUPERSEDED through the replacement flow, and sends a self-contained handoff to the new instance under a new req; the new instance uses the new instance number from the mapping, starts its sequence at 000 and does not inherit the old instance's hidden context.
 - After an Advisor is removed, if no independent Advisor remains, the Owner takes over review under the rules for a team with no independent Advisor.
+
+<!-- /section -->

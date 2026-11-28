@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [...]
-nakama rules --team <id> [--from <member key>]   # re-read this role's rules (read-only; after compaction or session recovery)
+nakama rules --team <id> [--from <member key>] [--section <key>]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

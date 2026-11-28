@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -21,13 +22,13 @@ type rulesLang struct {
 var rulesLangs = []rulesLang{
 	{lang: "zh", init: "## 现在：只初始化", mid: map[string]string{"worker": "## 中途加入", "advisor": "## 中途加入"},
 		title:  map[string]string{"owner": "你的角色：Owner", "worker": "你的角色：Worker", "advisor": "你的角色：Advisor"},
-		shared: "### 通信", ownerOnly: "### 执行巡检（Owner）", workerOnly: "### Worker 投递", advisorOnly: "### 独立 Advisor 输出"},
+		shared: "### 通信", ownerOnly: "### Owner 接收", workerOnly: "### Worker 投递", advisorOnly: "### 独立 Advisor 输出"},
 	{lang: "en", init: "## Now: initialize only", mid: map[string]string{"worker": "## Joining mid-task", "advisor": "## Joining mid-task"},
 		title:  map[string]string{"owner": "Your role: Owner", "worker": "Your role: Worker", "advisor": "Your role: Advisor"},
-		shared: "### Communication", ownerOnly: "### Execution patrol (Owner)", workerOnly: "### Worker delivery", advisorOnly: "### Independent Advisor output"},
+		shared: "### Communication", ownerOnly: "### Owner receiving", workerOnly: "### Worker delivery", advisorOnly: "### Independent Advisor output"},
 	{lang: "ja", init: "## 今：初期化のみ", mid: map[string]string{"worker": "## タスクの途中から参加", "advisor": "## 途中参加"},
 		title:  map[string]string{"owner": "あなたのロール：Owner", "worker": "あなたのロール：Worker", "advisor": "あなたのロール：Advisor"},
-		shared: "### 通信", ownerOnly: "### 実行の巡回（Owner）", workerOnly: "### Worker の送信", advisorOnly: "### 独立 Advisor の出力"},
+		shared: "### 通信", ownerOnly: "### Owner の受信", workerOnly: "### Worker の送信", advisorOnly: "### 独立 Advisor の出力"},
 }
 
 var rulesKeys = map[string]string{"owner": "O1", "worker": "W1", "advisor": "A1"}
@@ -222,4 +223,82 @@ func TestRulesBeforeInitIsNotAnError(t *testing.T) {
 	hasNot(t, errOut, "ERROR", "不是错误")
 	after, _ := os.ReadFile(e.stateFile())
 	eq(t, string(after), string(before), "状态文件字节不变")
+}
+
+// 按需章节：rules 默认输出只含核心章节；init 仍含全文；--section 只输出所列章节。
+var sectionHeads = map[string][]string{
+	"zh": {"## Skill 使用", "## 架构任务", "## Claude 模型分工（仅使用 Claude 时）", "## Claude 调整边界", "### 恢复对账", "## 取消", "### 漏报补救", "### 多 Worker 与多 Advisor", "### 用户主动压缩（所有角色）", "### Owner 压缩", "### 执行巡检（Owner）", "### 编组变更"},
+	"en": {"## Skill use", "## Architecture tasks", "## Claude model allocation (only when using Claude)", "## Claude adjustment boundary", "### Resume reconciliation", "## Cancellation", "### Missed-report remedy", "### Multiple Workers and multiple Advisors", "### User-requested compaction (all roles)", "### Owner compaction", "### Execution patrol (Owner)", "### Team changes"},
+	"ja": {"## Skill の使用", "## アーキテクチャタスク", "## Claude のモデル分担（Claude 使用時のみ）", "## Claude の調整境界", "### 再開の照合", "## キャンセル", "### 報告漏れの救済", "### 複数の Worker と複数の Advisor", "### ユーザー主導の圧縮（全ロール）", "### Owner による圧縮", "### 実行の巡回（Owner）", "### チーム変更"},
+}
+var sectionIndexHead = map[string]string{"zh": "## 按需章节", "en": "## On-demand sections", "ja": "## オンデマンドの章"}
+var sectionCancelBody = map[string]string{"zh": "取消控制", "en": "Cancellation control", "ja": "取り消し制御"}
+
+// hasLine 判断输出中是否有整行等于 line（标题比子串匹配更精确，避免 "## 取消" 误中 "### 取消…"）。
+func hasLine(out, line string) bool {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) == line {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRulesOnDemandSections(t *testing.T) {
+	for _, lc := range rulesLangs {
+		t.Run(lc.lang, func(t *testing.T) {
+			t.Setenv("NAKAMA_LANG", lc.lang)
+			e, id, _ := sendSetup(t, true)
+			// 初始化 prompt 含全文（按需章节正文），且不带章节标记。
+			init := e.prompts(id + rulesSuffix["owner"])[0]
+			for _, h := range sectionHeads[lc.lang] {
+				if !hasLine(init, h) {
+					t.Errorf("init 应含完整协议中的章节 %q", h)
+				}
+			}
+			hasNot(t, init, "<!-- section:", "init 不输出章节标记")
+			hasNot(t, init, "<!-- /section -->", "init 不输出章节结束标记")
+
+			for kind, key := range rulesKeys {
+				out := e.mustRun("rules", "--team", id, "--from", key)
+				hasNot(t, out, "<!-- section:", "默认 rules 不输出章节标记: "+kind)
+				if !hasLine(out, sectionIndexHead[lc.lang]) {
+					t.Errorf("默认 rules 应含按需章节索引: %s", kind)
+				}
+				for _, h := range sectionHeads[lc.lang] {
+					if hasLine(out, h) {
+						t.Errorf("默认 rules 不应含按需章节 %q: %s", h, kind)
+					}
+				}
+			}
+
+			// --section：只输出所列章节，不含映射与角色模板；逗号与重复写法等价。
+			for kind, key := range rulesKeys {
+				out := e.mustRun("rules", "--team", id, "--from", key, "--section", "cancel")
+				has(t, out, sectionCancelBody[lc.lang], "cancel 章节正文: "+kind)
+				hasNot(t, out, lc.title[kind], "--section 不输出角色模板标题: "+kind)
+				hasNot(t, out, sectionIndexHead[lc.lang], "--section 不输出索引: "+kind)
+			}
+			a1 := e.mustRun("rules", "--team", id, "--from", "O1", "--section", "cancel,patrol")
+			a2 := e.mustRun("rules", "--team", id, "--from", "O1", "--section", "cancel", "--section", "patrol")
+			if a1 != a2 {
+				t.Errorf("逗号与重复 --section 应等价")
+			}
+
+			// 未知 key：非零退出，stdout 为空。
+			stdout, stderr, ok := runSplit(e, "rules", "--team", id, "--from", "O1", "--section", "nope")
+			if ok || stdout != "" {
+				t.Errorf("未知章节应拒绝且 stdout 为空：ok=%v stdout=%q", ok, stdout)
+			}
+			has(t, stderr, "nope", "未知章节名出现在 stderr")
+
+			// 合法 key 但本角色无内容：提示并以 0 退出。
+			stdout, stderr, ok = runSplit(e, "rules", "--team", id, "--from", "W1", "--section", "patrol")
+			if !ok {
+				t.Errorf("本角色无内容应以 0 退出：stderr=%q", stderr)
+			}
+			has(t, stderr, "patrol", "本角色无内容的提示")
+			hasNot(t, stdout, lc.ownerOnly, "worker 不输出 owner 章节")
+		})
+	}
 }

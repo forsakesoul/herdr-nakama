@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]
-nakama rules --team <id> [--from <成员键>]   # 只读重读本角色规则（压缩或会话恢复后）
+nakama rules --team <id> [--from <成员键>] [--section <章节>]   # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列按需章节
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
