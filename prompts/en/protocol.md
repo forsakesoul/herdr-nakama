@@ -7,7 +7,7 @@
 - multi: the mapping has several Workers or several Advisors
 - team-change: a [TEAM_UPDATE] arrives, or roles are added, removed or replaced
 - replay: the recipient of a WAITING request is idle/done but there is still no report, or a RESULT_REPLAY arrives with no saved complete result
-- cancel: the user asks to cancel, or a CANCEL_REQUEST arrives
+- cancel: the user asks to cancel, a CANCEL_REQUEST arrives, a resume finds an open cancellation intent, or a late report arrives for a request whose cancellation was raised
 - user-compact: the user asks to compact the current session
 <!-- role:owner -->
 - reconcile: a resume instruction has delivery unknown, or a PAUSED/BLOCKED request gets a consumption report
@@ -22,7 +22,7 @@
 - The Owner separates "affected checks that must run this round" from "the full Gate run once before final review" in the handoff; fix rounds run only the former by default, and the pre-delivery Gates are not lowered. Real runtime evidence maps to each acceptance item; entry point, expected behavior and environment are filled in as needed, and small tasks need not fill all four columns.
 - The Worker reuses existing tests and adds a minimal test or mock only for a concrete contract risk that existing verification cannot cover reliably, never out of habit; mark each item passed/failed/not run/blocked.
 - Local self-tests, CI, deployment, browser, permission evidence and tool cleanup are reported separately and cannot substitute for each other.
-- When the same repository, same base, matching patch sha256 and matching related untracked list and sha256 all hold, a given set of local command Gates is run by only one role; other roles run only targeted reproductions relevant to their own conclusions, and report by citing the other side's evidence req. The Owner no longer unconditionally re-runs the same tests the Worker already ran. This reuses only local command evidence of the same kind and does not change this section's requirement that evidence types are reported separately.
+- Evidence is reused only within the command's coverage: a targeted check may be reused when the base, patch and untracked sha256 of its covered paths all match; a full-repository Gate (such as `go test ./...`) may be reused only when the complete diff against the same base and all untracked files match the whole working tree, otherwise rerun it once after the slices are merged. Only one role runs the same kind of local command evidence and others cite its evidence req; this does not let local, CI, browser or other evidence substitute for each other.
 - When hashing, patching, comparing byte-for-byte or reading GitHub data, if the machine has a command-output filter or rewriting tool (such as an RTK-style token compression proxy), take the output in its raw pass-through mode (such as `rtk proxy <cmd>`); do not treat filtered output as evidence.
 - patches, logs, JSON and screenshots are passed by path, size and key file:line only; the receiver locates what it needs with grep/tail. Read an image only when a visual judgment is needed and otherwise reuse others' conclusions; when an image is the key evidence for visual acceptance or a dispute, an independent Reviewer still reads it itself.
 
@@ -323,6 +323,7 @@ applies to every team and every role; the team only decides recipients and the r
 
 - wait for and catch up on NOTICE per the reporting loop; check the business task_id, current valid version, from and responds_to (which must match an original request and expected recipient in the pending-report list) — never advance on the handoff version alone.
 - Mismatched notices are history evidence only; when an old format lacks link fields, gather evidence from verified sources and handoff records first, and if it cannot be linked, BLOCKED.
+- Before handling any report, check whether its request already has a cancellation intent or cancellation control; if so, follow the cancel section and only verify stop-writing, without advancing acceptance.
 - Only a Worker's DONE for an execution/fix handoff triggers checking the actual diff and acceptance and the following review; an Advisor's answer only completes the corresponding design/review request and does not start the same review again.
 - CONTEXT_READY is consolidated and resumed per the compaction flow while the original execution request stays pending; BLOCKED is ruled on first; scope/plan/acceptance changes freeze a new version.
 - With no human review point, continue the authorized follow-up work instead of stopping at "received, waiting for the user to say continue".

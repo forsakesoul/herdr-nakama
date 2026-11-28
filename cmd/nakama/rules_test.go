@@ -233,6 +233,7 @@ var sectionHeads = map[string][]string{
 }
 var sectionIndexHead = map[string]string{"zh": "## 按需章节", "en": "## On-demand sections", "ja": "## オンデマンドの章"}
 var sectionCancelBody = map[string]string{"zh": "取消控制", "en": "Cancellation control", "ja": "取り消し制御"}
+var sectionPatrolHead = map[string]string{"zh": "### 执行巡检（Owner）", "en": "### Execution patrol (Owner)", "ja": "### 実行の巡回（Owner）"}
 
 // hasLine 判断输出中是否有整行等于 line（标题比子串匹配更精确，避免 "## 取消" 误中 "### 取消…"）。
 func hasLine(out, line string) bool {
@@ -284,6 +285,10 @@ func TestRulesOnDemandSections(t *testing.T) {
 			if a1 != a2 {
 				t.Errorf("逗号与重复 --section 应等价")
 			}
+			has(t, a1, sectionCancelBody[lc.lang], "cancel,patrol 同时含 cancel 正文")
+			if !hasLine(a1, sectionPatrolHead[lc.lang]) {
+				t.Errorf("cancel,patrol 同时含 patrol 章节标题")
+			}
 
 			// 未知 key：非零退出，stdout 为空。
 			stdout, stderr, ok := runSplit(e, "rules", "--team", id, "--from", "O1", "--section", "nope")
@@ -298,7 +303,9 @@ func TestRulesOnDemandSections(t *testing.T) {
 				t.Errorf("本角色无内容应以 0 退出：stderr=%q", stderr)
 			}
 			has(t, stderr, "patrol", "本角色无内容的提示")
-			hasNot(t, stdout, lc.ownerOnly, "worker 不输出 owner 章节")
+			if stdout != "" {
+				t.Errorf("worker 请求 patrol 时 stdout 应为空：%q", stdout)
+			}
 		})
 	}
 }
