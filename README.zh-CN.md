@@ -18,8 +18,8 @@ https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
 
 *Nakama*（仲間）是《海贼王》里路飞对船员的称呼：不是雇员，也不是工具，而是各自负责一段航程、又把后背交给彼此的伙伴。这正是本插件要组建的团队：
 
-- **Owner：船长。** 定航向：调研、冻结交接包、验收结果，自己不改项目代码。
-- **Worker：动手的船员。** 只有他们修改代码；完成、受阻或上下文快用完时主动回报。
+- **Owner：船长。** 定航向：调研、冻结交接包、验收结果。默认不写项目代码，仅在无在途工作时直写版本号、纯文档措辞等琐碎改动。
+- **Worker：动手的船员。** 负责其余代码的修改；完成、受阻或上下文快用完时主动回报。
 - **Advisor：航海士。** 可选；独立核验方案、审查 diff。
 
 每位伙伴在自己的 pane 里、用自己的引擎航行，共享协议就是他们的沟通方式：冻结交接包、发 NOTICE、谁也不替别人作答。当一场风暴（电脑或 Herdr 重启）把船员吹散时，`nakama rebind` 会像“生命卡”指引方向一样把每个人找回来：还是原来那支船团，而不是重新拉一支。
@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]
-nakama rules --team <id> [--from <成员键>]   # 只读重读本角色规则（压缩或会话恢复后）
+nakama rules --team <id> [--from <成员键>] [--section <章节>]   # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列按需章节
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

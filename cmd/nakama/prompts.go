@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -56,13 +57,27 @@ func renderRole(tpl, variant string, incMid, incInit bool) string {
 	return out.String()
 }
 
+// protoView 决定 protocol.md 输出哪些内容：full 全文（初始化）；默认视图去掉按需章节；keys 只输出所列按需章节。
+type protoView struct {
+	full bool
+	keys map[string]bool
+}
+
 // protocol.md 里 <!-- role:owner,worker --> … <!-- /role --> 之间的行只发给列出的角色，其余行所有角色都收到。
-// protocol_version 仍是整份文件的 sha256，与角色无关。
-func renderProtocol(proto, kind string) string {
+// <!-- section:key --> … <!-- /section --> 包住按需章节；章节标记行与角色标记行从不输出。两类块互不嵌套，状态分开记录。
+// protocol_version 仍是整份文件的 sha256，与角色和视图无关。
+func renderProtocol(proto, kind string, v protoView) string {
 	var out strings.Builder
 	keep := true
+	cur := ""
 	for _, line := range strings.Split(strings.TrimSuffix(proto, "\n"), "\n") {
 		switch {
+		case strings.HasPrefix(line, "<!-- section:"):
+			cur = strings.TrimSuffix(strings.TrimPrefix(line, "<!-- section:"), " -->")
+			continue
+		case line == "<!-- /section -->":
+			cur = ""
+			continue
 		case strings.HasPrefix(line, "<!-- role:"):
 			keep = false
 			for _, k := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(line, "<!-- role:"), " -->"), ",") {
@@ -73,11 +88,33 @@ func renderProtocol(proto, kind string) string {
 			keep = true
 			continue
 		}
-		if keep {
+		if keep && v.visible(cur) {
 			out.WriteString(line + "\n")
 		}
 	}
 	return out.String()
+}
+
+// visible：full 全部可见；按需章节内的行只在所列 key 中可见；章节外的行仅在默认视图（keys 为空）中可见。
+func (v protoView) visible(cur string) bool {
+	if v.full {
+		return true
+	}
+	if cur != "" {
+		return v.keys[cur]
+	}
+	return v.keys == nil
+}
+
+// protocolSections 列出 protocol.md 中全部按需章节的 key（按出现顺序，与角色无关）。
+func protocolSections(proto string) []string {
+	var keys []string
+	for _, line := range strings.Split(proto, "\n") {
+		if strings.HasPrefix(line, "<!-- section:") {
+			keys = append(keys, strings.TrimSuffix(strings.TrimPrefix(line, "<!-- section:"), " -->"))
+		}
+	}
+	return keys
 }
 
 // 只取命中 variant 的 team-rule 块正文（[TEAM_UPDATE] 用它更新分工）。
@@ -223,7 +260,7 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 		return "", a.fail(L("无法读取 protocol.md：%v"), err)
 	}
 	kind := kindOf(key)
-	b.WriteString(renderProtocol(string(proto), kind))
+	b.WriteString(renderProtocol(string(proto), kind, protoView{full: initial}))
 	b.WriteString("\n\n")
 
 	incMid := initial && kind != "owner" && t.owner().Inited
@@ -239,7 +276,7 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 // rules：只读重读本角色规则（压缩或会话恢复后用）。调用者须是在册且身份核验通过的成员；
 // 版本漂移或上下文不可读时整体失败，stdout 不输出半份规则；成员尚未初始化时只提示无需运行并以 0 退出；不写状态、不投递 prompt。
 func (a *app) cmdRules(args []string) error {
-	v, help, err := a.parseArgs(args, L("用法：nakama rules --team <id> [--from <成员键>]\n"), []string{"--team", "--from"}, nil)
+	v, help, err := a.parseArgs(args, L("用法：nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]\n"), []string{"--team", "--from", "--section"}, nil)
 	if help || err != nil {
 		return err
 	}
@@ -265,10 +302,57 @@ func (a *app) cmdRules(args []string) error {
 	if err := a.checkVersionsFor(t, true); err != nil {
 		return err
 	}
+	if len(v["--section"]) > 0 {
+		return a.sectionRules(from, v["--section"])
+	}
 	prompt, err := a.rulesPrompt(t, from)
 	if err != nil {
 		return err
 	}
 	a.outf("%s\n", prompt)
+	return nil
+}
+
+// rules --section：只输出所列按需章节的正文，不含映射、上下文与角色模板。未知 key 整体拒绝且 stdout 为空；
+// 本角色没有内容的 key 以提示说明并仍以 0 退出。
+func (a *app) sectionRules(from string, values []string) error {
+	proto, err := os.ReadFile(a.protocolPath())
+	if err != nil {
+		return a.fail(L("无法读取 protocol.md：%v"), err)
+	}
+	known := protocolSections(string(proto))
+	var keys []string
+	seen := map[string]bool{}
+	var bad []string
+	for _, val := range values {
+		for _, k := range strings.Split(val, ",") {
+			k = strings.TrimSpace(k)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if !slices.Contains(known, k) {
+				bad = append(bad, k)
+				continue
+			}
+			keys = append(keys, k)
+		}
+	}
+	if len(bad) > 0 {
+		return a.fail(L("未知的规则章节：%s。合法章节：%s"), strings.Join(bad, ", "), strings.Join(known, ", "))
+	}
+	kind := kindOf(from)
+	var out strings.Builder
+	for _, k := range keys {
+		text := strings.TrimRight(renderProtocol(string(proto), kind, protoView{keys: map[string]bool{k: true}}), "\n")
+		if strings.TrimSpace(text) == "" {
+			fmt.Fprintf(a.stderr, "%s\n", fmt.Sprintf(L("本角色无该章节内容：%s"), k))
+			continue
+		}
+		out.WriteString(text + "\n\n")
+	}
+	if out.Len() > 0 {
+		a.outf("%s\n", strings.TrimRight(out.String(), "\n"))
+	}
 	return nil
 }

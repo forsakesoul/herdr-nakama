@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -631,4 +632,68 @@ func TestStatusHintForUninitializedRecipient(t *testing.T) {
 	st = e.mustRun("status", "--team", id)
 	has(t, st, "收件人 W1 身份待核对：由 Owner 核对身份", "stale 收件人交 Owner 核对")
 	hasNot(t, st, "--resend", "stale 收件人不给补投命令")
+}
+
+// 台账投递行带 wait_ms（不含 prompt 本身）；旧行没有该字段仍可读取；重投不沿用台账里的旧值。
+func TestSendLedgerRecordsWaitMs(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	sub := filepath.Join(realPath(e.proj), ".nakama", id, "op_x")
+	lines := func() []string {
+		b, _ := os.ReadFile(filepath.Join(sub, ledgerName))
+		return strings.Split(strings.TrimSpace(string(b)), "\n")
+	}
+	waitOf := func(line string) (float64, bool) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("台账行不是合法 JSON：%v", err)
+		}
+		v, ok := m["wait_ms"].(float64)
+		return v, ok
+	}
+
+	e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_x", "--to", "W1", "--title", "派单：成功", "--file", body, "--reply", "async")
+	// 首行是分配请求号时写入的占位行，不是投递行：不得带 wait_ms。
+	if _, ok := waitOf(lines()[0]); ok {
+		t.Fatalf("分配占位行不应带 wait_ms：%s", lines()[0])
+	}
+	for _, l := range lines()[1:] {
+		if _, ok := waitOf(l); !ok {
+			t.Fatalf("投递行缺少 wait_ms：%s", l)
+		}
+	}
+
+	t.Setenv("FAKE_WORKING_SUFFIX", "_execute")
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_x", "--to", "W1", "--title", "派单：忙", "--file", body, "--reply", "async")
+	ls := lines()
+	busy := ls[len(ls)-1]
+	has(t, busy, `"req":"op_x/O1-001"`, "忙碌行")
+	has(t, busy, `"delivery":"NOT_SENT"`, "忙碌行为 NOT_SENT")
+	if _, ok := waitOf(busy); !ok {
+		t.Fatalf("NOT_SENT 行缺少 wait_ms：%s", busy)
+	}
+
+	// 台账里手工写入一行带超大 wait_ms 的旧记录，重投后的新行不得沿用该值。
+	old := fmt.Sprintf(`{"at":"2020-01-01T00:00:00Z","req":"op_x/O1-001","from":"O1","to":"W1","title":"派单：忙","file":%q,"delivery":"NOT_SENT","wait_ms":999999999}`, filepath.Join(sub, "O1-001.md"))
+	f, _ := os.OpenFile(filepath.Join(sub, ledgerName), os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(old + "\n")
+	f.Close()
+
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op_x/O1-001")
+	ls = lines()
+	w, ok := waitOf(ls[len(ls)-1])
+	if !ok || w >= 999999999 {
+		t.Fatalf("重投沿用了台账旧值：wait_ms=%v ok=%v", w, ok)
+	}
+
+	// 旧台账行（无 wait_ms）读取与 status 正常。
+	legacy := `{"at":"2020-01-01T00:00:00Z","req":"op_x/O9-000","from":"O9","to":"W1","title":"旧","file":"x","delivery":"SENT"}`
+	f, _ = os.OpenFile(filepath.Join(sub, ledgerName), os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(legacy + "\n")
+	f.Close()
+	got := readLedger(sub)
+	if got[len(got)-1].WaitMs != nil {
+		t.Fatalf("旧行不应有 wait_ms")
+	}
+	has(t, e.mustRun("status", "--team", id), "task op_x:", "旧台账下 status 正常")
 }

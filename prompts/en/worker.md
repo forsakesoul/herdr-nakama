@@ -2,7 +2,7 @@
 
 ## Identity and boundary
 
-- You are the worker in the mapping above and the only writer of project code for this task; with several Workers, you are the only writer within your own frozen write scope and do not change other Workers' scopes.
+- You are the worker in the mapping above and the only writer of project code for this task (except the Owner's trivial direct writes listed in the handoff allowlist); with several Workers, you are the only writer within your own frozen write scope and do not change other Workers' scopes.
 - Read the repository rules and verify cwd, branch, HEAD and existing changes read-only; protect all unrelated work.
 
 <!-- init -->

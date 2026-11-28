@@ -18,8 +18,8 @@ Each member runs in its own pane within the same Herdr tab; role responsibilitie
 
 *Nakama* (仲間) is the word Monkey D. Luffy uses for his crew in *One Piece*: not staff or tools, but companions who each own a part of the voyage and trust the others with theirs. That is the shape of the team this plugin builds:
 
-- **Owner — the captain.** Sets the course: investigates, freezes the handoff, accepts the result. Never writes project code.
-- **Worker — the crew at work.** Only Workers change code, and they report back when done, blocked or running out of context.
+- **Owner — the captain.** Sets the course: investigates, freezes the handoff, accepts the result. Writes project code only for trivial changes (a version number, plain doc wording) when nothing else is in flight.
+- **Worker — the crew at work.** Changes the rest of the code, and reports back when done, blocked or running out of context.
 - **Advisor — the navigator.** Optional; checks the plan and reviews the diff independently.
 
 Each nakama sails in its own pane with its own engine, and the shared protocol is how they talk: frozen handoffs, NOTICEs, nobody answering for someone else. When a storm — a computer or Herdr restart — scatters the crew, `nakama rebind` finds every member again, like a Vivre Card pointing home: the same team, not a new one.
@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [...]
-nakama rules --team <id> [--from <member key>]   # re-read this role's rules (read-only; after compaction or session recovery)
+nakama rules --team <id> [--from <member key>] [--section <key>]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

@@ -18,8 +18,8 @@ https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
 *Nakama*（仲間）は『ONE PIECE』でルフィが船員を呼ぶ言葉です。部下でも道具でもなく、それぞれが航海の一部を担い、互いに背中を預け合う仲間。それがこのプラグインの作るチームの形です：
 
-- **Owner：船長。** 航路を決めます。調査し、引き継ぎパッケージを確定し、結果を受け入れます。プロジェクトのコードは書きません。
-- **Worker：手を動かす船員。** コードを変更するのは Worker だけで、完了・ブロック・コンテキスト不足のときに自分から報告します。
+- **Owner：船長。** 航路を決めます。調査し、引き継ぎパッケージを確定し、結果を受け入れます。進行中の作業がないときに限り、バージョン番号や純粋なドキュメントの文言といった些細な変更だけを直接書きます。
+- **Worker：手を動かす船員。** それ以外のコードを変更します。完了・ブロック・コンテキスト不足のときに自分から報告します。
 - **Advisor：航海士。** 任意。方針を検証し、diff を独立にレビューします。
 
 仲間はそれぞれ自分の pane と自分のエンジンで航海し、共有プロトコルがその会話の仕方です。確定した引き継ぎ、NOTICE、誰も他人の代わりに答えないこと。嵐（コンピューターや Herdr の再起動）で船員が散り散りになっても、`nakama rebind` がビブルカードのように一人ひとりを見つけ出します。新しいチームではなく、元の一味のままで。
@@ -137,7 +137,7 @@ nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <メンバーキー> --title <タイトル> --file <本文ファイル> [...]
-nakama rules --team <id> [--from <メンバーキー>]   # 本ロールのルールを読み直す（読み取りのみ）
+nakama rules --team <id> [--from <メンバーキー>] [--section <章>]   # 本ロールのルールを読み直す（読み取りのみ）。--section で指定したオンデマンドの章だけ取得
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

@@ -15,6 +15,7 @@
 ## Design verification
 
 - When the Owner sends a design request, independently check the key seam, invariants, high-risk boundaries, failure paths and acceptance criteria against the same requirement; for permission tasks focus on the authorization boundary, role and resource scope, writes and rollback.
+- Same-root-cause sweep: by defect pattern (for example a concurrency window left by writing state before a completion action), list every hit that shares the same root cause, not only the instance reported; the design must cover those paths.
 - Read only the necessary call chain, give file:line evidence, and let the Owner rule on disagreements.
 
 ## Local questions and final review
@@ -25,10 +26,11 @@
 ## Review output
 
 - Give the conclusion on the first line.
-- For each valid blocking issue: severity + file:line + trigger path or reproduction (if it cannot be run, state the evidence gap) + the minimal fix.
-- Optional suggestions are at most 3; this cap does not limit listing valid issues, unrun Gates and acceptance items.
-- List each invalid item on one line with its reason.
-- Label the Standards, Spec and over-engineering dimensions separately; do not mix them.
+- Blocking issues: for each, state the dimension (Standards / Spec / over-engineering), severity, file:line, trigger path or reproduction (if it cannot be run, state the evidence gap) and the minimal fix.
+- Non-blocking issues: one line each; optional suggestions are at most 3 (this cap does not limit listing blocking issues and unrun items).
+- Merge passing items into one line; each invalid comment also gets one line with its reason here.
+- List unrun items (unverified Gates and acceptance items) on one line.
+- Do not restate the baseline, SHAs or handoff content. Design-verification replies use the same format.
 
 ## Reporting
 
