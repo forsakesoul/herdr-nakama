@@ -395,6 +395,31 @@ func TestCcEnvQuotingAndGuards(t *testing.T) { // F4 / F11
 	eq(t, e.count("pane", "split"), 0, "目录路径 0 split")
 }
 
+func TestCcEnvProfiles(t *testing.T) {
+	config := `{"default_profile":{"owner":"ccenv.official/model-x","worker":"ccenv/model-x","advisor":"none","cc_env_file":%q,"cc_env_files":{"official":%q}}}`
+	e := newEnv(t)
+	gateway := filepath.Join(e.root, "gateway.env")
+	official := filepath.Join(e.root, "official.env")
+	for _, path := range []string{gateway, official} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.rawConfig(fmt.Sprintf(config, gateway, official))
+	e.mustRun("up")
+	ownerRun := e.argvOf("pane", "run", "w0:p10")[3]
+	workerRun := e.argvOf("pane", "run", "w0:p11")[3]
+	has(t, ownerRun, posixQuote(official), "Owner 使用命名 env 文件")
+	hasNot(t, ownerRun, posixQuote(gateway), "Owner 不使用默认网关")
+	has(t, workerRun, posixQuote(gateway), "Worker 使用默认网关 env 文件")
+	hasNot(t, workerRun, posixQuote(official), "Worker 不使用官方 env 文件")
+
+	e = newEnv(t)
+	e.rawConfig(fmt.Sprintf(config, gateway, filepath.Join(e.root, "missing.env")))
+	has(t, e.mustFail("up"), "cc_env_files.official", "命名配置缺失时显示对应键")
+	eq(t, e.count("pane", "split"), 0, "命名配置缺失时不回退到网关")
+}
+
 func TestCcEnvExecutedByTargetShell(t *testing.T) { // F11：pane 命令串经 bash 执行，source 失败不启动 cc
 	runPane := func(t *testing.T, content string) (ran bool, ok bool) {
 		e := newEnv(t)

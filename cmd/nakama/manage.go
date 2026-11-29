@@ -77,7 +77,7 @@ func (a *app) openChange(cliTeam, op string, needVersions bool) (*Team, *config,
 	if err != nil {
 		return nil, nil, a.fail("%v", err)
 	}
-	a.piProvider, a.ccEnvFile = cfg.piProvider(), cfg.ccEnvFile()
+	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
 	if needVersions {
 		// 新角色会收到完整初始化 prompt：protocol/context 漂移时零副作用拒绝。
 		if err := a.checkVersions(t); err != nil {

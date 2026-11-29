@@ -37,6 +37,7 @@ type app struct {
 	anchor     Anchor
 	piProvider string
 	ccEnvFile  string
+	ccEnvFiles map[string]any
 }
 
 // errExit：信息已在产生处输出，调用方只需转成非零退出码。
