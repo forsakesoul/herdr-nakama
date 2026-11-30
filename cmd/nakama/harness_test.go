@@ -314,7 +314,11 @@ func fakeHerdr(args []string) {
 		}
 		fmt.Println(os.Getenv("FAKE_PANE_TEXT"))
 	case "agent read":
-		fmt.Println("recent output")
+		if s := os.Getenv("FAKE_AGENT_READ_TEXT"); s != "" {
+			fmt.Print(s)
+		} else {
+			fmt.Println("recent output")
+		}
 	case "agent list":
 		fmt.Println(`{"result":{"agents":[]}}`)
 	default:

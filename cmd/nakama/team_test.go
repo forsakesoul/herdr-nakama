@@ -413,6 +413,14 @@ func TestCcEnvProfiles(t *testing.T) {
 	hasNot(t, ownerRun, posixQuote(gateway), "Owner 不使用默认网关")
 	has(t, workerRun, posixQuote(gateway), "Worker 使用默认网关 env 文件")
 	hasNot(t, workerRun, posixQuote(official), "Worker 不使用官方 env 文件")
+	has(t, workerRun, "set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc", "Worker 在 env 文件之后注入自动压缩阈值")
+	hasNot(t, ownerRun, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "Owner 不注入")
+
+	e = newEnv(t)
+	e.rawConfig(fmt.Sprintf(`{"default_profile":{"owner":"ccenv/model-x","worker":"ccenv.official/model-x","advisor":"none","cc_env_file":%q,"cc_env_files":{"official":%q}}}`, gateway, official))
+	e.mustRun("up")
+	workerRun = e.argvOf("pane", "run", "w0:p11")[3]
+	has(t, workerRun, posixQuote(official)+" || exit 1; set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc", "命名 env 文件的 Worker 同样在文件之后注入阈值")
 
 	e = newEnv(t)
 	e.rawConfig(fmt.Sprintf(config, gateway, filepath.Join(e.root, "missing.env")))

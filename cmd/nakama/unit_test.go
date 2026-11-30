@@ -111,13 +111,13 @@ func TestParseEngine(t *testing.T) {
 
 func TestPaneCommandQuoting(t *testing.T) {
 	e, _ := parseEngine("pi/model-x:low")
-	eq(t, e.paneCommand("it's", ""), `pi --approve --provider 'it'\''s' --model 'model-x' --thinking 'low'`, "pi 命令")
+	eq(t, e.paneCommand("it's", "", 0), `pi --approve --provider 'it'\''s' --model 'model-x' --thinking 'low'`, "pi 命令")
 	ce, _ := parseEngine("ccenv/m")
-	eq(t, ce.paneCommand("", "/a b/$(x)'.env"), `set -a; . '/a b/$(x)'\''.env' || exit 1; set +a; cc --model 'm'`, "ccenv 命令")
+	eq(t, ce.paneCommand("", "/a b/$(x)'.env", 0), `set -a; . '/a b/$(x)'\''.env' || exit 1; set +a; cc --model 'm'`, "ccenv 命令")
 	cc, _ := parseEngine("cc")
-	eq(t, cc.paneCommand("", ""), "cc", "裸 cc 使用本机 Claude 默认值")
+	eq(t, cc.paneCommand("", "", 0), "cc", "裸 cc 使用本机 Claude 默认值")
 	haiku, _ := parseEngine("cc/haiku")
-	eq(t, haiku.paneCommand("", ""), "cc --model 'haiku'", "cc/haiku 不传 --effort")
+	eq(t, haiku.paneCommand("", "", 0), "cc --model 'haiku'", "cc/haiku 不传 --effort")
 	eq(t, posixQuote(""), "''", "空串")
 }
 
@@ -234,12 +234,12 @@ func TestCheckPlanConfirm(t *testing.T) {
 
 func TestStartArgs(t *testing.T) {
 	cx, _ := parseEngine("codex/gpt-6.2-sol:max")
-	eq(t, strings.Join(cx.startArgs(), " "),
+	eq(t, strings.Join(cx.startArgs(0), " "),
 		`--no-daemon --model gpt-6.2-sol -c model_reasoning_effort="max" --dangerously-bypass-approvals-and-sandbox --no-alt-screen`, "codex 参数")
 	qd, _ := parseEngine("qoder/Qwen3.8-Flash")
-	eq(t, strings.Join(qd.startArgs(), " "), "--model Qwen3.8-Flash --permission-mode bypass_permissions", "qoder 参数")
+	eq(t, strings.Join(qd.startArgs(0), " "), "--model Qwen3.8-Flash --permission-mode bypass_permissions", "qoder 参数")
 	ag, _ := parseEngine("agy/gemini-4-neon-high")
-	eq(t, strings.Join(ag.startArgs(), " "), "--model gemini-4-neon-high --dangerously-skip-permissions", "agy 参数")
+	eq(t, strings.Join(ag.startArgs(0), " "), "--model gemini-4-neon-high --dangerously-skip-permissions", "agy 参数")
 	eq(t, cx.sessionAfterPrompt(), true, "codex 首条 prompt 后才上报 session")
 	eq(t, ag.sessionAfterPrompt(), true, "agy 首条 prompt 后才上报 session")
 	eq(t, qd.sessionAfterPrompt(), false, "qoder 启动后即上报 session")
@@ -249,4 +249,59 @@ func TestStartArgs(t *testing.T) {
 			t.Errorf("%s 缺少启动提示", kind)
 		}
 	}
+}
+
+// Worker 启动时注入原生自动压缩阈值；Owner/Advisor 不注入（由协议经 long-task 在安全停点整理）。
+func TestLaunchCompactThreshold(t *testing.T) {
+	eq(t, launchCompactPct("worker"), 40, "Worker 40%")
+	eq(t, launchCompactPct("owner"), 0, "Owner 不注入")
+	eq(t, launchCompactPct("advisor"), 0, "Advisor 不注入")
+
+	cc, _ := parseEngine("cc/haiku")
+	eq(t, cc.paneCommand("", "", 40), "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'haiku'", "cc 注入比例")
+	ce, _ := parseEngine("ccenv/m")
+	eq(t, ce.paneCommand("", "/e.env", 40), `set -a; . '/e.env' || exit 1; set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'm'`, "ccenv 在 env 文件之后注入，env 文件不能覆盖")
+	pi, _ := parseEngine("pi/model-x:low")
+	eq(t, pi.paneCommand("p", "", 40), `pi --approve --provider 'p' --model 'model-x' --thinking 'low'`, "pi 没有按角色的阈值参数，不注入")
+
+	cx, _ := parseEngine("codex/gpt-6.2-sol:high")
+	has(t, strings.Join(cx.startArgs(40), " "), "-c model_auto_compact_token_limit=190000 --dangerously", "codex 按窗口 475k × 40% 注入")
+	lu, _ := parseEngine("codex/gpt-6-luna:max")
+	has(t, strings.Join(lu.startArgs(40), " "), "model_auto_compact_token_limit=103360", "luna 窗口 258.4k")
+	un, _ := parseEngine("codex/gpt-9-unknown:high")
+	hasNot(t, strings.Join(un.startArgs(40), " "), "model_auto_compact_token_limit", "窗口未知时不注入")
+	eq(t, codexCompactLimit(lu, 20), 0, "低于 6 万时不注入（会每轮压缩）")
+	sx, _ := parseEngine("codex/gpt-6.1-sol[1M]:high")
+	eq(t, codexCompactLimit(sx, 40), 400_000, "引擎后缀 [1M] 优先于查表")
+	for _, g := range []string{"qoder/Qwen3.8-Flash", "agy/gemini-4-neon-high"} {
+		e, _ := parseEngine(g)
+		hasNot(t, strings.Join(e.startArgs(40), " "), "compact", g+" 暂不注入")
+	}
+}
+
+func TestUpInjectsCompactOnlyForWorkers(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6.2-sol:high" }, "projects": {} }`)
+	e.mustRun("up")
+	var runs, starts []string
+	for _, a := range e.argvs() {
+		switch {
+		case len(a) > 2 && a[0] == "pane" && a[1] == "run":
+			runs = append(runs, strings.Join(a, " "))
+		case len(a) > 2 && a[0] == "agent" && a[1] == "start":
+			starts = append(starts, strings.Join(a, " "))
+		}
+	}
+	eq(t, len(runs), 2, "owner 与 worker 两条 cc 启动命令")
+	n := 0
+	for _, r := range runs {
+		if strings.Contains(r, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'haiku'") {
+			n++
+		} else {
+			hasNot(t, r, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "owner 不注入")
+		}
+	}
+	eq(t, n, 1, "只有 worker 注入")
+	eq(t, len(starts), 1, "advisor 经 agent start 启动")
+	hasNot(t, starts[0], "model_auto_compact_token_limit", "advisor 不注入")
 }

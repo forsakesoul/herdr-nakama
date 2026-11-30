@@ -32,7 +32,7 @@ func TestExampleClaudePreset(t *testing.T) {
 		if !ok {
 			t.Fatalf("invalid engine for %s: %q", tc.role, s)
 		}
-		eq(t, g.paneCommand("", ""), tc.command, tc.role+"/"+tc.input)
+		eq(t, g.paneCommand("", "", 0), tc.command, tc.role+"/"+tc.input)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // sendSetup：up + init 得到已初始化的组，并准备一份正文草稿。withAdvisor 时带一个 cc Advisor。
@@ -696,4 +697,90 @@ func TestSendLedgerRecordsWaitMs(t *testing.T) {
 		t.Fatalf("旧行不应有 wait_ms")
 	}
 	has(t, e.mustRun("status", "--team", id), "task op_x:", "旧台账下 status 正常")
+}
+
+// 投递大小：正文与消息头超限时在分配请求号前拒绝（不留文件、不记台账）；prompt 只带消息头与路径；同步回读截尾。
+func TestSendSizeLimits(t *testing.T) {
+	e, id, _ := sendSetup(t, true)
+	worker := id + "_execute"
+	root := filepath.Join(realPath(e.proj), ".nakama", id)
+	write := func(name, s string) string {
+		f := filepath.Join(e.root, name)
+		os.WriteFile(f, []byte(s), 0o644)
+		return f
+	}
+	args := func(task, file string, extra ...string) []string {
+		return append([]string{"send", "--team", id, "--from", "O1", "--task", task, "--to", "W1", "--title", "派单：大小", "--file", file}, extra...)
+	}
+
+	sentinel := "SENTINEL-BODY-LINE"
+	at := write("at.md", sentinel+"\n"+strings.Repeat("a", maxBody-len(sentinel)-1))
+	has(t, e.mustRun(args("op_ok", at)...), "delivery=SENT", "正好 64KB 仍可发送")
+	for _, p := range e.prompts(worker) {
+		hasNot(t, p, sentinel, "prompt 不内联正文")
+	}
+
+	before := len(e.prompts(worker))
+	has(t, e.mustFail(args("op_big", write("big.md", strings.Repeat("a", maxBody+1)))...), "超过 64KB 上限", "超过 64KB 拒绝")
+	_, err := os.Stat(filepath.Join(root, "op_big"))
+	eq(t, os.IsNotExist(err), true, "拒绝时不建任务目录")
+
+	small := write("small.md", "短正文\n")
+	has(t, e.mustFail(args("op_hdr", small, "--set", "note="+strings.Repeat("x", maxHeader))...), "超过 2KB 上限", "小正文、大消息头拒绝")
+	_, err = os.Stat(filepath.Join(root, "op_hdr"))
+	eq(t, os.IsNotExist(err), true, "消息头超限时也不建任务目录")
+	eq(t, len(e.prompts(worker)), before, "超限时不投递")
+
+	t.Setenv("FAKE_AGENT_READ_TEXT", "OLDEST-PART"+strings.Repeat("r", maxReadback)+"NEWEST-PART")
+	out := e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_ok", "--to", "A1", "--title", "确认：回读", "--file", small, "--reply", "sync")
+	has(t, out, "回读超过 16KB", "回读截断时标注")
+	has(t, out, "NEWEST-PART", "保留最新部分")
+	hasNot(t, out, "OLDEST-PART", "丢弃最早部分")
+}
+
+// 消息头上限按实际请求号与最终收件人计算：序号进位（O1-999 → O1-1000）与转交追加 relayed_by 都可能越线。
+func TestSendHeaderLimitUsesActualHeader(t *testing.T) {
+	e, id, _ := sendSetup(t, true)
+	sub := filepath.Join(realPath(e.proj), ".nakama", id, "op_h")
+	body := filepath.Join(e.root, "h.md")
+	os.WriteFile(body, []byte("短正文\n"), 0o644)
+	title := "派单：头"
+	// 让占位头（O1-000）恰好 2048 字节。
+	pad := func(req, from, to string) string {
+		m := message{Req: req, From: from, To: to, Title: title, Fields: map[string]string{"note": ""}}
+		return strings.Repeat("x", maxHeader-len(m.header()))
+	}
+	note := pad("op_h/O1-000", "O1", "W1")
+	os.MkdirAll(sub, 0o700)
+	os.WriteFile(filepath.Join(sub, "O1-999.md"), []byte("占位\n"), 0o600)
+	ledger := func() string { b, _ := os.ReadFile(filepath.Join(sub, ledgerName)); return string(b) }
+	before := ledger()
+	out := e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_h", "--to", "W1", "--title", title, "--file", body, "--set", "note="+note)
+	has(t, out, "消息头 2050 字节超过 2KB 上限", "进位后的实际消息头超限")
+	_, err := os.Stat(filepath.Join(sub, "O1-1000.md"))
+	eq(t, os.IsNotExist(err), true, "超限时不写消息文件")
+	eq(t, ledger(), before, "超限时不记台账")
+
+	// 转交：原消息恰好在上限内，A1 转交时追加 relayed_by=A1 后越线，不投递。
+	os.Remove(filepath.Join(sub, "O1-999.md"))
+	note = pad("op_h/O1-000", "O1", "W1")
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_h", "--to", "W1", "--title", title, "--file", body, "--set", "note="+note), "delivery=SENT", "上限内首次发送成功")
+	n := len(e.prompts(id + "_execute"))
+	has(t, e.mustFail("send", "--team", id, "--from", "A1", "--resend", "op_h/O1-000", "--to", "W1"), "超过 2KB 上限", "转交后的消息头超限")
+	eq(t, len(e.prompts(id+"_execute")), n, "转交超限时不投递")
+}
+
+// 回读截尾不切坏多字节字符；超大正文只读到上限加一字节即拒绝，并报告文件实际大小。
+func TestSendReadbackUTF8AndLargeBody(t *testing.T) {
+	e, id, body := sendSetup(t, true)
+	t.Setenv("FAKE_AGENT_READ_TEXT", strings.Repeat("中", 5462)) // 16386 字节，单行
+	out := e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_u", "--to", "A1", "--title", "确认：中文回读", "--file", body, "--reply", "sync")
+	has(t, out, "回读超过 16KB", "截断时标注")
+	eq(t, utf8.ValidString(out), true, "截尾后仍是合法 UTF-8")
+	has(t, out, strings.Repeat("中", 5000), "保留尾部完整字符")
+	t.Setenv("FAKE_AGENT_READ_TEXT", "")
+
+	big := filepath.Join(e.root, "big.md")
+	os.WriteFile(big, append([]byte("x"), make([]byte, 1<<20)...), 0o644)
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_u", "--to", "W1", "--title", "派单：大文件", "--file", big), "正文 1048577 字节超过 64KB 上限", "报告实际大小")
 }
