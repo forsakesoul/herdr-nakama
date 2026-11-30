@@ -396,19 +396,23 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 }
 
 // context_full：收件人用量 ≥90% 且没有已生效的原生压缩时，新请求不投递；回报与控制类消息照常；读数未知照常。
+// 用 pi Owner（有读数、没有可注入的原生阈值）覆盖拦截；cc/codex 的 Owner 启动时带兜底比例，与 Worker 一样豁免。
 func TestContextFullGuard(t *testing.T) {
 	e, id, body := ccSetup(t)
 	sess := "s-owner"
 	pane := e.str("roles", "O1", "pane")
 	e.rowDel("@" + pane)
-	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "claude", sess)
+	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "pi", sess)
 	e.stateSet(func(m map[string]any) {
-		m["roles"].(map[string]any)["O1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
+		o1 := m["roles"].(map[string]any)["O1"].(map[string]any)
+		o1["engine"] = "pi/deepseek-v4.1-flash[1M]:low"
+		o1["identity"].(map[string]any)["kind"] = "pi"
+		o1["identity"].(map[string]any)["session"] = sess
 	})
-	tr := filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl")
+	tr := filepath.Join(e.root, ".pi/agent/sessions/--proj--/2026-11-30T00-00-00-000Z_"+sess+".jsonl")
 	os.MkdirAll(filepath.Dir(tr), 0o755)
 	write := func(n string) {
-		os.WriteFile(tr, []byte(`{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":0,"cache_read_input_tokens":`+n+`,"cache_creation_input_tokens":0}}}`+"\n"), 0o644)
+		os.WriteFile(tr, []byte(`{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":0,"cacheRead":`+n+`,"cacheWrite":0}}}`+"\n"), 0o644)
 	}
 	send := func(extra ...string) (bool, string) {
 		return e.run(append([]string{"send", "--team", id, "--from", "A1", "--task", "op_f", "--to", "O1", "--title", "请求：审查", "--file", body}, extra...)...)
@@ -424,9 +428,10 @@ func TestContextFullGuard(t *testing.T) {
 	os.Remove(tr)
 	has(t, func() string { _, o := send("--reply", "async"); return o }(), "delivery=SENT", "读数未知照常投递")
 
-	// Worker 带原生阈值启动：即使读数高也不拦（原生压缩会处理）。
-	wr := &Role{Engine: "cc/haiku"}
-	eq(t, (&app{}).contextFull(wr, "W1", &message{Fields: map[string]string{}}), false, "Worker 有原生压缩时豁免")
+	// 带原生阈值启动的角色：即使读数高也不拦（原生压缩会处理）。
+	for _, c := range []struct{ eng, to string }{{"cc/haiku", "W1"}, {"cc", "O1"}, {"codex/gpt-6.2-sol:high", "A1"}} {
+		eq(t, (&app{}).contextFull(&Role{Engine: c.eng}, c.to, &message{Fields: map[string]string{}}), false, c.to+" 有原生压缩时豁免")
+	}
 }
 
 // long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁 → 1。

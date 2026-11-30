@@ -154,6 +154,7 @@ func TestCompactPctConfig(t *testing.T) {
 	eq(t, compactThreshold("owner"), 20, "缺省 Owner 20%")
 	eq(t, compactThreshold("advisor"), 30, "缺省 Advisor 30%")
 	eq(t, compactThreshold("worker"), 40, "缺省 Worker 40%")
+	eq(t, compactThreshold("fallback"), 50, "缺省兜底 50%")
 
 	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "cc", "compact_pct": { "owner": 15, "advisor": 25 } }, "projects": {} }`)
 	eq(t, compactThreshold("owner"), 15, "配置覆盖 Owner")
@@ -161,7 +162,7 @@ func TestCompactPctConfig(t *testing.T) {
 	eq(t, compactThreshold("worker"), 40, "未写的角色用缺省")
 	eq(t, ctxReading{used: 160_000, window: 1_000_000}.String("owner"), "ctx=160k/1M(16%) OVER", "status 按配置判定 OVER，无需重新建组")
 
-	for _, bad := range []string{`"compact_pct": 20`, `"compact_pct": {"owner": 0}`, `"compact_pct": {"owner": 95}`, `"compact_pct": {"owner": 12.5}`, `"compact_pct": {"boss": 20}`, `"compact_pct": {"owner": "20"}`} {
+	for _, bad := range []string{`"compact_pct": 20`, `"compact_pct": {"owner": 0}`, `"compact_pct": {"owner": 95}`, `"compact_pct": {"owner": 12.5}`, `"compact_pct": {"boss": 20}`, `"compact_pct": {"owner": "20"}`, `"compact_pct": {"fallback": 30}`, `"compact_pct": {"owner": 60}`} {
 		e2 := newEnv(t)
 		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
 		has(t, e2.mustFail("up"), "compact_pct", "up 拒绝不合法配置："+bad)
@@ -170,7 +171,8 @@ func TestCompactPctConfig(t *testing.T) {
 	}
 
 	e3 := newEnv(t)
-	e3.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct": { "worker": 30 } }, "projects": {} }`)
+	e3.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct": { "worker": 30, "fallback": 70 } }, "projects": {} }`)
 	e3.mustRun("up")
 	has(t, e3.argvOf("pane", "run", e3.str("roles", "W1", "pane"))[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=30 cc", "Worker 原生阈值取配置值")
+	has(t, e3.argvOf("pane", "run", e3.str("roles", "O1", "pane"))[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=70 cc", "Owner 兜底取配置值")
 }

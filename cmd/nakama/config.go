@@ -56,7 +56,8 @@ func (c *config) ccEnvFiles() map[string]any {
 	return asMap(asMap(c.root["default_profile"])["cc_env_files"])
 }
 
-// default_profile.compact_pct：按角色覆盖整理比例（1–90 的整数，占有效窗口的百分比），未写的角色用缺省值。
+// default_profile.compact_pct：按角色覆盖整理比例（1–90 的整数，占有效窗口的百分比），未写的角色用缺省值；
+// fallback 须高于 owner、advisor，否则原生兜底会抢在 long-task 之前压缩。
 func (c *config) compactPct() (map[string]int, error) {
 	m := map[string]int{}
 	for k, v := range defaultCompactPct {
@@ -73,9 +74,12 @@ func (c *config) compactPct() (map[string]int, error) {
 	for k, v := range obj {
 		n, isNum := v.(float64)
 		if _, known := defaultCompactPct[k]; !known || !isNum || n != float64(int(n)) || n < 1 || n > 90 {
-			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、advisor，值为 1–90 的整数"), k)
+			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、advisor、fallback，值为 1–90 的整数"), k)
 		}
 		m[k] = int(n)
+	}
+	if m["fallback"] <= max(m["owner"], m["advisor"]) {
+		return nil, errors.New(L("default_profile.compact_pct.fallback 须大于 owner 和 advisor"))
 	}
 	return m, nil
 }

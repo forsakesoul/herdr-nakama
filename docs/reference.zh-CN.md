@@ -49,7 +49,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 
 - **语言**：CLI 输出与 agent 提示词按 `NAKAMA_LANG=en|zh|ja` 选择，未设置时依次看 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`），否则为英文。该变量由插件进程读取，需设置在启动 Herdr 的环境里。`up` 与 `init` 须使用同一语言：各语言提示词不同，中途切换会被当作 protocol hash 漂移而拒绝。
 - 参数优先级：CLI > `default_profile` > 内置中立默认（缺配置则报错，不内置个人 provider）。
-- **`compact_pct`**：`default_profile.compact_pct` 按角色设置整理阈值（占有效窗口的百分比，1–90 的整数），如 `{"owner": 20, "advisor": 30, "worker": 40}`；未写的角色用缺省值，缺省即这三个数。Owner、Advisor 的缺省值按一次 9 小时 #160 编组的实测数据，取成本与压缩频率的折中（约每小时、每半小时压缩一次）。`status` 每次读取配置，改了立即作用于 `OVER` 判定，不必重新建组；Worker 的原生阈值在启动时注入，改了要对新启动的 Worker 才生效。不合法的值（非对象、未知角色、超出 1–90、非整数）会让 `up` 直接报错；`status` 遇到时回落缺省值。JSON 不支持注释，需要记下取值原因时可加一个本插件不读取的键，例如 `"_compact_pct_note": "…"`。
+- **`compact_pct`**：`default_profile.compact_pct` 按角色设置整理阈值（占有效窗口的百分比，1–90 的整数），如 `{"owner": 20, "advisor": 30, "worker": 40}`；未写的角色用缺省值，缺省即这三个数。Owner、Advisor 的缺省值按一次 9 小时 #160 编组的实测数据，取成本与压缩频率的折中（约每小时、每半小时压缩一次）。`status` 每次读取配置，改了立即作用于 `OVER` 判定，不必重新建组；Worker 的原生阈值在启动时注入，改了要对新启动的 Worker 才生效。`fallback`（缺省 50）是 Owner、Advisor 启动时注入的原生自动压缩兜底比例：平时由它们在安全停点经 long-task 按上面的阈值整理，漏了整理（如长时间与用户直接对话、没去看读数）时由引擎在该比例自行压缩；须大于 `owner` 与 `advisor`，同样只对新启动的角色生效。不合法的值（非对象、未知键、超出 1–90、非整数、`fallback` 不大于 `owner`/`advisor`）会让 `up` 直接报错；`status` 遇到时回落缺省值。JSON 不支持注释，需要记下取值原因时可加一个本插件不读取的键，例如 `"_compact_pct_note": "…"`。
 - **`auto_init`**：`default_profile.auto_init: true` 时，`up`（新建编组）与 `add` / `swap` 在启动成功后先释放自己的锁，再接着执行 `init`。默认关闭：分两步是为了让你在任何 prompt 发出前先核对各 pane 的模型和权限。用 `up` 恢复的半组不会自动初始化。
 - 引擎写法：`<launcher>/<model>[:effort]`，或 `engine_map` 的简写。
 - 本地未配置 `cc` 别名时，直接输入 `cc` 会使用本机 Claude Code 的默认模型和 effort。`cc/<model>` 指定模型，effort 由 Claude 决定，也可显式指定。Codex 和 Pi 省略 effort 时使用 `medium`。

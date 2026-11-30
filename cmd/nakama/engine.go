@@ -152,10 +152,14 @@ func (g engine) startArgs(pct int) []string {
 	return []string{"--model", g.model, "--permission-mode", "bypass_permissions"}
 }
 
-// 角色在启动时注入的原生自动压缩比例：只给 Worker；Owner/Advisor 由协议经 long-task 在安全停点整理。
+// 角色在启动时注入的原生自动压缩比例：Worker 用自身阈值；Owner/Advisor 平时经 long-task 在安全停点整理，
+// 启动时只注入更高的兜底比例。
 func launchCompactPct(kind string) int {
-	if kind == "worker" {
+	switch kind {
+	case "worker":
 		return compactThreshold("worker")
+	case "owner", "advisor":
+		return compactThreshold("fallback")
 	}
 	return 0
 }
