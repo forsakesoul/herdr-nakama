@@ -67,8 +67,10 @@ func TestEngineWindowAndString(t *testing.T) {
 	eq(t, engineWindow("cc", "claude-fable-5-2"), 0, "未实测的型号窗口未知")
 
 	eq(t, ctxReading{used: 400_000, window: 1_000_000}.String("worker"), "ctx=400k/1M(40%) OVER", "Worker 到 40% 标 OVER")
-	eq(t, ctxReading{used: 400_000, window: 1_000_000}.String("owner"), "ctx=400k/1M(40%)", "Owner 未到 50%")
-	eq(t, ctxReading{used: 500_000, window: 1_000_000}.String("advisor"), "ctx=500k/1M(50%) OVER", "Advisor 到 50%")
+	eq(t, ctxReading{used: 190_000, window: 1_000_000}.String("owner"), "ctx=190k/1M(19%)", "Owner 未到缺省 20%")
+	eq(t, ctxReading{used: 200_000, window: 1_000_000}.String("owner"), "ctx=200k/1M(20%) OVER", "Owner 到 20%")
+	eq(t, ctxReading{used: 290_000, window: 1_000_000}.String("advisor"), "ctx=290k/1M(29%)", "Advisor 未到缺省 30%")
+	eq(t, ctxReading{used: 300_000, window: 1_000_000}.String("advisor"), "ctx=300k/1M(30%) OVER", "Advisor 到 30%")
 	eq(t, ctxReading{used: 136_000, window: 258_400}.String("advisor"), "ctx=136k/258k(52%) OVER", "codex 窗口")
 	eq(t, ctxReading{used: 87_000}.String("worker"), "ctx=87k/?", "窗口未知不判断 OVER")
 	eq(t, ctxReading{used: -1, why: "no_session"}.String("worker"), "ctx=unknown(no_session)", "无读数")

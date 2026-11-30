@@ -16,8 +16,20 @@ import (
 // 各角色上下文用量：只读该角色已冻结 session 对应的原生记录，不按"最新文件"猜。
 // 压缩边界之后尚无新 usage 时报 unknown，避免沿用压缩前的高读数再次触发整理。
 
-// 角色触发整理的比例（占窗口）。Worker 由引擎原生自动压缩执行，Owner/Advisor 经 long-task。
-var compactPct = map[string]int{"worker": 40, "owner": 50, "advisor": 50}
+// 角色触发整理的比例（占窗口）缺省值，可用 default_profile.compact_pct 覆盖。Worker 由引擎原生自动压缩执行，
+// Owner/Advisor 经 long-task。Owner、Advisor 按 #160 的实测数据取成本与压缩频率的折中（约每小时、每半小时一次）。
+var defaultCompactPct = map[string]int{"worker": 40, "owner": 20, "advisor": 30}
+
+// 取配置中的比例：每次读取，改配置立即作用于 status 的 OVER 判定，不必重新建组；Worker 的原生阈值在启动时注入。
+// 配置不可读或不合法时回落缺省值（up 会先校验并拒绝不合法的配置）。
+func compactThreshold(kind string) int {
+	if cfg, err := loadConfig(); err == nil {
+		if m, err := cfg.compactPct(); err == nil {
+			return m[kind]
+		}
+	}
+	return defaultCompactPct[kind]
+}
 
 type ctxReading struct {
 	used, window int // used<0 表示没有可用读数
@@ -280,7 +292,7 @@ func (c ctxReading) String(kind string) string {
 	}
 	pct := c.used * 100 / c.window
 	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), pct)
-	if p, ok := compactPct[kind]; ok && pct >= p {
+	if p := compactThreshold(kind); p > 0 && pct >= p {
 		s += " OVER"
 	}
 	return s

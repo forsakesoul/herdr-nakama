@@ -66,12 +66,12 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 		return ""
 	}
 
-	appendLines(claude(sess["O1"]), usage("claude-opus-5-5", "300000"))
+	appendLines(claude(sess["O1"]), usage("claude-opus-5-5", "150000"))
 	appendLines(claude(sess["W1"]), usage("claude-haiku-5-5", "420000"))
 	appendLines(rollout, `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":130000,"total_tokens":136000},"model_context_window":475000}}}`)
 	st := e.mustRun("status", "--team", id)
-	has(t, roleLine(st, "O1"), "ctx=300k/1M(30%)", "Owner 读数")
-	hasNot(t, roleLine(st, "O1"), "OVER", "Owner 未到 50%")
+	has(t, roleLine(st, "O1"), "ctx=150k/1M(15%)", "Owner 读数")
+	hasNot(t, roleLine(st, "O1"), "OVER", "Owner 未到缺省 20%")
 	has(t, roleLine(st, "W1"), "ctx=420k/1M(42%) OVER", "Worker 超过 40%")
 	has(t, roleLine(st, "A1"), "ctx=136k/475k(28%)", "Advisor 读数取 codex 自报窗口")
 

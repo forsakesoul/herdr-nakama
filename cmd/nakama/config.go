@@ -56,6 +56,30 @@ func (c *config) ccEnvFiles() map[string]any {
 	return asMap(asMap(c.root["default_profile"])["cc_env_files"])
 }
 
+// default_profile.compact_pct：按角色覆盖整理比例（1–90 的整数，占有效窗口的百分比），未写的角色用缺省值。
+func (c *config) compactPct() (map[string]int, error) {
+	m := map[string]int{}
+	for k, v := range defaultCompactPct {
+		m[k] = v
+	}
+	raw, ok := asMap(c.root["default_profile"])["compact_pct"]
+	if !ok {
+		return m, nil
+	}
+	obj, isMap := raw.(map[string]any)
+	if !isMap {
+		return nil, errors.New(L("default_profile.compact_pct 须为对象，如 {\"owner\": 20}"))
+	}
+	for k, v := range obj {
+		n, isNum := v.(float64)
+		if _, known := defaultCompactPct[k]; !known || !isNum || n != float64(int(n)) || n < 1 || n > 90 {
+			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、advisor，值为 1–90 的整数"), k)
+		}
+		m[k] = int(n)
+	}
+	return m, nil
+}
+
 // 建组 / 加人 / 换人后是否接着初始化；缺省关闭，留给用户先核对各 pane 的模型与权限。
 func (c *config) autoInit() bool {
 	b, _ := asMap(c.root["default_profile"])["auto_init"].(bool)

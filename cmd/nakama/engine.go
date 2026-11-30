@@ -155,7 +155,7 @@ func (g engine) startArgs(pct int) []string {
 // 角色在启动时注入的原生自动压缩比例：只给 Worker；Owner/Advisor 由协议经 long-task 在安全停点整理。
 func launchCompactPct(kind string) int {
 	if kind == "worker" {
-		return compactPct["worker"]
+		return compactThreshold("worker")
 	}
 	return 0
 }

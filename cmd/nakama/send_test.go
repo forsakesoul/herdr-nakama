@@ -173,7 +173,8 @@ func TestProtocolIsScopedByRole(t *testing.T) {
 	has(t, owner, "使用 long-task Skill 的自动压缩分支整理本角色上下文", "owner 收自动压缩句")
 	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {
 		has(t, p, "--wait-idle 30m", name+" 收后台补投规则")
-		has(t, p, "Worker 为有效窗口的 40%，Owner 与 Advisor 为 50%", name+" 收阈值")
+		has(t, p, "阈值按角色由用户配置决定（default_profile.compact_pct）", name+" 收阈值来源")
+		hasNot(t, p, "Owner 与 Advisor 为 50%", name+" 协议不写死比例")
 	}
 	// h5：快照定义三角色可见；调度（S_A/S_AB）只给 Owner，写保护与预热只读例外给 Worker，快照审查来源给 Advisor。
 	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {

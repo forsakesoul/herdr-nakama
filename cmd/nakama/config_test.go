@@ -147,3 +147,30 @@ func TestStateDirFallbackToPluginDir(t *testing.T) {
 	t.Setenv("HERDR_PLUGIN_STATE_DIR", "/explicit")
 	eq(t, newStore().dir, "/explicit", "显式 HERDR_PLUGIN_STATE_DIR 优先于插件目录")
 }
+
+// default_profile.compact_pct：按角色覆盖整理比例；status 每次读取配置，up 拒绝不合法的值。
+func TestCompactPctConfig(t *testing.T) {
+	e, _, _ := ccSetup(t)
+	eq(t, compactThreshold("owner"), 20, "缺省 Owner 20%")
+	eq(t, compactThreshold("advisor"), 30, "缺省 Advisor 30%")
+	eq(t, compactThreshold("worker"), 40, "缺省 Worker 40%")
+
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "cc", "compact_pct": { "owner": 15, "advisor": 25 } }, "projects": {} }`)
+	eq(t, compactThreshold("owner"), 15, "配置覆盖 Owner")
+	eq(t, compactThreshold("advisor"), 25, "配置覆盖 Advisor")
+	eq(t, compactThreshold("worker"), 40, "未写的角色用缺省")
+	eq(t, ctxReading{used: 160_000, window: 1_000_000}.String("owner"), "ctx=160k/1M(16%) OVER", "status 按配置判定 OVER，无需重新建组")
+
+	for _, bad := range []string{`"compact_pct": 20`, `"compact_pct": {"owner": 0}`, `"compact_pct": {"owner": 95}`, `"compact_pct": {"owner": 12.5}`, `"compact_pct": {"boss": 20}`, `"compact_pct": {"owner": "20"}`} {
+		e2 := newEnv(t)
+		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
+		has(t, e2.mustFail("up"), "compact_pct", "up 拒绝不合法配置："+bad)
+		eq(t, e2.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
+		eq(t, compactThreshold("owner"), 20, "不合法时回落缺省："+bad)
+	}
+
+	e3 := newEnv(t)
+	e3.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct": { "worker": 30 } }, "projects": {} }`)
+	e3.mustRun("up")
+	has(t, e3.argvOf("pane", "run", e3.str("roles", "W1", "pane"))[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=30 cc", "Worker 原生阈值取配置值")
+}

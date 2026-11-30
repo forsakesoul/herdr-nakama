@@ -326,6 +326,9 @@ func (a *app) cmdUp(args []string) error {
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	if _, err := cfg.compactPct(); err != nil {
+		return a.fail("%v", err)
+	}
 	if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 		return err
 	}
