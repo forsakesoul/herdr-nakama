@@ -153,6 +153,8 @@ func fakeHerdr(args []string) {
 		switch cmd := get(3); {
 		case strings.Contains(cmd, "pi --approve"):
 			kind = "pi"
+		case strings.Contains(cmd, "agy --model"):
+			kind = "agy"
 		case strings.Contains(cmd, "cc"):
 			kind = "claude"
 		}
@@ -257,6 +259,11 @@ func fakeHerdr(args []string) {
 			sess = `{"value":"sess-late"}`
 		}
 		status := env("FAKE_STATUS", "idle")
+		if f := os.Getenv("NAKAMA_FAKE_STATUS_FILE"); f != "" { // 跨进程可改的状态：文件内容即 agent_status
+			if b, err := os.ReadFile(f); err == nil {
+				status = strings.TrimSpace(string(b))
+			}
+		}
 		if seq := os.Getenv("NAKAMA_FAKE_STATUS_SEQ"); seq != "" {
 			// 按成功 get 的次序逐个给出状态，末项重复；blocked/unknown 时无 session，进入 idle 等稳定状态后才上报 NAKAMA_FAKE_LATE_SESSION。
 			states := strings.Split(seq, ",")
@@ -271,7 +278,34 @@ func fakeHerdr(args []string) {
 			status = "working"
 		}
 		fmt.Printf(`{"result":{"agent":{"name":"%s","pane_id":"%s","terminal_id":"%s","agent":"%s","agent_session":%s,"agent_status":"%s"}}}`+"\n", name, r.pane, r.term, r.kind, sess, status)
+	case "agent wait":
+		if d := os.Getenv("NAKAMA_FAKE_WAIT_MKDIR"); d != "" { // 等待期间 long-task 建压缩锁，角色随即 idle
+			os.MkdirAll(d, 0o700)
+			if f := os.Getenv("NAKAMA_FAKE_STATUS_FILE"); f != "" {
+				os.WriteFile(f, []byte("idle"), 0o644)
+			}
+		}
+		if dir := os.Getenv("NAKAMA_FAKE_WAIT_BARRIER"); dir != "" {
+			os.WriteFile(filepath.Join(dir, fmt.Sprintf("ready.%d", os.Getpid())), nil, 0o644)
+			for i := 0; i < 400; i++ {
+				if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		fmt.Println(`{"result":{"ok":true}}`)
 	case "agent prompt":
+		if dir := os.Getenv("NAKAMA_FAKE_PROMPT_OVERLAP"); dir != "" { // 检测同一收件人的提交区是否重叠
+			marker := filepath.Join(dir, "inflight."+get(2))
+			if f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
+				f.Close()
+				time.Sleep(150 * time.Millisecond)
+				os.Remove(marker)
+			} else {
+				os.WriteFile(filepath.Join(dir, "overlap"), nil, 0o644)
+			}
+		}
 		if dir := os.Getenv("NAKAMA_FAKE_PROMPT_BARRIER"); dir != "" && get(2) == os.Getenv("NAKAMA_FAKE_PROMPT_BARRIER_NAME") {
 			os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
 			for i := 0; i < 400; i++ {

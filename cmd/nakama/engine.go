@@ -73,9 +73,10 @@ func (g engine) kind() string {
 	return "pi"
 }
 
-// cc/ccenv/pi 由 pane run 手动启动，init 时再 rename 绑定。
+// cc/ccenv/pi/agy 由 pane run 手动启动，init 时再 rename 绑定。agy 走 pane run 是为了给 Worker 带上
+// AGY_CLI_AUTO_COMPACT_OVERRIDE：herdr agent start 不能传环境变量。
 func (g engine) needsRename() bool {
-	return g.launcher == "cc" || g.launcher == "ccenv" || g.launcher == "pi"
+	return g.launcher == "cc" || g.launcher == "ccenv" || g.launcher == "pi" || g.launcher == "agy"
 }
 
 // 引擎启动提示（供 NEXT 输出）。
@@ -106,13 +107,19 @@ func (g engine) hint() string {
 }
 
 // pane run 的命令文本会进入目标 shell：env 文件内容绝不拼入，路径与参数一律 POSIX 单引号编码。
-// pct>0 时为 Claude 注入原生自动压缩比例（只作用于该条命令；ccenv 在 env 文件之后，env 文件不能覆盖）。
+// pct>0 时注入原生自动压缩比例（只作用于该条命令；ccenv 在 env 文件之后，env 文件不能覆盖）。
 func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
 	env := ""
 	if pct > 0 {
 		env = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + strconv.Itoa(pct) + " "
 	}
 	switch g.launcher {
+	case "agy":
+		c := "agy --model " + posixQuote(g.model) + " --dangerously-skip-permissions"
+		if pct > 0 {
+			c = "AGY_CLI_AUTO_COMPACT_OVERRIDE=" + strconv.Itoa(pct) + "% " + c
+		}
+		return c
 	case "cc":
 		c := env + "cc"
 		if g.model != "" {
@@ -133,7 +140,7 @@ func (g engine) sessionAfterPrompt() bool {
 	return g.launcher == "codex" || g.launcher == "agy"
 }
 
-// agent start 的参数（codex/qoder/agy）。
+// agent start 的参数（codex/qoder）。
 func (g engine) startArgs(pct int) []string {
 	if g.launcher == "codex" {
 		args := []string{"--no-daemon", "--model", g.model, "-c", `model_reasoning_effort="` + g.effort + `"`}
@@ -141,9 +148,6 @@ func (g engine) startArgs(pct int) []string {
 			args = append(args, "-c", "model_auto_compact_token_limit="+strconv.Itoa(n))
 		}
 		return append(args, "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen")
-	}
-	if g.launcher == "agy" {
-		return []string{"--model", g.model, "--dangerously-skip-permissions"}
 	}
 	return []string{"--model", g.model, "--permission-mode", "bypass_permissions"}
 }
@@ -167,4 +171,23 @@ func codexCompactLimit(g engine, pct int) int {
 		return n
 	}
 	return 0
+}
+
+// 引擎能力（2026-11-29 本机核实，见 docs/reference 的能力表）。功能只按这张表启用：
+// read 读用量；native 原生自动压缩阈值可按角色注入；longTask long-task 可压缩该会话；
+// idle 空闲状态可靠（后台自动补投依赖它）；ownerCompact Owner 可向其 Worker 发原生 /compact。
+type engineCaps struct{ read, native, longTask, idle, ownerCompact bool }
+
+func (g engine) caps() engineCaps {
+	switch g.launcher {
+	case "cc", "ccenv":
+		return engineCaps{read: true, native: true, longTask: true, idle: true, ownerCompact: true}
+	case "codex":
+		return engineCaps{read: true, native: true, longTask: true, idle: true, ownerCompact: true}
+	case "pi":
+		return engineCaps{read: true, longTask: true, ownerCompact: true}
+	case "agy":
+		return engineCaps{native: true, ownerCompact: true}
+	}
+	return engineCaps{} // qoder：工作中也可能报 idle，且不在 /compact 支持范围
 }
