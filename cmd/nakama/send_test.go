@@ -697,3 +697,42 @@ func TestSendLedgerRecordsWaitMs(t *testing.T) {
 	}
 	has(t, e.mustRun("status", "--team", id), "task op_x:", "旧台账下 status 正常")
 }
+
+// 投递大小：正文与消息头超限时在分配请求号前拒绝（不留文件、不记台账）；prompt 只带消息头与路径；同步回读截尾。
+func TestSendSizeLimits(t *testing.T) {
+	e, id, _ := sendSetup(t, true)
+	worker := id + "_execute"
+	root := filepath.Join(realPath(e.proj), ".nakama", id)
+	write := func(name, s string) string {
+		f := filepath.Join(e.root, name)
+		os.WriteFile(f, []byte(s), 0o644)
+		return f
+	}
+	args := func(task, file string, extra ...string) []string {
+		return append([]string{"send", "--team", id, "--from", "O1", "--task", task, "--to", "W1", "--title", "派单：大小", "--file", file}, extra...)
+	}
+
+	sentinel := "SENTINEL-BODY-LINE"
+	at := write("at.md", sentinel+"\n"+strings.Repeat("a", maxBody-len(sentinel)-1))
+	has(t, e.mustRun(args("op_ok", at)...), "delivery=SENT", "正好 64KB 仍可发送")
+	for _, p := range e.prompts(worker) {
+		hasNot(t, p, sentinel, "prompt 不内联正文")
+	}
+
+	before := len(e.prompts(worker))
+	has(t, e.mustFail(args("op_big", write("big.md", strings.Repeat("a", maxBody+1)))...), "超过 64KB 上限", "超过 64KB 拒绝")
+	_, err := os.Stat(filepath.Join(root, "op_big"))
+	eq(t, os.IsNotExist(err), true, "拒绝时不建任务目录")
+
+	small := write("small.md", "短正文\n")
+	has(t, e.mustFail(args("op_hdr", small, "--set", "note="+strings.Repeat("x", maxHeader))...), "超过 2KB 上限", "小正文、大消息头拒绝")
+	_, err = os.Stat(filepath.Join(root, "op_hdr"))
+	eq(t, os.IsNotExist(err), true, "消息头超限时也不建任务目录")
+	eq(t, len(e.prompts(worker)), before, "超限时不投递")
+
+	t.Setenv("FAKE_AGENT_READ_TEXT", "OLDEST-PART"+strings.Repeat("r", maxReadback)+"NEWEST-PART")
+	out := e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_ok", "--to", "A1", "--title", "确认：回读", "--file", small, "--reply", "sync")
+	has(t, out, "回读超过 16KB", "回读截断时标注")
+	has(t, out, "NEWEST-PART", "保留最新部分")
+	hasNot(t, out, "OLDEST-PART", "丢弃最早部分")
+}

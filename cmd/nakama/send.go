@@ -319,6 +319,25 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	return "UNKNOWN", code
 }
 
+const (
+	maxBody     = 64 << 10
+	maxHeader   = 2 << 10
+	maxReadback = 16 << 10
+)
+
+// 同步答复的回读会进入发件人的上下文：只保留最后 16KB，并给出完整读取的命令。
+func (a *app) syncReadback(name string) {
+	args := []string{"agent", "read", name, "--source", "recent-unwrapped", "--lines", "120"}
+	res := a.herdr(args...)
+	a.stderr.Write(res.stderr)
+	out := res.stdout
+	if len(out) > maxReadback {
+		out = out[len(out)-maxReadback:]
+		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：herdr %s）\n"), strings.Join(args, " "))
+	}
+	a.stdout.Write(out)
+}
+
 func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
 	m.Delivery, m.Note = a.deliver(t, sub, m, sync)
 	if err := a.appendLedger(sub, *m); err != nil {
@@ -330,7 +349,7 @@ func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
 		return a.fail(L("已投递，但 120 秒内未取得答复（READ_PENDING）：按协议 get/read 补读，不重发。"))
 	case m.Delivery == "SENT":
 		if sync {
-			a.herdrPass("agent", "read", t.role(m.To).Name, "--source", "recent-unwrapped", "--lines", "120")
+			a.syncReadback(t.role(m.To).Name)
 		}
 		return nil
 	case m.Delivery == "UNKNOWN":
@@ -417,6 +436,15 @@ func (a *app) cmdSend(args []string) error {
 	body, err := os.ReadFile(file)
 	if err != nil || strings.TrimSpace(string(body)) == "" {
 		return a.fail(L("正文文件为空或不可读：%s"), file)
+	}
+	// 硬上限在建任务目录与分配请求号之前检查：超限时不留消息文件、不记台账。
+	if len(body) > maxBody {
+		return a.fail(L("正文 %d 字节超过 64KB 上限，未发送：证据类内容改传路径，结论类内容按本角色输出格式压缩。"), len(body))
+	}
+	// 消息头会原样进入收件人的 prompt；请求号尚未分配，用同长度的占位估算。
+	probe := message{Req: task + "/O1-000", From: from, To: to, Title: title, Fields: fields}
+	if n := len(probe.header()); n > maxHeader {
+		return a.fail(L("消息头 %d 字节超过 2KB 上限（标题与 --set 合计），未发送：长内容放进正文文件。"), n)
 	}
 	// 提示而不阻断：大正文与任务目录过多都会推高后续 prompt 与恢复成本。
 	sub, created, err := a.taskSubdir(t, task, true)
