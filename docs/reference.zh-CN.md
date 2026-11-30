@@ -70,7 +70,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 
 失败验证、模型升级及调整授权遵循[共享协议中的 Claude 规则](../prompts/zh/protocol.md)。在册实例的引擎保持冻结；需要调整时，在安全停点交接后替换该角色实例（见「中途增减与替换角色」），或按协议在新 pane 建组。
 
-共享协议内容变更会改变对应语言的 `protocol_version`；本版本修改了 `protocol.md`，升级前创建的组在 init / add / swap 时会被拒绝，需重建。旧组初始化时若 hash 不匹配，需新建组，不能改写状态绕过。已有角色上下文不会自动刷新。
+共享协议内容变更会改变对应语言的 `protocol_version`；本版本修改了 `protocol.md`，升级前创建的组在 init / add / swap 时会被拒绝，需重建；其成员的 `rules` 与 `rules --section` 重读也会被拒绝并被提示停止写入，而 Worker 原生压缩后要重读规则，所以先让运行中的编组收束再升级；运行中的编组只需要二进制里的改动时，可只替换 `bin/nakama`，保留原 `prompts/`。旧组初始化时若 hash 不匹配，需新建组，不能改写状态绕过。已有角色上下文不会自动刷新。
 
 ## 用法
 

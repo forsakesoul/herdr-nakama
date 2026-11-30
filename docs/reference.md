@@ -70,7 +70,7 @@ This optional preset is selected by entering `claude` for a role. Check the actu
 
 Follow the [shared protocol's Claude rules](../prompts/en/protocol.md) for failure verification, model escalation and adjustment authorization. Instances on a team keep their frozen engines; when adjustment is needed, hand off at a safe stop and replace that role instance (see "Changing roles mid-task"), or create a team in a new pane under that protocol.
 
-Changing shared protocol content changes `protocol_version` for that language. This version changes `protocol.md`, so teams created before it are refused at init / add / swap and must be recreated. If an old team's hash does not match at initialization, create a new team rather than rewriting state to bypass the check. Existing role contexts are not refreshed automatically.
+Changing shared protocol content changes `protocol_version` for that language. This version changes `protocol.md`, so teams created before it are refused at init / add / swap and must be recreated; their `rules` and `rules --section` re-reads are refused too (the member is told to stop writing), and Workers re-read rules after a native compaction, so wind down running teams first, or replace only `bin/nakama` and keep the old `prompts/` when running teams just need the binary change. If an old team's hash does not match at initialization, create a new team rather than rewriting state to bypass the check. Existing role contexts are not refreshed automatically.
 
 ## Usage
 

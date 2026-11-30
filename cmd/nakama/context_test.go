@@ -204,17 +204,21 @@ func TestContextWindowPriority(t *testing.T) {
 func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
 	e := newEnv(t)
 	e.config("normal")
-	e.mustRun("up", "--advisor", "cc")
+	e.mustRun("up", "--worker", "cc", "--advisor", "cc")
 	id := e.teamID()
 	e.mustRun("init", "--team", id)
-	sess := "sess-a1"
+	// A1 与 W1 都是 41%：A1 过 30%、W1 过 40%，两者 stdout 都标 OVER。
+	for _, rn := range []string{"A1", "W1"} {
+		sess := "sess-" + rn
+		p := e.str("roles", rn, "pane")
+		e.rowDel("@" + p)
+		e.rowSet(e.str("roles", rn, "name"), p, e.str("roles", rn, "identity", "terminal_id"), "claude", sess)
+		e.stateSet(func(m map[string]any) {
+			m["roles"].(map[string]any)[rn].(map[string]any)["identity"].(map[string]any)["session"] = sess
+		})
+		writeFile(t, filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl"), lines(claudeUsage))
+	}
 	pane := e.str("roles", "A1", "pane")
-	e.rowDel("@" + pane)
-	e.rowSet(e.str("roles", "A1", "name"), pane, e.str("roles", "A1", "identity", "terminal_id"), "claude", sess)
-	e.stateSet(func(m map[string]any) {
-		m["roles"].(map[string]any)["A1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
-	})
-	writeFile(t, filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl"), lines(claudeUsage))
 	status := func(callerPane string) (string, string) {
 		t.Setenv("HERDR_PANE_ID", callerPane)
 		var out, errb syncBuf
@@ -235,4 +239,12 @@ func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
 	eq(t, warn, "", "其他角色调用时不提示 A1")
 	_, warn = status("")
 	eq(t, warn, "", "不在 pane 内调用时不提示")
+	out, warn = status(e.str("roles", "W1", "pane"))
+	has(t, out, " W1  name=", "stdout 有 W1 行")
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, " W1  name=") && !strings.Contains(l, "ctx=412k/1M(41%) OVER") {
+			t.Fatalf("Worker 自己的行应标 OVER：%s", l)
+		}
+	}
+	eq(t, warn, "", "Worker 由引擎原生压缩，不提示")
 }
