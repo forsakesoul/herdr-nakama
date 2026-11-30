@@ -371,11 +371,14 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 		return ""
 	}
 	st := e.mustRun("status", "--team", id)
-	has(t, line(st, "O1"), "auto_compact=disabled(long_task_contract)", "未装 long-task 时 Owner 不自动压缩")
-	has(t, line(st, "A1"), "auto_compact=disabled(long_task_contract)", "Advisor 同上")
+	has(t, line(st, "O1"), "auto_compact=disabled(long_task_missing)", "未装 long-task 时 Owner 不自动压缩")
+	has(t, line(st, "A1"), "auto_compact=disabled(long_task_missing)", "Advisor 同上")
 	hasNot(t, line(st, "W1"), "auto_compact", "Worker 走原生阈值，不显示")
 
 	old := longTaskContract
+	t.Cleanup(func() { longTaskContract = old })
+	longTaskContract = func() int { return 0 }
+	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=disabled(long_task_outdated)", "旧版 long-task 不支持输入锁")
 	longTaskContract = func() int { return 1 }
 	t.Cleanup(func() { longTaskContract = old })
 	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=enabled", "契约满足时 enabled")
@@ -424,4 +427,19 @@ func TestContextFullGuard(t *testing.T) {
 	// Worker 带原生阈值启动：即使读数高也不拦（原生压缩会处理）。
 	wr := &Role{Engine: "cc/haiku"}
 	eq(t, (&app{}).contextFull(wr, "W1", &message{Fields: map[string]string{}}), false, "Worker 有原生压缩时豁免")
+}
+
+// long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁 → 1。
+func TestProbeLongTask(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("NAKAMA_LONG_TASK_DIR", "")
+	eq(t, probeLongTask(), -1, "没装")
+	script := filepath.Join(home, ".claude/skills/long-task/scripts/compact.py")
+	writeFile(t, script, []byte("import sys\nsys.exit(2)\n"))
+	eq(t, probeLongTask(), 0, "旧版")
+	custom := filepath.Join(home, "custom")
+	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1}')\n"))
+	t.Setenv("NAKAMA_LONG_TASK_DIR", custom)
+	eq(t, probeLongTask(), 1, "自定义位置的新版优先取最高版本")
 }

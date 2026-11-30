@@ -149,15 +149,17 @@ func (a *app) lockAttempt(t *Team, req string, d time.Duration) (release func(),
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true
 }
 
-// 已安装 long-task 的契约版本（0 表示未找到或不支持输入锁）。Owner/Advisor 的自动压缩只在 ≥1 时启用：
+// 已安装 long-task 的契约版本：-1 表示没找到（long-task 是可选的），0 表示找到但不支持输入锁（旧版）。Owner/Advisor 的自动压缩只在 ≥1 时启用：
 // 旧版 long-task 不取输入锁，挡不住"发送开始后才进入压缩"。
 // ponytail: 只查常见的 Skill 安装位置，自定义位置用 NAKAMA_LONG_TASK_DIR 指定。
-var longTaskContract = sync.OnceValue(func() int {
+var longTaskContract = sync.OnceValue(probeLongTask)
+
+func probeLongTask() int {
 	home := os.Getenv("HOME")
 	dirs := []string{os.Getenv("NAKAMA_LONG_TASK_DIR"),
 		filepath.Join(home, ".claude", "skills", "long-task"), filepath.Join(home, ".codex", "skills", "long-task"),
 		filepath.Join(home, ".agents", "skills", "long-task"), filepath.Join(home, ".pi", "agent", "skills", "long-task")}
-	best := 0
+	best := -1
 	for _, d := range dirs {
 		script := filepath.Join(d, "scripts", "compact.py")
 		if d == "" || !readableFile(script) {
@@ -169,12 +171,13 @@ var longTaskContract = sync.OnceValue(func() int {
 		var c struct {
 			InputLock int `json:"input_lock"`
 		}
-		if err == nil && json.Unmarshal(out, &c) == nil && c.InputLock > best {
-			best = c.InputLock
+		if err != nil || json.Unmarshal(out, &c) != nil {
+			c.InputLock = 0 // 旧版没有 contract 子命令
 		}
+		best = max(best, c.InputLock)
 	}
 	return best
-})
+}
 
 // Owner/Advisor 经 long-task 自动压缩的前提：读数、long-task、可靠的空闲状态，以及支持输入锁的 long-task。
 func autoCompactState(r *Role, kind string) string {
@@ -191,8 +194,10 @@ func autoCompactState(r *Role, kind string) string {
 		why = "no_long_task"
 	case !c.idle:
 		why = "idle_unreliable"
+	case longTaskContract() < 0:
+		why = "long_task_missing"
 	case longTaskContract() < 1:
-		why = "long_task_contract"
+		why = "long_task_outdated"
 	}
 	if why != "" {
 		return " auto_compact=disabled(" + why + ")"
