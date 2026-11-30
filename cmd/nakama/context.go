@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// 各角色上下文用量：只读该角色已冻结 session 对应的原生记录，不按"最新文件"猜。
+// 压缩边界之后尚无新 usage 时报 unknown，避免沿用压缩前的高读数再次触发整理。
+
+// 角色触发整理的比例（占窗口）。Worker 由引擎原生自动压缩执行，Owner/Advisor 经 long-task。
+var compactPct = map[string]int{"worker": 40, "owner": 50, "advisor": 50}
+
+type ctxReading struct {
+	used, window int // used<0 表示没有可用读数
+	model, why   string
+}
+
+const ctxTailBytes = 2 << 20
+
+// 只收录本机记录中自动压缩前用量接近 98 万（1M 窗口）的型号。同一型号的会话也可能被调小自动压缩窗口，
+// 那只会更早压缩；此时百分比偏低，属已知上限。
+var ctxWindowByModel = []struct {
+	prefix string
+	window int
+}{
+	{"claude-opus-5", 1_000_000}, {"claude-sonnet-5", 1_000_000}, {"claude-haiku-5", 1_000_000},
+	// codex 会话自报的 model_context_window（本机 rollout 统计）。
+	{"gpt-6.1-sol", 475_000}, {"gpt-6.2-sol", 475_000}, {"gpt-6-luna", 258_400}, {"gpt-6.2-astra", 258_400},
+}
+
+var engineWindowRe = regexp.MustCompile(`\[([0-9]+)([KkMm])\]$`)
+
+// obs 是 status 刚取得的 pane 观测。观测到的身份与冻结身份不一致（换了会话、终端或名称）时报
+// identity_drift，不再展示冻结会话的旧读数。codex/agy 首条 prompt 后才上报 session，冻结值可能仍为空，
+// 此时按 fillSession 的单向补全规则采用观测值，不落盘。没有观测（pane 不在）时只能按冻结身份读。
+func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
+	if r.Identity == nil {
+		return ctxReading{used: -1, why: "no_session"}
+	}
+	frozen, s := *r.Identity, r.Identity.Session
+	if got := obs.ident(); obs.PaneID != "" {
+		sameButSession := got.TerminalID == frozen.TerminalID && got.PaneID == frozen.PaneID && got.Kind == frozen.Kind
+		switch filled, fill := fillSession(frozen, got); {
+		case obs.Name != r.Name || !sameButSession:
+			return ctxReading{used: -1, why: "identity_drift"}
+		case s == "" && fill:
+			s = filled.Session
+		case s != "" && got.Session != "" && got.Session != s:
+			return ctxReading{used: -1, why: "identity_drift"}
+		}
+	}
+	if s == "" {
+		return ctxReading{used: -1, why: "no_session"}
+	}
+	home := os.Getenv("HOME")
+	envOr := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return def
+	}
+	var root, pattern string
+	var parse func([]byte) ctxReading
+	switch r.Identity.Kind {
+	case "claude":
+		root, parse = filepath.Join(envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "projects"), parseClaudeCtx
+		pattern = filepath.Join(root, "*", s+".jsonl")
+	case "codex":
+		root, parse = filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "sessions"), parseCodexCtx
+		pattern = filepath.Join(root, "*", "*", "*", "rollout-*-"+s+".jsonl")
+	case "pi":
+		root, parse = filepath.Join(envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "sessions"), parsePiCtx
+		pattern = filepath.Join(root, "*", "*_"+s+".jsonl")
+	default:
+		return ctxReading{used: -1, why: "unsupported_engine"}
+	}
+	var files []string
+	switch {
+	// Herdr 对 pi 上报的 session 就是会话文件的绝对路径：须恰在 sessions/<目录>/ 下，才直接采用。
+	case r.Identity.Kind == "pi" && filepath.IsAbs(s):
+		if filepath.Clean(s) != s || filepath.Dir(filepath.Dir(s)) != root || !strings.HasSuffix(s, ".jsonl") {
+			return ctxReading{used: -1, why: "bad_session"}
+		}
+		files = []string{s}
+	case strings.ContainsAny(s, `/\*?[`):
+		return ctxReading{used: -1, why: "bad_session"}
+	default:
+		files, _ = filepath.Glob(pattern)
+	}
+	if len(files) != 1 {
+		return ctxReading{used: -1, why: fmt.Sprintf("transcript_%d", len(files))}
+	}
+	tail, err := readTail(files[0], ctxTailBytes)
+	if err != nil {
+		return ctxReading{used: -1, why: "unreadable"}
+	}
+	c := parse(tail)
+	// 窗口优先级：会话自报 → 引擎写法后缀 → 型号表（记录里的实际模型，缺失时用配置模型）。
+	if c.window <= 0 {
+		model := c.model
+		if g, ok := parseEngine(r.Engine); model == "" && ok {
+			model = g.model
+		}
+		c.window = engineWindow(r.Engine, model)
+	}
+	return c
+}
+
+// 引擎写法后缀（如 [1M]）优先，其次按记录中的实际模型查表；都没有则 0（窗口未知）。
+func engineWindow(eng, model string) int {
+	if g, ok := parseEngine(eng); ok {
+		if m := engineWindowRe.FindStringSubmatch(g.model); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if strings.EqualFold(m[2], "m") {
+				return n * 1_000_000
+			}
+			return n * 1_000
+		}
+	}
+	for _, w := range ctxWindowByModel {
+		if strings.HasPrefix(model, w.prefix) {
+			return w.window
+		}
+	}
+	return 0
+}
+
+func readTail(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	off := st.Size() - max
+	if off < 0 {
+		off = 0
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, off, st.Size()-off))
+	if err != nil {
+		return nil, err
+	}
+	if off > 0 { // 丢掉被截断的首行
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		} else {
+			b = nil
+		}
+	}
+	return b, nil
+}
+
+// 逐行解码；格式不认识的行跳过。全程没有读数时 why=no_usage。
+func scanCtx(b []byte, line func(raw map[string]json.RawMessage, c *ctxReading)) ctxReading {
+	c := ctxReading{used: -1, why: "no_usage"}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 1<<20), ctxTailBytes)
+	for sc.Scan() {
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(sc.Bytes(), &raw) == nil {
+			line(raw, &c)
+		}
+	}
+	if c.used >= 0 {
+		c.why = ""
+	}
+	return c
+}
+
+func str(raw map[string]json.RawMessage, k string) string {
+	var s string
+	_ = json.Unmarshal(raw[k], &s)
+	return s
+}
+
+func compacted(c *ctxReading) { c.used, c.why = -1, "after_compaction" }
+
+func parseClaudeCtx(b []byte) ctxReading {
+	return scanCtx(b, func(raw map[string]json.RawMessage, c *ctxReading) {
+		switch str(raw, "type") {
+		case "system":
+			if str(raw, "subtype") == "compact_boundary" {
+				compacted(c)
+			}
+		case "assistant":
+			var m struct {
+				Model string
+				Usage *struct {
+					Input  int `json:"input_tokens"`
+					Read   int `json:"cache_read_input_tokens"`
+					Create int `json:"cache_creation_input_tokens"`
+				}
+			}
+			if json.Unmarshal(raw["message"], &m) != nil || m.Usage == nil || m.Model == "<synthetic>" {
+				return
+			}
+			if n := m.Usage.Input + m.Usage.Read + m.Usage.Create; n > 0 {
+				c.used, c.model = n, m.Model
+			}
+		}
+	})
+}
+
+func parseCodexCtx(b []byte) ctxReading {
+	return scanCtx(b, func(raw map[string]json.RawMessage, c *ctxReading) {
+		switch str(raw, "type") {
+		case "compacted":
+			compacted(c)
+		case "turn_context":
+			var p struct{ Model string }
+			if json.Unmarshal(raw["payload"], &p) == nil && p.Model != "" {
+				c.model = p.Model
+			}
+		case "event_msg":
+			var p struct {
+				Type string
+				Info *struct {
+					Last struct {
+						Total int `json:"total_tokens"`
+					} `json:"last_token_usage"`
+					Window int `json:"model_context_window"`
+				}
+			}
+			// 用量取该轮 total_tokens（含输出，下一轮会进入上下文）。压缩后 codex 先记一条全零的 token_count：
+			// 那不是 0%，仍按压缩后无读数处理。
+			if json.Unmarshal(raw["payload"], &p) != nil || p.Type != "token_count" || p.Info == nil || p.Info.Last.Total <= 0 {
+				return
+			}
+			c.used, c.window = p.Info.Last.Total, p.Info.Window
+		}
+	})
+}
+
+func parsePiCtx(b []byte) ctxReading {
+	return scanCtx(b, func(raw map[string]json.RawMessage, c *ctxReading) {
+		switch str(raw, "type") {
+		case "compaction":
+			compacted(c)
+		case "message":
+			var m struct {
+				Role       string
+				Model      string
+				StopReason string
+				Usage      *struct{ TotalTokens, Input, Output, CacheRead, CacheWrite int }
+			}
+			// 与 pi 原生 calculateContextTokens 一致：totalTokens 优先，否则四项相加；跳过中止、出错与全零回合。
+			if json.Unmarshal(raw["message"], &m) != nil || m.Role != "assistant" || m.Usage == nil || m.StopReason == "aborted" || m.StopReason == "error" {
+				return
+			}
+			n := m.Usage.TotalTokens
+			if n == 0 {
+				n = m.Usage.Input + m.Usage.Output + m.Usage.CacheRead + m.Usage.CacheWrite
+			}
+			if n > 0 {
+				c.used, c.model = n, m.Model
+			}
+		}
+	})
+}
+
+// status 行尾的读数段：ctx=412k/1M(41%)，超过本角色比例时追加 OVER；窗口未知只给用量。
+func (c ctxReading) String(kind string) string {
+	if c.used < 0 {
+		return "ctx=unknown(" + c.why + ")"
+	}
+	if c.window <= 0 {
+		return "ctx=" + kTokens(c.used) + "/?"
+	}
+	pct := c.used * 100 / c.window
+	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), pct)
+	if p, ok := compactPct[kind]; ok && pct >= p {
+		s += " OVER"
+	}
+	return s
+}
+
+func kTokens(n int) string {
+	if n >= 1_000_000 && n%1_000_000 == 0 {
+		return strconv.Itoa(n/1_000_000) + "M"
+	}
+	return strconv.Itoa((n+500)/1000) + "k"
+}

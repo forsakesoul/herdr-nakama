@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -98,10 +99,15 @@ func (g engine) hint() string {
 }
 
 // pane run 的命令文本会进入目标 shell：env 文件内容绝不拼入，路径与参数一律 POSIX 单引号编码。
-func (g engine) paneCommand(piProvider, ccEnv string) string {
+// pct>0 时为 Claude 注入原生自动压缩比例（只作用于该条命令；ccenv 在 env 文件之后，env 文件不能覆盖）。
+func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
+	env := ""
+	if pct > 0 {
+		env = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + strconv.Itoa(pct) + " "
+	}
 	switch g.launcher {
 	case "cc":
-		c := "cc"
+		c := env + "cc"
 		if g.model != "" {
 			c += " --model " + posixQuote(g.model)
 		}
@@ -110,7 +116,7 @@ func (g engine) paneCommand(piProvider, ccEnv string) string {
 		}
 		return c
 	case "ccenv":
-		return "set -a; . " + posixQuote(ccEnv) + " || exit 1; set +a; cc --model " + posixQuote(g.model)
+		return "set -a; . " + posixQuote(ccEnv) + " || exit 1; set +a; " + env + "cc --model " + posixQuote(g.model)
 	}
 	return "pi --approve --provider " + posixQuote(piProvider) + " --model " + posixQuote(g.model) + " --thinking " + posixQuote(g.effort)
 }
@@ -121,13 +127,37 @@ func (g engine) sessionAfterPrompt() bool {
 }
 
 // agent start 的参数（codex/qoder/agy）。
-func (g engine) startArgs() []string {
+func (g engine) startArgs(pct int) []string {
 	if g.launcher == "codex" {
-		return []string{"--no-daemon", "--model", g.model, "-c", `model_reasoning_effort="` + g.effort + `"`,
-			"--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen"}
+		args := []string{"--no-daemon", "--model", g.model, "-c", `model_reasoning_effort="` + g.effort + `"`}
+		if n := codexCompactLimit(g, pct); n > 0 {
+			args = append(args, "-c", "model_auto_compact_token_limit="+strconv.Itoa(n))
+		}
+		return append(args, "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen")
 	}
 	if g.launcher == "agy" {
 		return []string{"--model", g.model, "--dangerously-skip-permissions"}
 	}
 	return []string{"--model", g.model, "--permission-mode", "bypass_permissions"}
+}
+
+// 角色在启动时注入的原生自动压缩比例：只给 Worker；Owner/Advisor 由协议经 long-task 在安全停点整理。
+func launchCompactPct(kind string) int {
+	if kind == "worker" {
+		return compactPct["worker"]
+	}
+	return 0
+}
+
+// codex 的阈值是绝对 token 数：窗口取引擎写法后缀（如 [1M]），否则查实测表，都没有不注入。压缩后上下文回不到系统提示与工具定义以下
+// （实测约 3 万），阈值过低会每轮都压缩，所以低于 6 万时也不注入。
+func codexCompactLimit(g engine, pct int) int {
+	w := engineWindow(g.launcher+"/"+g.model, g.model)
+	if pct <= 0 || w <= 0 {
+		return 0
+	}
+	if n := w * pct / 100; n >= 60_000 {
+		return n
+	}
+	return 0
 }

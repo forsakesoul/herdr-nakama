@@ -126,6 +126,7 @@ nakama update [--check] [--yes]
 各角色用 `nakama send` 投递业务消息，不再手写 `herdr agent prompt`；完整命令行（已填好状态目录和编组 ID）写在每个角色的初始化 prompt 里。
 
 - **一次发送做什么**：按任务目录里已有的文件分配请求号 `<task_id>/<成员键>-<序号>`，写入消息文件，核验收件人的冻结身份，再投递一条只含消息头、关联字段和 `file=<路径>` 的 prompt。`--reply sync` 最多等待 120 秒，然后输出收件人最近的回复。
+- **大小限制**：正文超过 16KB 提示改传路径；超过 64KB 拒绝发送，消息头（标题与全部 `--set` 合计）超过 2KB 也拒绝，二者都在分配请求号前检查，不留消息文件和台账。`--reply sync` 的回读只保留最后 16KB，并给出完整读取的命令。
 - **收件人不可用时**：只有 idle/done 的收件人会收到输入。working 时最多等待 60 秒一次；仍在 working、blocked、unknown 或身份漂移时不发送任何输入，命令输出 `delivery=NOT_SENT` 并以非零退出。消息和请求号保留在磁盘上，之后用 `--resend <req>` 投递同一条消息。
 - **投递状态**：`SENT`；`NOT_SENT`；`UNKNOWN`（prompt 命令失败且无法证明输入是否送达，重投前先用 `herdr agent read` 核对）；`SYNC`（`--no-deliver`：只记录、不反向投递的同步答复）。prompt 发出前先记为 `UNKNOWN`，所以进程被杀不会把一条可能已送达的消息留成未发送。
 - **通用转交**：由作者以外的成员执行 `--resend <req> --to <成员>`，消息原样转交，消息头多出 `relayed_by`。Worker → Advisor → Owner 的代收不再作为策略使用。
@@ -218,6 +219,8 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 架构任务在已安装 `architecture` Skill（用户自定义，插件不提供）时按当前角色读取，未安装则按原交接契约继续并注明缺口。插件不自动安装 Skill、不改变角色分工或派生团队。模板变更不会刷新已有角色上下文；未完成初始化的旧组仍受原协议 hash 漂移检查保护，不清除状态绕过。
 
 用户主动要求任一角色压缩时，使用已安装 [`long-task`](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill（用户自定义的压缩 Skill，插件不内置）的自动压缩分支；本插件只保留与既有职责、暂停/恢复授权及请求状态的衔接规则。后台控制只针对调用者自己的会话，未安装或控制面不支持时保留恢复信息并报告缺口。 Owner 与 Advisor 只有在项目上下文文件或需求中明确授权自动压缩时才在阈值处自行原生压缩；否则报告“已到阈值、未压缩”及手动 /compact 入口。
+
+`status` 在每个角色行末输出上下文读数，如 `ctx=412k/1M(41%)`。读数只来自该角色冻结 session 对应的原生记录（Claude Code 的 transcript、Codex 的 rollout、Pi 的会话文件），不按最新文件猜；用量含该轮输出（Codex 取 `total_tokens`，Pi 与其原生算法一致）。窗口依次取会话自报值（Codex）、引擎写法的 `[1M]` 后缀、本机实测表（优先按记录中的实际模型，缺失时按配置模型），都没有时只显示用量（`/?`）。压缩边界之后尚无新用量、记录无法唯一定位时输出 `ctx=unknown(<原因>)`；观测到的身份与冻结身份不一致（换了会话、终端或名称）时输出 `ctx=unknown(identity_drift)`，不展示旧会话读数。Worker 到 40%、Owner 与 Advisor 到 50% 时标 `OVER`。Worker 启动时注入原生自动压缩阈值（40%）：Claude Code 用 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`，Codex 用按窗口折算的 `model_auto_compact_token_limit`（窗口未知或折算不足 6 万时不注入）；Pi、Qoder、agy 暂不注入。Owner 与 Advisor 不注入。
 
 ## 测试
 

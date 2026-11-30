@@ -39,10 +39,10 @@ func TestResumeUsesSavedEngineDefaults(t *testing.T) {
 		name, engine, launch, saved string
 		legacy                      bool
 	}{
-		{"legacy Claude", "cc", "cc --model 'claude-opus-5-5' --effort 'medium'", "cc/claude-opus-5-5:medium", true},
+		{"legacy Claude", "cc", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'claude-opus-5-5' --effort 'medium'", "cc/claude-opus-5-5:medium", true},
 		{"legacy Sol", "codex/gpt-6.1-sol[1M]", `--model gpt-6.1-sol[1M] -c model_reasoning_effort="high"`, "codex/gpt-6.1-sol[1M]:high", true},
 		{"legacy Sol explicit effort", "codex/gpt-6.1-sol:medium", `--model gpt-6.1-sol -c model_reasoning_effort="medium"`, "codex/gpt-6.1-sol:medium", true},
-		{"local Claude", "cc", "cc", "cc", false},
+		{"local Claude", "cc", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc", "cc", false},
 		{"local Sol", "codex/gpt-6.2-sol", `--model gpt-6.2-sol -c model_reasoning_effort="medium"`, "codex/gpt-6.2-sol", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

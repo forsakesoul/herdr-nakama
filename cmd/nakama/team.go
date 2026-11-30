@@ -207,13 +207,14 @@ func startWait() time.Duration {
 	return 600 * time.Second
 }
 
-func (a *app) launch(raw, name, pane string) error {
+func (a *app) launch(raw, name, pane, kind string) error {
 	eng, _ := parseEngine(raw)
+	pct := launchCompactPct(kind)
 	if !eng.needsRename() {
-		return a.startAgent(name, eng.kind(), pane, eng.startArgs())
+		return a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
 	// env 文件路径会出现在 pane 命令文本中（不是密钥）；其内容绝不拼入命令/状态/prompt/日志。
-	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFile)); !r.ok() {
+	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFile, pct)); !r.ok() {
 		return errExit
 	}
 	return nil
@@ -229,7 +230,7 @@ func (a *app) runLaunch(t *Team, rn string) error {
 		return err
 	}
 	unknown := func() error { t.Pending.Delivery = "UNKNOWN"; _ = a.save(t); return errExit }
-	if a.launch(r.Engine, r.Name, string(r.Pane)) != nil {
+	if a.launch(r.Engine, r.Name, string(r.Pane), kindOf(rn)) != nil {
 		return unknown()
 	}
 	r.Launched = true
@@ -1022,7 +1023,7 @@ func (a *app) statusTeam(t *Team) {
 		if r.TeamUpdate {
 			upd = " team_update=pending"
 		}
-		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s\n", kindOf(rn), rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd)
+		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s\n", kindOf(rn), rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, a.contextUsage(r, o).String(kindOf(rn)))
 	}
 	for _, x := range t.Retired {
 		a.outf("  retired %s%d name=%s pane=%s engine=%s op=%s\n", strings.ToUpper(x.Role[:1]), x.Instance, x.Name, x.Pane, x.Engine, x.Op)
