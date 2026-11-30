@@ -164,6 +164,14 @@ func launchCompactPct(kind string) int {
 	return 0
 }
 
+// 启动参数里实际带上的原生比例：codex 窗口未知或折算不足 6 万时不注入，pi/qoder 没有按角色的参数。
+func (g engine) injectedPct(pct int) int {
+	if !g.caps().native || g.launcher == "codex" && codexCompactLimit(g, pct) == 0 {
+		return 0
+	}
+	return pct
+}
+
 // codex 的阈值是绝对 token 数：窗口取引擎写法后缀（如 [1M]），否则查实测表，都没有不注入。压缩后上下文回不到系统提示与工具定义以下
 // （实测约 3 万），阈值过低会每轮都压缩，所以低于 6 万时也不注入。
 func codexCompactLimit(g engine, pct int) int {

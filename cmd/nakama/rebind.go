@@ -860,6 +860,7 @@ func (a *app) commitRebind(t *Team) error {
 		r := t.role(s.Role)
 		id := s.New
 		r.Identity = &id
+		r.NativeCompactPct = 0 // 重启后的进程不一定带着原来的启动参数
 		if r.PaneTerminal != "" {
 			r.PaneTerminal = id.TerminalID
 		}

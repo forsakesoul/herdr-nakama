@@ -138,10 +138,12 @@ func TestRebindResumeRevalidatesWholePlan(t *testing.T) {
 
 func TestRebindCommitRecordsAnchorIdentitySnapshots(t *testing.T) {
 	e, id := rebindSetup(t, true, true)
+	e.stateSet(func(m map[string]any) { m["roles"].(map[string]any)["O1"].(map[string]any)["native_compact_pct"] = 50 })
 	restart(e, restartOpt{})
 	e.paneRowSet("w0:p1", "term_new_anchor", "shell", "sess-anchor")
 	e.mustRun("rebind", "--team", id, "--confirm-session", "anchor=sess-anchor")
 	eq(t, stateAt(e, "rebinds", 0, "result"), "committed", "审计 committed")
+	eq(t, e.str("roles", "O1", "native_compact_pct"), "<nil>", "重绑后不再假定原生压缩仍生效")
 	eq(t, stateAt(e, "rebinds", 0, "anchor_old_identity", "session"), "", "锚点 session 确认前为空")
 	eq(t, stateAt(e, "rebinds", 0, "anchor_new_identity", "session"), "sess-anchor", "锚点 session 确认后")
 	eq(t, stateAt(e, "rebinds", 0, "anchor_new_identity", "terminal_id"), "term_new_anchor", "锚点新 terminal")

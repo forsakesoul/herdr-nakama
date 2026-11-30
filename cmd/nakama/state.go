@@ -67,7 +67,9 @@ type Role struct {
 	TeamUpdate     bool    `json:"team_update_pending,omitempty"` // 编组变更后尚未向该角色投递 [TEAM_UPDATE]
 	PaneTerminal   string  `json:"pane_terminal,omitempty"`
 	LaunchIdentity *Ident  `json:"launch_identity"`
-	Identity       *Ident  `json:"identity"`
+	// 本实例启动时实际注入的原生自动压缩比例；0 或缺失（旧记录、未注入、重绑后）表示不能依赖原生压缩。
+	NativeCompactPct int    `json:"native_compact_pct,omitempty"`
+	Identity         *Ident `json:"identity"`
 }
 
 type Anchor struct {
