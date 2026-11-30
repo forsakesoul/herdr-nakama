@@ -36,6 +36,7 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 	kind := map[string]string{"O1": "claude", "W1": "claude", "A1": "codex"}
 	for rn, s := range sess {
 		name, pane, term := e.str("roles", rn, "name"), e.str("roles", rn, "pane"), e.str("roles", rn, "identity", "terminal_id")
+		e.rowDel("@" + pane) // 假 herdr 按 pane 查询时先命中无名占位行；真实 Herdr 返回当前占用者
 		e.rowSet(name, pane, term, kind[rn], s)
 		e.stateSet(func(m map[string]any) {
 			m["roles"].(map[string]any)[rn].(map[string]any)["identity"].(map[string]any)["session"] = s
@@ -67,7 +68,7 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 
 	appendLines(claude(sess["O1"]), usage("claude-opus-5-5", "300000"))
 	appendLines(claude(sess["W1"]), usage("claude-haiku-5-5", "420000"))
-	appendLines(rollout, `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":136000},"model_context_window":475000}}}`)
+	appendLines(rollout, `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":130000,"total_tokens":136000},"model_context_window":475000}}}`)
 	st := e.mustRun("status", "--team", id)
 	has(t, roleLine(st, "O1"), "ctx=300k/1M(30%)", "Owner 读数")
 	hasNot(t, roleLine(st, "O1"), "OVER", "Owner 未到 50%")
@@ -106,14 +107,14 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 	hasNot(t, out, "OLDEST", "回读截掉最早部分")
 	t.Setenv("FAKE_AGENT_READ_TEXT", "")
 
-	// 5. Worker 换了会话（如 /clear）：不是压缩，身份漂移，拒投；读数也不会去读新会话。
+	// 5. Worker 换了会话（如 /clear）：不是压缩，身份漂移，拒投；status 不再展示旧会话读数，也不读新会话。
 	e.rowSet(id+"_execute", e.str("roles", "W1", "pane"), e.str("roles", "W1", "identity", "terminal_id"), "claude", "s-worker-new")
 	appendLines(claude("s-worker-new"), usage("claude-haiku-5-5", "5000"))
 	ok, out = send("O1", "W1", "修复：补测试")
 	eq(t, ok, false, "会话换了时不投递")
 	has(t, out, "delivery=NOT_SENT", "身份漂移记为未送达")
 	has(t, out, "会话绑定失配", "拒投原因是会话失配")
-	has(t, roleLine(e.mustRun("status", "--team", id), "W1"), "ctx=80k/1M(8%)", "读数仍按冻结 session")
+	has(t, roleLine(e.mustRun("status", "--team", id), "W1"), "ctx=unknown(identity_drift)", "漂移后不展示旧读数")
 
 	// 6. 超限正文：拒绝且不进台账。
 	led := func() string {

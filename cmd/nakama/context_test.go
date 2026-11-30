@@ -12,8 +12,8 @@ const (
 	claudeUsage    = `{"type":"assistant","message":{"model":"claude-haiku-5-5","usage":{"input_tokens":4,"cache_read_input_tokens":400000,"cache_creation_input_tokens":12000}}}`
 	claudeSynth    = `{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}`
 	claudeBoundary = `{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":967000}}`
-	codexUsage     = `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":136000},"model_context_window":258400}}}`
-	codexZero      = `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0},"model_context_window":258400}}}`
+	codexUsage     = `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":130000,"output_tokens":6000,"total_tokens":136000},"model_context_window":258400}}}`
+	codexZero      = `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0,"total_tokens":0},"model_context_window":258400}}}`
 	codexCompacted = `{"type":"compacted","payload":{}}`
 	piUsage        = `{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":12114,"cacheRead":200000,"cacheWrite":0}}}`
 	piAborted      = `{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":0,"cacheRead":0,"cacheWrite":0}}}`
@@ -111,9 +111,22 @@ func TestContextUsageLocatesFrozenSession(t *testing.T) {
 	}{"c1"}
 	eq(t, a.contextUsage(cx, obs).String("advisor"), "ctx=136k/258k(52%) OVER", "空 session 按单向补全采用观测")
 	obs.TerminalID = "term-other"
-	eq(t, a.contextUsage(cx, obs).why, "no_session", "terminal 不一致时不采用观测")
+	eq(t, a.contextUsage(cx, obs).why, "identity_drift", "terminal 不一致时报身份漂移")
 	obs.TerminalID, obs.Name = "term1", "someone_else"
-	eq(t, a.contextUsage(cx, obs).why, "no_session", "名称不一致时不采用观测")
+	eq(t, a.contextUsage(cx, obs).why, "identity_drift", "名称不一致时报身份漂移")
+	obs.Name, obs.AgentSession = cx.Name, nil
+	eq(t, a.contextUsage(cx, obs).why, "no_session", "冻结与观测都还没有 session")
+
+	// 已冻结 session 的角色换了会话：不再展示旧会话的读数。
+	cl := role("claude", "s1")
+	os.Remove(filepath.Join(home, ".claude/projects/-dup/s1.jsonl"))
+	same := agentObj{Name: cl.Name, PaneID: "w0:p2", TerminalID: "term1", Agent: "claude"}
+	same.AgentSession = &struct {
+		Value string `json:"value"`
+	}{"s1"}
+	eq(t, a.contextUsage(cl, same).used, 412004, "观测与冻结一致时照常读")
+	same.AgentSession.Value = "s-new"
+	eq(t, a.contextUsage(cl, same).why, "identity_drift", "换了会话时报身份漂移")
 
 	// Herdr 对 pi 上报会话文件的绝对路径。
 	pf := filepath.Join(home, ".pi/agent/sessions/--proj--/2026-11-26T11-57-31-612Z_p1.jsonl")
@@ -132,6 +145,9 @@ func TestStatusShowsContextReading(t *testing.T) {
 	id := e.teamID()
 	e.mustRun("init", "--team", id)
 	sess := "sess-a1"
+	pane := e.str("roles", "A1", "pane")
+	e.rowDel("@" + pane)
+	e.rowSet(e.str("roles", "A1", "name"), pane, e.str("roles", "A1", "identity", "terminal_id"), "claude", sess)
 	e.stateSet(func(m map[string]any) {
 		m["roles"].(map[string]any)["A1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
 	})
@@ -139,4 +155,45 @@ func TestStatusShowsContextReading(t *testing.T) {
 	st := e.mustRun("status", "--team", id)
 	has(t, st, "ctx=412k/1M(41%)", "status 显示 advisor 读数")
 	has(t, st, "ctx=unknown(", "其余角色无记录时显示 unknown")
+}
+
+// 计入输出 token 才越线：codex 取 total_tokens，pi 与原生算法一致（totalTokens 或含 output 的四项和）。
+func TestContextCountsOutputTokens(t *testing.T) {
+	cx := parseCodexCtx(lines(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100000,"output_tokens":8000,"total_tokens":108000},"model_context_window":258400}}}`))
+	eq(t, cx.String("worker"), "ctx=108k/258k(41%) OVER", "codex 计入输出后越过 40%")
+
+	pi := parsePiCtx(lines(`{"type":"message","message":{"role":"assistant","usage":{"input":395000,"output":10000,"cacheRead":0,"cacheWrite":0}}}`))
+	pi.window = 1_000_000
+	eq(t, pi.String("worker"), "ctx=405k/1M(40%) OVER", "pi 回退公式含 output")
+	tot := parsePiCtx(lines(`{"type":"message","message":{"role":"assistant","usage":{"totalTokens":500000,"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}}`))
+	eq(t, tot.used, 500000, "pi 优先用 totalTokens")
+	ab := parsePiCtx(lines(piUsage, `{"type":"message","message":{"role":"assistant","stopReason":"aborted","usage":{"totalTokens":900000}}}`))
+	eq(t, ab.used, 212114, "pi 跳过中止回合")
+}
+
+// 窗口优先级：会话自报 → 引擎写法后缀 → 型号表（记录中的模型，缺失时用配置模型）。
+func TestContextWindowPriority(t *testing.T) {
+	home := t.TempDir()
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HOME", home)
+	a := &app{}
+	write := func(sess string, ls ...string) {
+		writeFile(t, filepath.Join(home, ".codex/sessions/2026/11/29/rollout-2026-11-29T00-00-00-"+sess+".jsonl"), lines(ls...))
+	}
+	role := func(eng, sess string) *Role {
+		return &Role{Name: "x", Engine: eng, Identity: &Ident{TerminalID: "t", PaneID: "p", Kind: "codex", Session: sess}}
+	}
+	noWin := `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":110000}}}}`
+
+	write("c1", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":136000},"model_context_window":475000}}}`)
+	eq(t, a.contextUsage(role("codex/gpt-6.1-sol[1M]:high", "c1"), agentObj{}).String("advisor"), "ctx=136k/475k(28%)", "会话自报窗口优先于引擎后缀")
+
+	write("c2", noWin)
+	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c2"), agentObj{}).String("worker"), "ctx=110k/258k(42%) OVER", "缺自报窗口时用配置模型查表")
+	eq(t, a.contextUsage(role("codex/gpt-6-luna[1M]:max", "c2"), agentObj{}).String("worker"), "ctx=110k/1M(11%)", "缺自报窗口时引擎后缀优先于查表")
+
+	write("c3", `{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}`, noWin)
+	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c3"), agentObj{}).String("worker"), "ctx=110k/475k(23%)", "记录中的实际模型优先于配置模型")
 }

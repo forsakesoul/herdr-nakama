@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // send：成员之间的业务消息投递。分配请求号、把正文落盘到任务目录、核对收件人身份与空闲状态、投递并记台账。
@@ -213,6 +216,9 @@ func (a *app) allocMessage(sub string, m *message, task string, body []byte) err
 	for tries := 0; tries < 100; tries, next = tries+1, next+1 {
 		id := fmt.Sprintf("%s-%03d", m.From, next)
 		m.Req, m.File = task+"/"+id, filepath.Join(sub, id+".md")
+		if err := a.checkHeader(*m); err != nil {
+			return err
+		}
 		tmp, err := os.CreateTemp(sub, "."+id+".tmp.*")
 		if err != nil {
 			return a.fail(L("无法写入消息文件：%v"), err)
@@ -325,17 +331,64 @@ const (
 	maxReadback = 16 << 10
 )
 
+// 消息头原样进入收件人的 prompt，所以按实际请求号、收件人与转交者计算。
+func (a *app) checkHeader(m message) error {
+	if n := len(m.header()); n > maxHeader {
+		return a.fail(L("消息头 %d 字节超过 2KB 上限（标题与 --set 合计），未发送：长内容放进正文文件。"), n)
+	}
+	return nil
+}
+
+func readAtMost(path string, n int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, n))
+}
+
+// tailBuffer 持续接收输出，只保留最后 max 字节（攒到两倍再裁，摊销拷贝）。
+type tailBuffer struct {
+	b       []byte
+	max     int
+	dropped bool
+}
+
+func (w *tailBuffer) Write(p []byte) (int, error) {
+	w.b = append(w.b, p...)
+	if len(w.b) > 2*w.max {
+		w.b, w.dropped = append(w.b[:0:0], w.b[len(w.b)-w.max:]...), true
+	}
+	return len(p), nil
+}
+
+// 截掉超出部分后把起点推进到 UTF-8 字符边界，不输出半个字符。
+func (w *tailBuffer) tail() ([]byte, bool) {
+	b, cut := w.b, w.dropped
+	if len(b) > w.max {
+		b, cut = b[len(b)-w.max:], true
+	}
+	if cut {
+		for len(b) > 0 && !utf8.RuneStart(b[0]) {
+			b = b[1:]
+		}
+	}
+	return b, cut
+}
+
 // 同步答复的回读会进入发件人的上下文：只保留最后 16KB，并给出完整读取的命令。
 func (a *app) syncReadback(name string) {
 	args := []string{"agent", "read", name, "--source", "recent-unwrapped", "--lines", "120"}
-	res := a.herdr(args...)
-	a.stderr.Write(res.stderr)
-	out := res.stdout
-	if len(out) > maxReadback {
-		out = out[len(out)-maxReadback:]
+	out := &tailBuffer{max: maxReadback}
+	c := exec.Command(herdrBin(), args...)
+	c.Stdout, c.Stderr = out, a.stderr
+	_ = c.Run()
+	b, cut := out.tail()
+	if cut {
 		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：herdr %s）\n"), strings.Join(args, " "))
 	}
-	a.stdout.Write(out)
+	a.stdout.Write(b)
 }
 
 func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
@@ -433,18 +486,22 @@ func (a *app) cmdSend(args []string) error {
 	if !readableFile(file) {
 		return a.fail(L("正文文件不是普通可读文件：%s"), file)
 	}
-	body, err := os.ReadFile(file)
+	// 最多读上限加一字节即可判定超限，不把超大文件整个读进内存。
+	body, err := readAtMost(file, maxBody+1)
 	if err != nil || strings.TrimSpace(string(body)) == "" {
 		return a.fail(L("正文文件为空或不可读：%s"), file)
 	}
 	// 硬上限在建任务目录与分配请求号之前检查：超限时不留消息文件、不记台账。
 	if len(body) > maxBody {
-		return a.fail(L("正文 %d 字节超过 64KB 上限，未发送：证据类内容改传路径，结论类内容按本角色输出格式压缩。"), len(body))
+		n := int64(len(body))
+		if st, err := os.Stat(file); err == nil {
+			n = st.Size()
+		}
+		return a.fail(L("正文 %d 字节超过 64KB 上限，未发送：证据类内容改传路径，结论类内容按本角色输出格式压缩。"), n)
 	}
-	// 消息头会原样进入收件人的 prompt；请求号尚未分配，用同长度的占位估算。
-	probe := message{Req: task + "/O1-000", From: from, To: to, Title: title, Fields: fields}
-	if n := len(probe.header()); n > maxHeader {
-		return a.fail(L("消息头 %d 字节超过 2KB 上限（标题与 --set 合计），未发送：长内容放进正文文件。"), n)
+	// 请求号尚未分配，先用最短的号预检，避免为必然超限的消息建任务目录；分配出实际号后在 allocMessage 内再精确检查。
+	if err := a.checkHeader(message{Req: task + "/" + from + "-000", From: from, To: to, Title: title, Fields: fields}); err != nil {
+		return err
 	}
 	// 提示而不阻断：大正文与任务目录过多都会推高后续 prompt 与恢复成本。
 	sub, created, err := a.taskSubdir(t, task, true)
@@ -509,6 +566,10 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	m.Via = ""
 	if from != m.From {
 		m.Via = from
+	}
+	// 转交会追加 relayed_by，收件人也可能改变：按最终消息头检查，超限不投递。
+	if err := a.checkHeader(*m); err != nil {
+		return err
 	}
 	return a.finishSend(t, sub, m, m.Via == "" && m.Fields["reply"] == "sync")
 }

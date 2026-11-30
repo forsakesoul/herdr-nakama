@@ -39,16 +39,23 @@ var ctxWindowByModel = []struct {
 
 var engineWindowRe = regexp.MustCompile(`\[([0-9]+)([KkMm])\]$`)
 
-// obs 是 status 刚取得的 pane 观测：codex/agy 首条 prompt 后才上报 session，冻结值可能仍为空，
-// 此时按 fillSession 的单向补全规则（其余字段与名称一致）采用观测值，不落盘。
+// obs 是 status 刚取得的 pane 观测。观测到的身份与冻结身份不一致（换了会话、终端或名称）时报
+// identity_drift，不再展示冻结会话的旧读数。codex/agy 首条 prompt 后才上报 session，冻结值可能仍为空，
+// 此时按 fillSession 的单向补全规则采用观测值，不落盘。没有观测（pane 不在）时只能按冻结身份读。
 func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
 	if r.Identity == nil {
 		return ctxReading{used: -1, why: "no_session"}
 	}
-	s := r.Identity.Session
-	if s == "" && obs.Name == r.Name {
-		if filled, ok := fillSession(*r.Identity, obs.ident()); ok {
+	frozen, s := *r.Identity, r.Identity.Session
+	if got := obs.ident(); obs.PaneID != "" {
+		sameButSession := got.TerminalID == frozen.TerminalID && got.PaneID == frozen.PaneID && got.Kind == frozen.Kind
+		switch filled, fill := fillSession(frozen, got); {
+		case obs.Name != r.Name || !sameButSession:
+			return ctxReading{used: -1, why: "identity_drift"}
+		case s == "" && fill:
 			s = filled.Session
+		case s != "" && got.Session != "" && got.Session != s:
+			return ctxReading{used: -1, why: "identity_drift"}
 		}
 	}
 	if s == "" {
@@ -97,8 +104,13 @@ func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
 		return ctxReading{used: -1, why: "unreadable"}
 	}
 	c := parse(tail)
+	// 窗口优先级：会话自报 → 引擎写法后缀 → 型号表（记录里的实际模型，缺失时用配置模型）。
 	if c.window <= 0 {
-		c.window = engineWindow(r.Engine, c.model)
+		model := c.model
+		if g, ok := parseEngine(r.Engine); model == "" && ok {
+			model = g.model
+		}
+		c.window = engineWindow(r.Engine, model)
 	}
 	return c
 }
@@ -206,21 +218,27 @@ func parseCodexCtx(b []byte) ctxReading {
 		switch str(raw, "type") {
 		case "compacted":
 			compacted(c)
+		case "turn_context":
+			var p struct{ Model string }
+			if json.Unmarshal(raw["payload"], &p) == nil && p.Model != "" {
+				c.model = p.Model
+			}
 		case "event_msg":
 			var p struct {
 				Type string
 				Info *struct {
 					Last struct {
-						Input int `json:"input_tokens"`
+						Total int `json:"total_tokens"`
 					} `json:"last_token_usage"`
 					Window int `json:"model_context_window"`
 				}
 			}
-			// 压缩后 codex 先记一条 input_tokens=0 的 token_count：那不是 0%，仍按压缩后无读数处理。
-			if json.Unmarshal(raw["payload"], &p) != nil || p.Type != "token_count" || p.Info == nil || p.Info.Last.Input <= 0 {
+			// 用量取该轮 total_tokens（含输出，下一轮会进入上下文）。压缩后 codex 先记一条全零的 token_count：
+			// 那不是 0%，仍按压缩后无读数处理。
+			if json.Unmarshal(raw["payload"], &p) != nil || p.Type != "token_count" || p.Info == nil || p.Info.Last.Total <= 0 {
 				return
 			}
-			c.used, c.window = p.Info.Last.Input, p.Info.Window
+			c.used, c.window = p.Info.Last.Total, p.Info.Window
 		}
 	})
 }
@@ -232,15 +250,20 @@ func parsePiCtx(b []byte) ctxReading {
 			compacted(c)
 		case "message":
 			var m struct {
-				Role  string
-				Model string
-				Usage *struct{ Input, CacheRead, CacheWrite int }
+				Role       string
+				Model      string
+				StopReason string
+				Usage      *struct{ TotalTokens, Input, Output, CacheRead, CacheWrite int }
 			}
-			if json.Unmarshal(raw["message"], &m) != nil || m.Role != "assistant" || m.Usage == nil {
+			// 与 pi 原生 calculateContextTokens 一致：totalTokens 优先，否则四项相加；跳过中止、出错与全零回合。
+			if json.Unmarshal(raw["message"], &m) != nil || m.Role != "assistant" || m.Usage == nil || m.StopReason == "aborted" || m.StopReason == "error" {
 				return
 			}
-			// 中止的回合会记一条全零 usage，不算读数。
-			if n := m.Usage.Input + m.Usage.CacheRead + m.Usage.CacheWrite; n > 0 {
+			n := m.Usage.TotalTokens
+			if n == 0 {
+				n = m.Usage.Input + m.Usage.Output + m.Usage.CacheRead + m.Usage.CacheWrite
+			}
+			if n > 0 {
 				c.used, c.model = n, m.Model
 			}
 		}

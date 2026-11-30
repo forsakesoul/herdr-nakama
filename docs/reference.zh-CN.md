@@ -220,7 +220,7 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 
 用户主动要求任一角色压缩时，使用已安装 [`long-task`](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill（用户自定义的压缩 Skill，插件不内置）的自动压缩分支；本插件只保留与既有职责、暂停/恢复授权及请求状态的衔接规则。后台控制只针对调用者自己的会话，未安装或控制面不支持时保留恢复信息并报告缺口。 Owner 与 Advisor 只有在项目上下文文件或需求中明确授权自动压缩时才在阈值处自行原生压缩；否则报告“已到阈值、未压缩”及手动 /compact 入口。
 
-`status` 在每个角色行末输出上下文读数，如 `ctx=412k/1M(41%)`。读数只来自该角色冻结 session 对应的原生记录（Claude Code 的 transcript、Codex 的 rollout、Pi 的会话文件），不按最新文件猜；窗口取引擎写法的 `[1M]` 后缀、Codex 自报值或本机实测表，未知时只显示用量（`/?`）。压缩边界之后尚无新用量、或记录无法唯一定位时输出 `ctx=unknown(<原因>)`。Worker 到 40%、Owner 与 Advisor 到 50% 时标 `OVER`。Worker 启动时注入原生自动压缩阈值（40%）：Claude Code 用 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`，Codex 用按窗口折算的 `model_auto_compact_token_limit`（窗口未知或折算不足 6 万时不注入）；Pi、Qoder、agy 暂不注入。Owner 与 Advisor 不注入。
+`status` 在每个角色行末输出上下文读数，如 `ctx=412k/1M(41%)`。读数只来自该角色冻结 session 对应的原生记录（Claude Code 的 transcript、Codex 的 rollout、Pi 的会话文件），不按最新文件猜；用量含该轮输出（Codex 取 `total_tokens`，Pi 与其原生算法一致）。窗口依次取会话自报值（Codex）、引擎写法的 `[1M]` 后缀、本机实测表（优先按记录中的实际模型，缺失时按配置模型），都没有时只显示用量（`/?`）。压缩边界之后尚无新用量、记录无法唯一定位时输出 `ctx=unknown(<原因>)`；观测到的身份与冻结身份不一致（换了会话、终端或名称）时输出 `ctx=unknown(identity_drift)`，不展示旧会话读数。Worker 到 40%、Owner 与 Advisor 到 50% 时标 `OVER`。Worker 启动时注入原生自动压缩阈值（40%）：Claude Code 用 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`，Codex 用按窗口折算的 `model_auto_compact_token_limit`（窗口未知或折算不足 6 万时不注入）；Pi、Qoder、agy 暂不注入。Owner 与 Advisor 不注入。
 
 ## 测试
 
