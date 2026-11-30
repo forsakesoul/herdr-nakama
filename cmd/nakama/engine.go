@@ -152,12 +152,24 @@ func (g engine) startArgs(pct int) []string {
 	return []string{"--model", g.model, "--permission-mode", "bypass_permissions"}
 }
 
-// 角色在启动时注入的原生自动压缩比例：只给 Worker；Owner/Advisor 由协议经 long-task 在安全停点整理。
+// 角色在启动时注入的原生自动压缩比例：Worker 用自身阈值；Owner/Advisor 平时经 long-task 在安全停点整理，
+// 启动时只注入更高的兜底比例。
 func launchCompactPct(kind string) int {
-	if kind == "worker" {
+	switch kind {
+	case "worker":
 		return compactThreshold("worker")
+	case "owner", "advisor":
+		return compactThreshold("fallback")
 	}
 	return 0
+}
+
+// 启动参数里实际带上的原生比例：codex 窗口未知或折算不足 6 万时不注入，pi/qoder 没有按角色的参数。
+func (g engine) injectedPct(pct int) int {
+	if !g.caps().native || g.launcher == "codex" && codexCompactLimit(g, pct) == 0 {
+		return 0
+	}
+	return pct
 }
 
 // codex 的阈值是绝对 token 数：窗口取引擎写法后缀（如 [1M]），否则查实测表，都没有不注入。压缩后上下文回不到系统提示与工具定义以下

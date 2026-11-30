@@ -252,11 +252,15 @@ func TestStartArgs(t *testing.T) {
 	}
 }
 
-// Worker 启动时注入原生自动压缩阈值；Owner/Advisor 不注入（由协议经 long-task 在安全停点整理）。
+// Worker 启动时注入自身的原生自动压缩阈值；Owner/Advisor 注入更高的兜底比例（平时由协议经 long-task 在安全停点整理）。
 func TestLaunchCompactThreshold(t *testing.T) {
 	eq(t, launchCompactPct("worker"), 40, "Worker 40%")
-	eq(t, launchCompactPct("owner"), 0, "Owner 不注入")
-	eq(t, launchCompactPct("advisor"), 0, "Advisor 不注入")
+	eq(t, launchCompactPct("owner"), 50, "Owner 注入兜底 50%")
+	eq(t, launchCompactPct("advisor"), 50, "Advisor 注入兜底 50%")
+	for g, want := range map[string]int{"cc": 50, "ccenv/m": 50, "agy/m": 50, "codex/gpt-6.2-sol:high": 50, "codex/gpt-9-unknown:high": 0, "pi/m:low": 0, "qoder/m": 0} {
+		e, _ := parseEngine(g)
+		eq(t, e.injectedPct(50), want, g+" 实际注入的比例")
+	}
 
 	cc, _ := parseEngine("cc/haiku")
 	eq(t, cc.paneCommand("", "", 40), "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'haiku'", "cc 注入比例")
@@ -280,7 +284,7 @@ func TestLaunchCompactThreshold(t *testing.T) {
 	}
 }
 
-func TestUpInjectsCompactOnlyForWorkers(t *testing.T) {
+func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	e := newEnv(t)
 	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6.2-sol:high" }, "projects": {} }`)
 	e.mustRun("up")
@@ -294,15 +298,17 @@ func TestUpInjectsCompactOnlyForWorkers(t *testing.T) {
 		}
 	}
 	eq(t, len(runs), 2, "owner 与 worker 两条 cc 启动命令")
-	n := 0
-	for _, r := range runs {
-		if strings.Contains(r, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'haiku'") {
-			n++
-		} else {
-			hasNot(t, r, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "owner 不注入")
-		}
-	}
-	eq(t, n, 1, "只有 worker 注入")
+	has(t, strings.Join(runs, "\n"), "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc --model 'haiku'", "worker 注入自身阈值")
+	has(t, strings.Join(runs, "\n"), "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 cc", "owner 注入兜底")
 	eq(t, len(starts), 1, "advisor 经 agent start 启动")
-	hasNot(t, starts[0], "model_auto_compact_token_limit", "advisor 不注入")
+	has(t, starts[0], "model_auto_compact_token_limit=237500", "advisor 按窗口 475k × 50% 注入兜底")
+	for rn, want := range map[string]string{"O1": "50", "W1": "40", "A1": "50"} {
+		eq(t, e.str("roles", rn, "native_compact_pct"), want, rn+" 记录实际注入的比例")
+	}
+
+	// codex 窗口未知时不注入，也不记录：投递端不能据此豁免 90% 保护。
+	e = newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-9-unknown:high" }, "projects": {} }`)
+	e.mustRun("up")
+	eq(t, e.str("roles", "A1", "native_compact_pct"), "<nil>", "未注入时不记录")
 }

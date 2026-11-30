@@ -396,24 +396,34 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 }
 
 // context_full：收件人用量 ≥90% 且没有已生效的原生压缩时，新请求不投递；回报与控制类消息照常；读数未知照常。
+// 豁免只看本实例启动时实际注入的比例（native_compact_pct），不看角色或当前配置：同一份 92% 读数，有记录放行、缺记录拦截。
 func TestContextFullGuard(t *testing.T) {
 	e, id, body := ccSetup(t)
 	sess := "s-owner"
 	pane := e.str("roles", "O1", "pane")
 	e.rowDel("@" + pane)
-	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "claude", sess)
+	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "pi", sess)
 	e.stateSet(func(m map[string]any) {
-		m["roles"].(map[string]any)["O1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
+		o1 := m["roles"].(map[string]any)["O1"].(map[string]any)
+		o1["engine"] = "pi/deepseek-v4.1-flash[1M]:low"
+		o1["identity"].(map[string]any)["kind"] = "pi"
+		o1["identity"].(map[string]any)["session"] = sess
 	})
-	tr := filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl")
+	tr := filepath.Join(e.root, ".pi/agent/sessions/--proj--/2026-11-30T00-00-00-000Z_"+sess+".jsonl")
 	os.MkdirAll(filepath.Dir(tr), 0o755)
 	write := func(n string) {
-		os.WriteFile(tr, []byte(`{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":0,"cache_read_input_tokens":`+n+`,"cache_creation_input_tokens":0}}}`+"\n"), 0o644)
+		os.WriteFile(tr, []byte(`{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":0,"cacheRead":`+n+`,"cacheWrite":0}}}`+"\n"), 0o644)
 	}
 	send := func(extra ...string) (bool, string) {
 		return e.run(append([]string{"send", "--team", id, "--from", "A1", "--task", "op_f", "--to", "O1", "--title", "请求：审查", "--file", body}, extra...)...)
 	}
+	native := func(n int) {
+		e.stateSet(func(m map[string]any) { m["roles"].(map[string]any)["O1"].(map[string]any)["native_compact_pct"] = n })
+	}
 	write("920000")
+	native(50)
+	has(t, func() string { _, o := send("--reply", "async"); return o }(), "delivery=SENT", "启动时注入了原生压缩：放行")
+	native(0) // 旧记录、未注入（如 codex 窗口未知）或重绑后
 	ok, out := send("--reply", "async")
 	eq(t, ok, false, "Owner 92% 时不塞新请求")
 	has(t, out, "context_full", "原因")
@@ -424,9 +434,6 @@ func TestContextFullGuard(t *testing.T) {
 	os.Remove(tr)
 	has(t, func() string { _, o := send("--reply", "async"); return o }(), "delivery=SENT", "读数未知照常投递")
 
-	// Worker 带原生阈值启动：即使读数高也不拦（原生压缩会处理）。
-	wr := &Role{Engine: "cc/haiku"}
-	eq(t, (&app{}).contextFull(wr, "W1", &message{Fields: map[string]string{}}), false, "Worker 有原生压缩时豁免")
 }
 
 // long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁 → 1。

@@ -220,15 +220,15 @@ func compactionMark(r *Role) string {
 	return ""
 }
 
-// context_full：收件人用量 ≥90% 且没有已生效的原生自动压缩时，不再塞新请求。回报、恢复、取消等控制类消息照常投递，
+// context_full：收件人用量 ≥90% 且本实例启动时没有注入原生自动压缩时，不再塞新请求。回报、恢复、取消等控制类消息照常投递，
 // 以免卡住恢复本身；读数未知时照常投递。
-func (a *app) contextFull(r *Role, to string, m *message) bool {
+func (a *app) contextFull(r *Role, m *message) bool {
 	for _, k := range []string{"status", "resumes", "cancels", "invalidates", "execution_request"} {
 		if m.Fields[k] != "" {
 			return false
 		}
 	}
-	if g, ok := parseEngine(r.Engine); ok && g.caps().native && launchCompactPct(kindOf(to)) > 0 {
+	if r.NativeCompactPct > 0 {
 		return false
 	}
 	c := a.contextUsage(r, agentObj{})

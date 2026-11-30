@@ -219,17 +219,18 @@ func startWait() time.Duration {
 	return 600 * time.Second
 }
 
-func (a *app) launch(raw, name, pane, kind string) error {
+// 返回实际注入的原生自动压缩比例（0 表示未注入）。
+func (a *app) launch(raw, name, pane, kind string) (int, error) {
 	eng, _ := parseEngine(raw)
 	pct := launchCompactPct(kind)
 	if !eng.needsRename() {
-		return a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
+		return eng.injectedPct(pct), a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
 	// env 文件路径会出现在 pane 命令文本中（不是密钥）；其内容绝不拼入命令/状态/prompt/日志。
 	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFor(eng), pct)); !r.ok() {
-		return errExit
+		return 0, errExit
 	}
-	return nil
+	return eng.injectedPct(pct), nil
 }
 
 func (a *app) runLaunch(t *Team, rn string) error {
@@ -242,10 +243,11 @@ func (a *app) runLaunch(t *Team, rn string) error {
 		return err
 	}
 	unknown := func() error { t.Pending.Delivery = "UNKNOWN"; _ = a.save(t); return errExit }
-	if a.launch(r.Engine, r.Name, string(r.Pane), kindOf(rn)) != nil {
+	n, err := a.launch(r.Engine, r.Name, string(r.Pane), kindOf(rn))
+	if err != nil {
 		return unknown()
 	}
-	r.Launched = true
+	r.Launched, r.NativeCompactPct = true, n
 	t.Pending.Step, t.Pending.Delivery = "identity", "NOT_SENT"
 	if err := a.save(t); err != nil {
 		return err

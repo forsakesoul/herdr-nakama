@@ -302,7 +302,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		mark()
 		return "NOT_SENT", fmt.Sprintf(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
 	}
-	if a.contextFull(r, m.To, m) {
+	if a.contextFull(r, m) {
 		mark()
 		return "NOT_SENT", "context_full"
 	}

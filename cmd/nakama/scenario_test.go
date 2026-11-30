@@ -8,7 +8,7 @@ import (
 )
 
 // 三角色协作场景：Owner（cc）派单给 Worker（cc/haiku）、请 Advisor（codex）审查，期间 Worker 原生自动压缩。
-// 覆盖：只有 Worker 带原生阈值启动；status 读数随原生记录变化（压缩边界后 unknown、新用量后恢复）；
+// 覆盖：Worker 带自身原生阈值、Owner/Advisor 带兜底比例启动；status 读数随原生记录变化（压缩边界后 unknown、新用量后恢复）；
 // 压缩不改 session，投递身份核验照常通过且回报关联正确；session 换了（如 /clear）则拒投；超限正文不进台账。
 func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 	e := newEnv(t)
@@ -17,17 +17,17 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 	id := e.teamID()
 	e.mustRun("init", "--team", id)
 
-	// 启动参数：只有 Worker 注入原生自动压缩阈值。
+	// 启动参数：Worker 注入自身阈值，Owner/Advisor 注入兜底比例。
 	for _, a := range e.argvs() {
 		if len(a) > 3 && a[0] == "pane" && a[1] == "run" {
 			if a[2] == e.str("roles", "W1", "pane") {
 				has(t, a[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40", "Worker 带阈值启动")
 			} else {
-				hasNot(t, a[3], "CLAUDE_AUTOCOMPACT", "Owner 不带阈值")
+				has(t, a[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50", "Owner 带兜底启动")
 			}
 		}
 		if len(a) > 2 && a[0] == "agent" && a[1] == "start" {
-			hasNot(t, strings.Join(a, " "), "model_auto_compact_token_limit", "Advisor 不带阈值")
+			has(t, strings.Join(a, " "), "model_auto_compact_token_limit=237500", "Advisor 带兜底启动")
 		}
 	}
 

@@ -378,7 +378,7 @@ func TestCcEnvQuotingAndGuards(t *testing.T) { // F4 / F11
 	e.config("ccenv")
 	e.mustRun("up")
 	ownerRun := e.argvOf("pane", "run", "w0:p10")[3]
-	has(t, ownerRun, "set -a; . "+posixQuote(e.ccEnvPath)+" || exit 1; set +a; cc --model", "env 路径单引号编码")
+	has(t, ownerRun, "set -a; . "+posixQuote(e.ccEnvPath)+" || exit 1; set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 cc --model", "env 路径单引号编码")
 	hasNot(t, e.argvOf("pane", "run", "w0:p11")[3], e.ccEnvPath, "非 ccenv 角色不含 env 路径")
 
 	e = newEnv(t)
@@ -414,7 +414,7 @@ func TestCcEnvProfiles(t *testing.T) {
 	has(t, workerRun, posixQuote(gateway), "Worker 使用默认网关 env 文件")
 	hasNot(t, workerRun, posixQuote(official), "Worker 不使用官方 env 文件")
 	has(t, workerRun, "set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 cc", "Worker 在 env 文件之后注入自动压缩阈值")
-	hasNot(t, ownerRun, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "Owner 不注入")
+	has(t, ownerRun, "set +a; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=50 cc", "Owner 在 env 文件之后注入兜底比例")
 
 	e = newEnv(t)
 	e.rawConfig(fmt.Sprintf(`{"default_profile":{"owner":"ccenv/model-x","worker":"ccenv.official/model-x","advisor":"none","cc_env_file":%q,"cc_env_files":{"official":%q}}}`, gateway, official))
