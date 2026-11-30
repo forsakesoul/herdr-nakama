@@ -89,6 +89,13 @@ func (a *app) validateNames(prefix string, nWorkers, nAdvisors int) error {
 	return nil
 }
 
+func (a *app) ccEnvFor(eng engine) string {
+	if eng.envProfile == "" {
+		return a.ccEnvFile
+	}
+	return asStr(a.ccEnvFiles[eng.envProfile])
+}
+
 // 引擎运行前置：pi 需 provider、ccenv 需可读普通 env 文件。
 func (a *app) requireEngine(raw string) bool {
 	eng, ok := parseEngine(raw)
@@ -102,8 +109,13 @@ func (a *app) requireEngine(raw string) bool {
 			return false
 		}
 	case "ccenv":
-		if !readableFile(a.ccEnvFile) {
-			a.errf(L("ccenv 的 env 文件（default_profile.cc_env_file）不是普通可读文件：%s"), a.ccEnvFile)
+		envFile := a.ccEnvFor(eng)
+		if !readableFile(envFile) {
+			if eng.envProfile != "" {
+				a.errf(L("ccenv 的 env 文件（default_profile.cc_env_files.%s）不是普通可读文件：%s"), eng.envProfile, envFile)
+			} else {
+				a.errf(L("ccenv 的 env 文件（default_profile.cc_env_file）不是普通可读文件：%s"), envFile)
+			}
 			return false
 		}
 	}
@@ -214,7 +226,7 @@ func (a *app) launch(raw, name, pane, kind string) error {
 		return a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
 	// env 文件路径会出现在 pane 命令文本中（不是密钥）；其内容绝不拼入命令/状态/prompt/日志。
-	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFile, pct)); !r.ok() {
+	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFor(eng), pct)); !r.ok() {
 		return errExit
 	}
 	return nil
@@ -321,7 +333,7 @@ func (a *app) cmdUp(args []string) error {
 	if err != nil {
 		return err
 	}
-	a.piProvider, a.ccEnvFile = cfg.piProvider(), cfg.ccEnvFile()
+	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
 
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
 		if a.createOnly {

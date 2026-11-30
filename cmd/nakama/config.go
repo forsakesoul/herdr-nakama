@@ -52,6 +52,9 @@ func (c *config) profileStr(key string) string {
 }
 func (c *config) piProvider() string { return c.profileStr("pi_provider") }
 func (c *config) ccEnvFile() string  { return c.profileStr("cc_env_file") }
+func (c *config) ccEnvFiles() map[string]any {
+	return asMap(asMap(c.root["default_profile"])["cc_env_files"])
+}
 
 // 建组 / 加人 / 换人后是否接着初始化；缺省关闭，留给用户先核对各 pane 的模型与权限。
 func (c *config) autoInit() bool {

@@ -8,11 +8,12 @@ import (
 )
 
 // 引擎写法：<launcher>/<model>[:effort]。provider（pi）与 ccenv 的 env 文件路径由私有 profile 提供。
-type engine struct{ launcher, model, effort string }
+type engine struct{ launcher, model, effort, envProfile string }
 
 var (
-	modelRe  = regexp.MustCompile(`^[A-Za-z0-9._-]*(\[[0-9]+[A-Za-z]\])?$`)
-	effortRe = regexp.MustCompile(`^[a-z]*$`)
+	modelRe      = regexp.MustCompile(`^[A-Za-z0-9._-]*(\[[0-9]+[A-Za-z]\])?$`)
+	effortRe     = regexp.MustCompile(`^[a-z]*$`)
+	envProfileRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 )
 
 func parseEngine(e string) (engine, bool) {
@@ -21,6 +22,12 @@ func parseEngine(e string) (engine, bool) {
 	rest := ""
 	if i := strings.IndexByte(e, '/'); i >= 0 {
 		g.launcher, rest = e[:i], e[i+1:]
+	}
+	if profile, ok := strings.CutPrefix(g.launcher, "ccenv."); ok {
+		if !envProfileRe.MatchString(profile) {
+			return g, false
+		}
+		g.launcher, g.envProfile = "ccenv", profile
 	}
 	g.model = rest
 	if i := strings.IndexByte(rest, ':'); i >= 0 {
