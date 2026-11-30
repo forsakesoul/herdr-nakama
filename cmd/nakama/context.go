@@ -286,18 +286,27 @@ func parsePiCtx(b []byte) ctxReading {
 
 // status 行尾的读数段：ctx=412k/1M(41%)，超过本角色比例时追加 OVER；窗口未知只给用量。
 func (c ctxReading) String(kind string) string {
+	return c.format(c.over(kind))
+}
+
+// format 用调用方已判定的 over 拼读数段：同一次 status 的 stdout 与 stderr 共用一次阈值判定。
+func (c ctxReading) format(over bool) string {
 	if c.used < 0 {
 		return "ctx=unknown(" + c.why + ")"
 	}
 	if c.window <= 0 {
 		return "ctx=" + kTokens(c.used) + "/?"
 	}
-	pct := c.used * 100 / c.window
-	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), pct)
-	if p := compactThreshold(kind); p > 0 && pct >= p {
+	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), c.used*100/c.window)
+	if over {
 		s += " OVER"
 	}
 	return s
+}
+
+func (c ctxReading) over(kind string) bool {
+	p := compactThreshold(kind)
+	return c.used >= 0 && c.window > 0 && p > 0 && c.used*100/c.window >= p
 }
 
 func kTokens(n int) string {

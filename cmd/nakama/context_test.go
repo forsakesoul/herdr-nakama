@@ -199,3 +199,52 @@ func TestContextWindowPriority(t *testing.T) {
 	write("c3", `{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}`, noWin)
 	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c3"), agentObj{}).String("worker"), "ctx=110k/475k(23%)", "记录中的实际模型优先于配置模型")
 }
+
+// 调用方自己的 OVER 写到 stderr，grep 过滤 stdout 也看得到；其他角色和未到阈值时不写（#42）。
+func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--worker", "cc", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	// A1 与 W1 都是 41%：A1 过 30%、W1 过 40%，两者 stdout 都标 OVER。
+	for _, rn := range []string{"A1", "W1"} {
+		sess := "sess-" + rn
+		p := e.str("roles", rn, "pane")
+		e.rowDel("@" + p)
+		e.rowSet(e.str("roles", rn, "name"), p, e.str("roles", rn, "identity", "terminal_id"), "claude", sess)
+		e.stateSet(func(m map[string]any) {
+			m["roles"].(map[string]any)[rn].(map[string]any)["identity"].(map[string]any)["session"] = sess
+		})
+		writeFile(t, filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl"), lines(claudeUsage))
+	}
+	pane := e.str("roles", "A1", "pane")
+	status := func(callerPane string) (string, string) {
+		t.Setenv("HERDR_PANE_ID", callerPane)
+		var out, errb syncBuf
+		a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
+		defer a.unlockAll()
+		if err := a.dispatch([]string{"status", "--team", id}); err != nil {
+			t.Fatalf("status: %v %s", err, errb.String())
+		}
+		return out.String(), errb.String()
+	}
+	out, warn := status(pane)
+	has(t, out, "ctx=412k/1M(41%) OVER", "stdout 仍有本角色行")
+	has(t, warn, "WARN: 本角色 A1 已到整理阈值（ctx=412k/1M(41%) OVER", "本角色 OVER 另写 stderr")
+	if strings.Contains(out, "WARN:") {
+		t.Fatalf("提示不应混入 stdout：%s", out)
+	}
+	_, warn = status(e.str("roles", "O1", "pane"))
+	eq(t, warn, "", "其他角色调用时不提示 A1")
+	_, warn = status("")
+	eq(t, warn, "", "不在 pane 内调用时不提示")
+	out, warn = status(e.str("roles", "W1", "pane"))
+	has(t, out, " W1  name=", "stdout 有 W1 行")
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, " W1  name=") && !strings.Contains(l, "ctx=412k/1M(41%) OVER") {
+			t.Fatalf("Worker 自己的行应标 OVER：%s", l)
+		}
+	}
+	eq(t, warn, "", "Worker 由引擎原生压缩，不提示")
+}
