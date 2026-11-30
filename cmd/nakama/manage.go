@@ -470,7 +470,18 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		if a.save(t) != nil {
 			return false
 		}
-		if res := a.herdrPass("agent", "prompt", r.Name, prompt); !res.ok() {
+		var res result
+		if why := withInputGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt) }); why != "" {
+			// 门内未提交：清 pending、保留标记，下次 init 补发。
+			t.Pending = nil
+			if a.save(t) != nil {
+				return false
+			}
+			all = false
+			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
+			continue
+		}
+		if !res.ok() {
 			if errorCode(res.stderr) == "agent_blocked" {
 				// 对话框前被拒，输入未发出：清 pending，保留标记。
 				t.Pending = nil

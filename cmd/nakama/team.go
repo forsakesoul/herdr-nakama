@@ -938,7 +938,15 @@ func (a *app) initRole(t *Team, rn string) int {
 	if a.save(t) != nil {
 		return 2
 	}
-	if res := a.herdrPass("agent", "prompt", r.Name, prompt, "--wait", "--timeout", "60000"); !res.ok() {
+	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
+	var res result
+	if why := withInputGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt, "--wait", "--timeout", "60000") }); why != "" {
+		t.Pending = nil
+		_ = a.save(t)
+		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
+		return 2
+	}
+	if !res.ok() {
 		switch errorCode(res.stderr) {
 		case "timeout", "agent_prompt_stalled":
 			// 提交后超时：视为已投递未确认，不重发。
@@ -1035,7 +1043,7 @@ func (a *app) statusTeam(t *Team) {
 		if r.TeamUpdate {
 			upd = " team_update=pending"
 		}
-		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s\n", kindOf(rn), rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, a.contextUsage(r, o).String(kindOf(rn)))
+		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kindOf(rn), rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, a.contextUsage(r, o).String(kindOf(rn)), compactionMark(r), autoCompactState(r, kindOf(rn)))
 	}
 	for _, x := range t.Retired {
 		a.outf("  retired %s%d name=%s pane=%s engine=%s op=%s\n", strings.ToUpper(x.Role[:1]), x.Instance, x.Name, x.Pane, x.Engine, x.Op)

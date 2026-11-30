@@ -19,6 +19,7 @@ import (
 // send：成员之间的业务消息投递。分配请求号、把正文落盘到任务目录、核对收件人身份与空闲状态、投递并记台账。
 // 不取 team 锁：只读编组状态；请求号靠硬链接的排他语义在任务目录内无锁分配。
 // send 由 agent 高频调用且随时可能被中断，而本插件的锁不自动接管，持锁会让一次中断卡死整个编组。
+// 例外是 flock：请求尝试锁与收件人输入锁都由内核在进程退出时释放，被中断不会遗留。
 
 // message 是台账（<任务目录>/<task_id>/ledger.jsonl）的一行；同一 req 以最后一行的 to / delivery 为准。
 type message struct {
@@ -34,6 +35,9 @@ type message struct {
 	Via      string            `json:"via,omitempty"` // 转交者（通用转交）
 	// 指针区分：投递行一律带该字段（含 0），旧台账与非投递行没有。只采数据，不据此改变投递判定。
 	WaitMs *int64 `json:"wait_ms,omitempty"`
+	// 首次发送时冻结的收发双方身份：自动补投跨进程只认它，不认之后 rebind 的新身份。旧台账没有该字段。
+	Target *Ident `json:"target,omitempty"`
+	Sender *Ident `json:"sender,omitempty"`
 }
 
 const ledgerName = "ledger.jsonl"
@@ -257,12 +261,14 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	base := *r.Identity
 	check := func() (string, string) {
 		obj, msg := a.verifyIdentity(t, m.To, &base, false)
-		if msg != "" {
-			if filled, ok := fillSession(base, obj.ident()); ok {
-				base, msg = filled, ""
-			} else {
-				msg = a.messageIdentityError(t, m.To, L("收件人"), base, obj, msg)
-			}
+		if filled, ok := fillSession(base, obj.ident()); ok {
+			base, msg = filled, ""
+		} else if msg != "" {
+			msg = a.messageIdentityError(t, m.To, L("收件人"), base, obj, msg)
+		}
+		// 冻结目标的 session 为空（codex/agy 首条 prompt 前）时，把首次观察到的值记入台账；之后的补投据此比对。
+		if m.Target != nil && m.Target.Session == "" && base.Session != "" {
+			m.Target.Session = base.Session
 		}
 		return obj.AgentStatus, msg
 	}
@@ -296,33 +302,54 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		mark()
 		return "NOT_SENT", fmt.Sprintf(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
 	}
+	if a.contextFull(r, m.To, m) {
+		mark()
+		return "NOT_SENT", "context_full"
+	}
 	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
 	mark()
-	m.Delivery, m.Note = "UNKNOWN", "in-flight"
-	if a.appendLedger(sub, *m) != nil {
-		return "NOT_SENT", "ledger"
+	delivery, note := "NOT_SENT", ""
+	reason := withInputGate(base, func() {
+		// 门内再核一次：等待与取锁之间，身份、状态都可能变化（含 long-task 刚开始压缩后的 idle）。
+		if st, msg := check(); msg != "" {
+			note = msg
+			return
+		} else if st != "idle" && st != "done" {
+			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
+			return
+		}
+		m.Delivery, m.Note = "UNKNOWN", "in-flight"
+		if a.appendLedger(sub, *m) != nil {
+			note = "ledger"
+			return
+		}
+		// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
+		hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
+		args := []string{"agent", "prompt", r.Name, m.header() + "\nfile=" + m.File + "\n" + hint}
+		if sync {
+			args = append(args, "--wait", "--timeout", "120000")
+		}
+		res := a.herdr(args...)
+		code := errorCode(res.stderr)
+		switch {
+		case res.ok():
+			delivery = "SENT"
+		case code == "agent_blocked":
+			// Herdr 在对话框前拒绝且未发送任何输入：确证未送达。
+			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
+		case sync && code == "timeout":
+			delivery, note = "SENT", "read_pending"
+		default:
+			if code == "" {
+				code = "error"
+			}
+			delivery, note = "UNKNOWN", code
+		}
+	})
+	if reason != "" {
+		return "NOT_SENT", reason
 	}
-	// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
-	hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
-	args := []string{"agent", "prompt", r.Name, m.header() + "\nfile=" + m.File + "\n" + hint}
-	if sync {
-		args = append(args, "--wait", "--timeout", "120000")
-	}
-	res := a.herdr(args...)
-	code := errorCode(res.stderr)
-	switch {
-	case res.ok():
-		return "SENT", ""
-	case code == "agent_blocked":
-		// Herdr 在对话框前拒绝且未发送任何输入：确证未送达。
-		return "NOT_SENT", fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
-	case sync && code == "timeout":
-		return "SENT", "read_pending"
-	}
-	if code == "" {
-		code = "error"
-	}
-	return "UNKNOWN", code
+	return delivery, note
 }
 
 const (
@@ -396,6 +423,10 @@ func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
 	if err := a.appendLedger(sub, *m); err != nil {
 		return err
 	}
+	return a.reportSend(t, m, sync)
+}
+
+func (a *app) reportSend(t *Team, m *message, sync bool) error {
 	a.outf("req=%s delivery=%s to=%s file=%s\n", m.Req, m.Delivery, m.To, m.File)
 	switch {
 	case m.Delivery == "SENT" && m.Note == "read_pending":
@@ -413,8 +444,8 @@ func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
 
 func (a *app) cmdSend(args []string) error {
 	v, help, err := a.parseArgs(args,
-		L("用法：nakama send --team <id> --task <task_id> --to <成员键> --title <动作：对象> --file <正文文件>\n            [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]\n       nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]\n"),
-		[]string{"--team", "--from", "--to", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend"}, []string{"--no-deliver"})
+		L("用法：nakama send --team <id> --task <task_id> --to <成员键> --title <动作：对象> --file <正文文件>\n            [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]\n       nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]\n       nakama send --team <id> --resend <req> --wait-idle <时长> [--from <成员键>]\n"),
+		[]string{"--team", "--from", "--to", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend", "--wait-idle"}, []string{"--no-deliver"})
 	if help || err != nil {
 		return err
 	}
@@ -429,6 +460,13 @@ func (a *app) cmdSend(args []string) error {
 	from, err := a.verifiedSender(t, first(v["--from"]))
 	if err != nil {
 		return err
+	}
+	if w := first(v["--wait-idle"]); w != "" {
+		d, err := time.ParseDuration(w)
+		if err != nil || d <= 0 || d > maxWaitIdle || first(v["--resend"]) == "" || first(v["--to"]) != "" {
+			return a.fail(L("--wait-idle 只能与 --resend 同用（不能改收件人），时长为 1s–60m，如 30m：%s"), w)
+		}
+		return a.autoResend(t, from, first(v["--resend"]), d)
 	}
 	if req := first(v["--resend"]); req != "" {
 		for k := range v {
@@ -517,13 +555,19 @@ func (a *app) cmdSend(args []string) error {
 		}
 	}
 	_, noDeliver := v["--no-deliver"]
-	m := message{From: from, To: to, Title: title, Fields: fields, Delivery: "NOT_SENT"}
+	m := message{From: from, To: to, Title: title, Fields: fields, Delivery: "NOT_SENT", Target: identCopy(t.role(to).Identity), Sender: identCopy(t.role(from).Identity)}
 	if noDeliver {
 		m.Delivery = "SYNC"
 	}
 	if err := a.allocMessage(sub, &m, task, body); err != nil {
 		return err
 	}
+	// 首条台账行之前就持有尝试锁：后台补投读到这条 NOT_SENT 时，会等本次发送结束再判断。
+	release, ok := a.lockAttempt(t, m.Req, inputLockWait)
+	if !ok {
+		return a.fail(L("无法取得请求 %s 的投递锁。"), m.Req)
+	}
+	defer release()
 	if err := a.appendLedger(sub, m); err != nil {
 		return err
 	}
@@ -544,12 +588,13 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	if err != nil {
 		return err
 	}
-	var m *message
-	for _, e := range readLedger(sub) {
-		if e.Req == req {
-			m = &e
-		}
+	// 显式重投保留既有语义（含对已送达消息的 RESULT_REPLAY 补报与转交），只是与在途尝试串行。
+	release, ok := a.lockAttempt(t, req, attemptWait)
+	if !ok {
+		return a.fail(L("请求 %s 仍有投递在进行；等它结束并重跑 status 后再处理。"), req)
 	}
+	defer release()
+	m := lastRow(sub, req)
 	if m == nil || m.File != filepath.Join(sub, inst+".md") || !readableFile(m.File) {
 		return a.fail(L("台账中没有可重投的消息：%s"), req)
 	}
@@ -641,6 +686,184 @@ func (a *app) statusTasks(t *Team) {
 
 // 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，
 // 非原作者即记为转交；沿用末行 Via，以保留上一次转交的身份。只提示，不自动补投。
+func lastRow(sub, req string) *message {
+	var m *message
+	for _, e := range readLedger(sub) {
+		if e.Req == req {
+			e := e
+			m = &e
+		}
+	}
+	return m
+}
+
+func identCopy(i *Ident) *Ident {
+	if i == nil {
+		return nil
+	}
+	c := *i
+	return &c
+}
+
+// 观测身份是否仍是冻结目标：session 为空的目标只接受 fillSession 的单向补全。
+func sameTarget(target, got Ident) bool {
+	if target.Session == "" {
+		_, ok := fillSession(target, got)
+		return ok || got == target
+	}
+	return got == target
+}
+
+// 在册身份与冻结目标兼容：任一方 session 为空时允许另一方是它的单向补全（send 不写编组状态，在册值可能一直为空）。
+func rosterMatches(target, roster Ident) bool {
+	return sameTarget(target, roster) || sameTarget(roster, target)
+}
+
+// 指令仍有效：它本身、它关联的执行请求（execution_request / resumes / responds_to）都没有出现在任何一行的
+// cancels / replaces / invalidates 中。尚未送达的取消也算：后台补投不得抢在取消之前补发。
+func requestLive(ledger []message, m message) bool {
+	dead := map[string]bool{}
+	for _, e := range ledger {
+		for _, k := range []string{"cancels", "replaces", "invalidates"} {
+			for _, v := range strings.Split(e.Fields[k], ",") {
+				if v != "" {
+					dead[v] = true
+				}
+			}
+		}
+	}
+	if dead[m.Req] {
+		return false
+	}
+	for _, k := range []string{"execution_request", "resumes", "responds_to"} {
+		if v := m.Fields[k]; v != "" && dead[v] {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	maxWaitIdle = 60 * time.Minute
+	attemptWait = 4 * time.Minute // 覆盖首次发送最多 60 秒的空闲等待与 120 秒的同步等待
+)
+
+// autoResend：后台等收件人空闲后补投一条确认未送达的消息。只处理 NOT_SENT；已送达即退出，结果不明停下。
+// 等待在锁外：working 用 agent wait，idle 但处于压缩窗口时轮询压缩锁；deadline 只约束提交之前。
+func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
+	task, inst, _ := strings.Cut(req, "/")
+	if !msgIDRe.MatchString(inst) {
+		return a.fail(L("--resend 须为完整请求号（如 op_x/W1-003）：%s"), req)
+	}
+	sub, _, err := a.taskSubdir(t, task, false)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(d)
+	for {
+		m := lastRow(sub, req)
+		switch {
+		case m == nil || m.File != filepath.Join(sub, inst+".md") || !readableFile(m.File):
+			return a.fail(L("台账中没有可重投的消息：%s"), req)
+		case m.Delivery == "SENT":
+			a.outf("req=%s delivery=SENT to=%s file=%s\n", m.Req, m.To, m.File)
+			a.outf("%s", L("已送达，结束等待。\n"))
+			return nil
+		case m.Delivery != "NOT_SENT":
+			return a.fail(L("请求 %s 的最后结果为 %s，不自动补投：先按 status 提示核对。"), req, m.Delivery)
+		case m.Target == nil:
+			return a.fail(L("请求 %s 没有冻结的收件人身份（旧台账），不自动补投：按 status 提示人工核对后再 --resend。"), req)
+		case !requestLive(readLedger(sub), *m):
+			return a.fail(L("请求 %s 或其关联的执行请求已被取消、替代或失效，不再补投。"), req)
+		}
+		r := t.role(m.To)
+		if r == nil || r.Identity == nil {
+			return a.fail(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
+		}
+		if g, ok := parseEngine(r.Engine); !ok || !g.caps().idle {
+			return a.fail(L("%s 的引擎（%s）空闲状态不可靠，不能后台自动补投：等它空闲后人工 --resend。"), m.To, r.Engine)
+		}
+		if !rosterMatches(*m.Target, *r.Identity) {
+			return a.fail(L("%s 的在册身份与首次发送时不同（可能已重绑），不自动补投：按 status 提示人工核对。"), m.To)
+		}
+		if from == m.From && m.Sender != nil && !rosterMatches(*m.Sender, *t.role(from).Identity) {
+			return a.fail(L("发件人 %s 的身份与首次发送时不同，不自动补投。"), from)
+		}
+		if why := a.waitRecipient(r, *m.Target, deadline); why != "" {
+			return a.fail(L("未投递（%s）：等待收件人空闲未成功，消息保留为 NOT_SENT。"), why)
+		}
+		release, ok := a.lockAttempt(t, req, time.Until(deadline))
+		if !ok {
+			return a.fail(L("未投递（%s）：等待收件人空闲未成功，消息保留为 NOT_SENT。"), "attempt_busy")
+		}
+		// 锁内重读：首次发送或另一个补投可能刚结束。
+		m = lastRow(sub, req)
+		if m.Delivery != "NOT_SENT" || !requestLive(readLedger(sub), *m) || !rosterMatches(*m.Target, *r.Identity) {
+			release()
+			continue
+		}
+		m.Via = ""
+		if from != m.From {
+			m.Via = from
+		}
+		if err := a.checkHeader(*m); err != nil {
+			release()
+			return err
+		}
+		m.Delivery, m.Note = a.deliver(t, sub, m, false)
+		err := a.appendLedger(sub, *m)
+		release()
+		if err != nil {
+			return err
+		}
+		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && a.recipientBusy(r, *m.Target) {
+			continue // 取锁与提交之间收件人又忙了或进入压缩：仍在期限内就继续等
+		}
+		return a.reportSend(t, m, false)
+	}
+}
+
+// waitRecipient 在锁外等收件人可接收输入；返回非空表示放弃的原因。
+func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
+	for {
+		switch {
+		case a.interrupted():
+			return "interrupted"
+		case !time.Now().Before(deadline):
+			return "timeout"
+		}
+		active, _, err := compactionState(target)
+		if err != nil {
+			return "compaction_state_unreadable"
+		}
+		o, found := a.agentGet(r.Name)
+		switch {
+		case !found:
+			return "recipient_not_found"
+		case !sameTarget(target, o.ident()):
+			return "identity_changed"
+		case active:
+			// 压缩窗口内角色多半是 idle，agent wait 会立即返回，只能轮询锁。
+			sleepFor(2 * a.poll)
+		case o.AgentStatus == "idle" || o.AgentStatus == "done":
+			return ""
+		case o.AgentStatus == "working":
+			ms := min(time.Until(deadline), time.Minute).Milliseconds()
+			a.herdr("agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10))
+		default: // blocked / unknown：等它自己变化，不代答
+			sleepFor(5 * a.poll)
+		}
+	}
+}
+
+func (a *app) recipientBusy(r *Role, target Ident) bool {
+	if active, _, _ := compactionState(target); active {
+		return true
+	}
+	o, ok := a.agentGet(r.Name)
+	return ok && sameTarget(target, o.ident()) && o.AgentStatus == "working"
+}
+
 func (a *app) resendHint(t *Team, req string, m message) string {
 	resender := m.From
 	if m.Via != "" {

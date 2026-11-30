@@ -239,7 +239,8 @@ func TestStartArgs(t *testing.T) {
 	qd, _ := parseEngine("qoder/Qwen3.8-Flash")
 	eq(t, strings.Join(qd.startArgs(0), " "), "--model Qwen3.8-Flash --permission-mode bypass_permissions", "qoder 参数")
 	ag, _ := parseEngine("agy/gemini-4-neon-high")
-	eq(t, strings.Join(ag.startArgs(0), " "), "--model gemini-4-neon-high --dangerously-skip-permissions", "agy 参数")
+	eq(t, ag.paneCommand("", "", 0), "agy --model 'gemini-4-neon-high' --dangerously-skip-permissions", "agy 命令")
+	eq(t, ag.paneCommand("", "", 40), "AGY_CLI_AUTO_COMPACT_OVERRIDE=40% agy --model 'gemini-4-neon-high' --dangerously-skip-permissions", "agy Worker 注入阈值")
 	eq(t, cx.sessionAfterPrompt(), true, "codex 首条 prompt 后才上报 session")
 	eq(t, ag.sessionAfterPrompt(), true, "agy 首条 prompt 后才上报 session")
 	eq(t, qd.sessionAfterPrompt(), false, "qoder 启动后即上报 session")
@@ -273,7 +274,7 @@ func TestLaunchCompactThreshold(t *testing.T) {
 	eq(t, codexCompactLimit(lu, 20), 0, "低于 6 万时不注入（会每轮压缩）")
 	sx, _ := parseEngine("codex/gpt-6.1-sol[1M]:high")
 	eq(t, codexCompactLimit(sx, 40), 400_000, "引擎后缀 [1M] 优先于查表")
-	for _, g := range []string{"qoder/Qwen3.8-Flash", "agy/gemini-4-neon-high"} {
+	for _, g := range []string{"qoder/Qwen3.8-Flash"} {
 		e, _ := parseEngine(g)
 		hasNot(t, strings.Join(e.startArgs(40), " "), "compact", g+" 暂不注入")
 	}

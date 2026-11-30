@@ -167,9 +167,14 @@ func TestProtocolIsScopedByRole(t *testing.T) {
 	hasNot(t, worker, "## 审查输出", "worker 不收 advisor 小节")
 	hasNot(t, advisor, "### 独立 Advisor 代收", "代收小节已删除")
 	// 上下文策略：Worker 专属整理句不进 Advisor；Owner/Advisor 自行压缩句不进 Worker。
-	hasNot(t, advisor, "到处理点或下一单元可能吃掉余量时", "advisor 不收 CONTEXT_READY 整理句")
-	hasNot(t, worker, "仅当本任务已有用户明确的自动压缩授权", "worker 不收 Owner/Advisor 自行压缩句")
-	has(t, advisor, "仅当本任务已有用户明确的自动压缩授权", "advisor 收自行压缩句")
+	hasNot(t, advisor, "原生自动压缩由引擎执行，Worker 不为它停工", "advisor 不收 Worker 整理句")
+	hasNot(t, worker, "使用 long-task Skill 的自动压缩分支整理本角色上下文", "worker 不收 Owner/Advisor 自动压缩句")
+	has(t, advisor, "使用 long-task Skill 的自动压缩分支整理本角色上下文", "advisor 收自动压缩句")
+	has(t, owner, "使用 long-task Skill 的自动压缩分支整理本角色上下文", "owner 收自动压缩句")
+	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {
+		has(t, p, "--wait-idle 30m", name+" 收后台补投规则")
+		has(t, p, "Worker 为有效窗口的 40%，Owner 与 Advisor 为 50%", name+" 收阈值")
+	}
 	// h5：快照定义三角色可见；调度（S_A/S_AB）只给 Owner，写保护与预热只读例外给 Worker，快照审查来源给 Advisor。
 	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {
 		hasNot(t, p, "审查快照（所有角色共用定义）", name+" 协议不再定义快照")
@@ -202,10 +207,10 @@ func TestProtocolIsScopedByRole(t *testing.T) {
 	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {
 		has(t, p, "规则重读失败则停在只读补证", name+" 收规则重读失败停点")
 	}
-	has(t, worker, "到处理点或下一单元可能吃掉余量时", "worker 收整理句")
+	has(t, worker, "原生自动压缩由引擎执行，Worker 不为它停工", "worker 收整理句")
 	for name, p := range map[string]string{"owner": owner, "worker": worker, "advisor": advisor} {
 		has(t, p, "一次整理只压缩一次", name+" 收共享整理句")
-		has(t, p, "准备点=min(15 万 token, 有效窗口 50%)", name+" 收阈值句")
+		hasNot(t, p, "准备点=min(15 万 token", name+" 不再有旧阈值句")
 	}
 	if len(worker) >= len(owner) || len(advisor) >= len(worker) {
 		t.Fatalf("按角色裁剪后应 owner > worker > advisor：%d %d %d", len(owner), len(worker), len(advisor))
@@ -564,31 +569,33 @@ func TestNoneTeamOmitsSnapshotRules(t *testing.T) {
 	hasNot(t, e.lastPrompt(id+"_execute"), "交接包要求快照时", "none 编组 worker 无快照生成规则")
 }
 
-// agy 与 codex 一样首条 prompt 后才上报 session：启动取证不得为等 session 轮询，agent get 次数应与 codex 相同。
+// agy 改由 pane run 启动（为给 Worker 注入原生自动压缩阈值）；它与 codex 一样首条 prompt 后才上报 session，
+// 启动取证不得为等 session 轮询：agent get 次数应少于同样走 pane run、但会轮询 session 的 pi。
 func TestAgySessionNotPolledAtStart(t *testing.T) {
-	gets := func(worker string) int {
+	gets := func(worker string) (int, []string) {
 		e := newEnv(t)
-		e.rawConfig(`{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "` + worker + `", "advisor": "none" }, "projects": {} }`)
+		e.rawConfig(`{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "` + worker + `", "advisor": "none", "pi_provider": "p" }, "projects": {} }`)
 		e.mustRun("up")
-		eq(t, e.str("roles", "W1", "identity", "session"), "", "启动后冻结的 session 为空")
-		eq(t, e.count("pane", "run"), 0, "agy 与 codex 都走 agent start，不手动 pane run")
-		return e.count("agent", "get")
+		eq(t, e.str("roles", "W1", "launch_identity", "session"), "", "启动观测的 session 为空")
+		return e.count("agent", "get"), e.argvOf("pane", "run", e.str("roles", "W1", "pane"))
 	}
-	agy, codex, qoder := gets("agy/model-a"), gets("codex/gpt-6.2-sol"), gets("qoder/Qwen3.8-Flash")
-	eq(t, agy, codex, "agy 启动取证与 codex 同样不轮询 session")
-	if agy >= qoder {
-		t.Errorf("agy 的 agent get 次数 %d 应少于轮询 session 的 qoder %d", agy, qoder)
+	agy, run := gets("agy/model-a")
+	eq(t, len(run), 4, "agy 走 pane run")
+	eq(t, run[3], "AGY_CLI_AUTO_COMPACT_OVERRIDE=40% agy --model 'model-a' --dangerously-skip-permissions", "Worker 带原生自动压缩阈值")
+	if pi, _ := gets("pi/model-x:low"); agy >= pi {
+		t.Errorf("agy 的 agent get 次数 %d 应少于轮询 session 的 pi %d", agy, pi)
 	}
 }
 
 // agy 的 session 在初始化提示送达后才出现：init 须把它固定为身份基准。
 func TestAgyInitPinsSessionThatArrivesWithFirstPrompt(t *testing.T) {
 	t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+	t.Setenv("NAKAMA_FAKE_RENAME_INPLACE", "1") // agy 走 pane run + rename；真实 Herdr 就地改名
 	e := newEnv(t)
 	e.rawConfig(`{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "agy/model-a", "advisor": "none" }, "projects": {} }`)
 	e.mustRun("up")
 	id := e.teamID()
-	eq(t, e.str("roles", "W1", "identity", "session"), "", "测试前提：冻结时 session 为空")
+	eq(t, e.str("roles", "W1", "launch_identity", "session"), "", "测试前提：启动观测时 session 为空")
 	has(t, e.mustRun("init", "--team", id), "READY", "初始化完成")
 	eq(t, e.str("roles", "W1", "identity", "session"), "sess-"+e.str("roles", "W1", "name"), "init 固定首次出现的 session")
 }

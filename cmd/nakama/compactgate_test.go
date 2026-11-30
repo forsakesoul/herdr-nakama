@@ -1,0 +1,427 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// 与 awesome-skills/tests/test_long_task_compact.py 相同的固定输入与期望值：两仓摘要须逐字节一致。
+func TestLongTaskDigestMatchesPythonGolden(t *testing.T) {
+	eq(t, ltDigest(Ident{PaneID: "w1:p2", TerminalID: "term_1", Session: "s-1"}),
+		"b06b6c79107bb0560db34fb8f15dff57ce519950acda9dd6788c2ac87aca54c3", "ASCII 身份")
+	eq(t, ltDigest(Ident{PaneID: "w1:p2", TerminalID: "term_1", Session: "/Users/中文/.pi/agent/sessions/--x--/a_😀\"\\\n\x7f.jsonl"}),
+		"9ab706f0010274ca813c11cdd733f83be30f12139453c182db3d31f82b86cd7b", "非 ASCII、代理对、转义与 DEL")
+}
+
+// ccSetup：Owner、Worker、Advisor 都是 Claude Code（空闲状态可靠，可后台自动补投）。
+func ccSetup(t *testing.T) (e *tenv, id, body string) {
+	t.Helper()
+	e = newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "cc" }, "projects": {} }`)
+	e.mustRun("up")
+	id = e.teamID()
+	e.mustRun("init", "--team", id)
+	body = filepath.Join(e.root, "draft.md")
+	os.WriteFile(body, []byte("正文\n"), 0o644)
+	return e, id, body
+}
+
+func (e *tenv) ident(rn string) Ident {
+	return Ident{TerminalID: e.str("roles", rn, "identity", "terminal_id"), PaneID: e.str("roles", rn, "identity", "pane_id"),
+		Kind: e.str("roles", rn, "identity", "kind"), Session: strings.TrimPrefix(e.str("roles", rn, "identity", "session"), "<nil>")}
+}
+
+func (e *tenv) compactionLock(id Ident) string {
+	return filepath.Join(e.root, ".local/state/long-task/compactions/locks", ltDigest(id))
+}
+
+// proc 以独立进程运行一次命令（与真实场景一样各自持有 flock）。
+func (e *tenv) proc(args ...string) (*exec.Cmd, *bytes.Buffer) {
+	exe, _ := os.Executable()
+	var out bytes.Buffer
+	c := exec.Command(exe, append([]string{"--hr-run-main"}, args...)...)
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	return c, &out
+}
+
+func waitGlob(t *testing.T, glob string) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if m, _ := filepath.Glob(glob); len(m) > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("等待 %s 超时", glob)
+}
+
+// 输入门：压缩窗口内不提交；等待期间才开始的压缩也挡得住；持锁提交时 long-task 拿不到锁；压缩状态不可读不当作没有压缩。
+func TestInputGateBlocksCompactionWindow(t *testing.T) {
+	e, id, body := ccSetup(t)
+	worker := id + "_execute"
+	send := func() (bool, string) {
+		return e.run("send", "--team", id, "--from", "O1", "--task", "op_g", "--to", "W1", "--title", "派单：门", "--file", body)
+	}
+	lock := e.compactionLock(e.ident("W1"))
+
+	// ① 发送开始时已在压缩。
+	os.MkdirAll(lock, 0o700)
+	n := len(e.prompts(worker))
+	ok, out := send()
+	eq(t, ok, false, "压缩中不投递")
+	has(t, out, "未投递（compacting）", "原因")
+	eq(t, len(e.prompts(worker)), n, "没有 prompt")
+	os.Remove(lock)
+
+	// ② 等收件人空闲期间 long-task 才建锁：门内重验挡住。
+	status := filepath.Join(e.root, "status")
+	os.WriteFile(status, []byte("working"), 0o644)
+	t.Setenv("NAKAMA_FAKE_STATUS_FILE", status)
+	t.Setenv("NAKAMA_FAKE_WAIT_MKDIR", lock)
+	ok, out = send()
+	eq(t, ok, false, "等待期间开始压缩也不投递")
+	has(t, out, "未投递（compacting）", "等待后门内发现压缩")
+	eq(t, len(e.prompts(worker)), n, "没有 prompt")
+	t.Setenv("NAKAMA_FAKE_STATUS_FILE", "")
+	t.Setenv("NAKAMA_FAKE_WAIT_MKDIR", "")
+	os.Remove(lock)
+
+	// ③ 压缩状态不可读：拒绝，不当作没有压缩。
+	locks := filepath.Dir(lock)
+	os.Chmod(locks, 0o000)
+	ok, out = send()
+	os.Chmod(locks, 0o700)
+	eq(t, ok, false, "状态不可读时不投递")
+	has(t, out, "compaction_state_unreadable", "原因")
+
+	// ④ nakama 正在提交（持有输入锁）时，long-task 取锁失败；提交结束后可取。
+	barrier := t.TempDir()
+	t.Setenv("NAKAMA_FAKE_PROMPT_BARRIER", barrier)
+	t.Setenv("NAKAMA_FAKE_PROMPT_BARRIER_NAME", worker)
+	c, pout := e.proc("send", "--team", id, "--from", "O1", "--task", "op_g", "--to", "W1", "--title", "派单：持锁", "--file", body)
+	waitGlob(t, filepath.Join(barrier, "ready"))
+	f, err := os.OpenFile(filepath.Join(e.root, ".local/state/long-task/compactions/input", ltDigest(e.ident("W1"))+".lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	eq(t, errors.Is(err, syscall.EWOULDBLOCK), true, "提交期间输入锁被占用")
+	os.WriteFile(filepath.Join(barrier, "release"), nil, 0o644)
+	c.Wait()
+	has(t, pout.String(), "delivery=SENT", "持锁的投递完成")
+	eq(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), nil, "提交结束后 long-task 可取锁")
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
+// 多个进程同时向同一收件人投递：任何时刻最多一个处于提交区；持锁进程被杀后锁自动释放。
+func TestInputGateSerializesConcurrentSenders(t *testing.T) {
+	e, id, body := ccSetup(t)
+	overlap := t.TempDir()
+	t.Setenv("NAKAMA_FAKE_PROMPT_OVERLAP", overlap)
+	var cmds []*exec.Cmd
+	for _, from := range []string{"O1", "A1", "O1", "A1"} {
+		c, _ := e.proc("send", "--team", id, "--from", from, "--task", "op_c", "--to", "W1", "--title", "派单：并发", "--file", body)
+		cmds = append(cmds, c)
+	}
+	for _, c := range cmds {
+		c.Wait()
+	}
+	_, err := os.Stat(filepath.Join(overlap, "overlap"))
+	eq(t, os.IsNotExist(err), true, "提交区没有重叠")
+	eq(t, len(e.prompts(id+"_execute")) >= 5, true, "四次投递都已提交（含初始化）")
+
+	// 持锁进程被 kill：内核释放 flock，后续投递不受影响。
+	barrier := t.TempDir()
+	t.Setenv("NAKAMA_FAKE_PROMPT_OVERLAP", "")
+	t.Setenv("NAKAMA_FAKE_PROMPT_BARRIER", barrier)
+	t.Setenv("NAKAMA_FAKE_PROMPT_BARRIER_NAME", id+"_execute")
+	c, _ := e.proc("send", "--team", id, "--from", "O1", "--task", "op_c", "--to", "W1", "--title", "派单：被杀", "--file", body)
+	waitGlob(t, filepath.Join(barrier, "ready"))
+	c.Process.Kill()
+	c.Wait()
+	t.Setenv("NAKAMA_FAKE_PROMPT_BARRIER", "")
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_c", "--to", "W1", "--title", "派单：之后", "--file", body), "delivery=SENT", "锁已释放")
+}
+
+// init 与 TEAM_UPDATE 经同一输入门：首次 init 不被 deliverable() 挡住；压缩中暂缓 TEAM_UPDATE，标记保留，解锁后补发。
+func TestInitAndTeamUpdateUseInputGate(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("phase"), "initialized", "首次 init 经输入门成功")
+
+	n := e.count("agent", "prompt")
+	lock := e.compactionLock(e.ident("W1"))
+	os.MkdirAll(lock, 0o700)
+	has(t, e.mustFail("drop", "--team", id), "[TEAM_UPDATE] 未投递", "压缩中不投递 TEAM_UPDATE")
+	eq(t, e.str("roles", "W1", "team_update_pending"), "true", "标记保留")
+	eq(t, e.str("pending"), "<nil>", "未提交时不留 pending")
+	sent := e.count("agent", "prompt") - n // Owner 不在压缩窗口，照常收到
+	os.Remove(lock)
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("roles", "W1", "team_update_pending"), "<nil>", "解锁后补发并清除标记")
+	eq(t, e.count("agent", "prompt"), n+sent+1, "W1 补发一次")
+}
+
+// 自动补投：首次 send 仍在等待时启动的补投不会双投；已送达即退出；结果不明停下；提交前超时保留 NOT_SENT。
+func TestAutoResendNeverDoubleDelivers(t *testing.T) {
+	e, id, body := ccSetup(t)
+	worker := id + "_execute"
+	status := filepath.Join(e.root, "status")
+	os.WriteFile(status, []byte("working"), 0o644)
+	t.Setenv("NAKAMA_FAKE_STATUS_FILE", status)
+	barrier := t.TempDir()
+	t.Setenv("NAKAMA_FAKE_WAIT_BARRIER", barrier)
+	n := len(e.prompts(worker))
+
+	// ① 首次 send 卡在等待中，后台补投此时启动。
+	first, fout := e.proc("send", "--team", id, "--from", "O1", "--task", "op_a", "--to", "W1", "--title", "派单：自动", "--file", body)
+	waitGlob(t, filepath.Join(barrier, "ready.*"))
+	auto, aout := e.proc("send", "--team", id, "--from", "O1", "--resend", "op_a/O1-000", "--wait-idle", "30s")
+	for i := 0; i < 100; i++ {
+		if m, _ := filepath.Glob(filepath.Join(barrier, "ready.*")); len(m) >= 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	os.WriteFile(status, []byte("idle"), 0o644)
+	os.WriteFile(filepath.Join(barrier, "release"), nil, 0o644)
+	first.Wait()
+	auto.Wait()
+	has(t, fout.String(), "delivery=SENT", "首次发送送达")
+	has(t, aout.String(), "已送达，结束等待", "补投发现已送达后退出")
+	eq(t, len(e.prompts(worker)), n+1, "恰好一次 prompt")
+	t.Setenv("NAKAMA_FAKE_WAIT_BARRIER", "")
+
+	// ② 已送达之后再启动补投：不提交。
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op_a/O1-000", "--wait-idle", "5s"), "已送达，结束等待", "顺序启动也不重投")
+	eq(t, len(e.prompts(worker)), n+1, "仍是一次")
+
+	// ③ 两个补投同时处理同一条 NOT_SENT：只投一次。
+	os.WriteFile(status, []byte("working"), 0o644)
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_b", "--to", "W1", "--title", "派单：并发补投", "--file", body)
+	os.WriteFile(status, []byte("idle"), 0o644)
+	b1, o1 := e.proc("send", "--team", id, "--from", "O1", "--resend", "op_b/O1-000", "--wait-idle", "30s")
+	b2, o2 := e.proc("send", "--team", id, "--from", "O1", "--resend", "op_b/O1-000", "--wait-idle", "30s")
+	b1.Wait()
+	b2.Wait()
+	eq(t, strings.Count(o1.String()+o2.String(), "delivery=SENT"), 2, "两个进程都以送达结束")
+	eq(t, strings.Count(o1.String()+o2.String(), "已送达，结束等待"), 1, "其中一个发现已送达")
+	eq(t, len(e.prompts(worker)), n+2, "op_b 只投一次")
+
+	// ④ 结果不明（UNKNOWN）：自动补投停下，不提交。
+	t.Setenv("FAKE_PROMPT_ERROR", "server_error")
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_u", "--to", "W1", "--title", "派单：不明", "--file", body)
+	t.Setenv("FAKE_PROMPT_ERROR", "")
+	before := len(e.prompts(worker))
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_u/O1-000", "--wait-idle", "5s"), "最后结果为 UNKNOWN", "UNKNOWN 不自动补投")
+	eq(t, len(e.prompts(worker)), before, "不提交")
+
+	// ⑤ 提交前超时：保持 NOT_SENT。
+	os.WriteFile(status, []byte("working"), 0o644)
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_t", "--to", "W1", "--title", "派单：超时", "--file", body)
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_t/O1-000", "--wait-idle", "1s"), "未投递（timeout）", "期限内一直忙")
+	eq(t, lastRow(filepath.Join(realPath(e.proj), ".nakama", id, "op_t"), "op_t/O1-000").Delivery, "NOT_SENT", "仍为 NOT_SENT")
+}
+
+// 自动补投只认首次发送时冻结的身份，并在提交前确认指令仍有效。
+func TestAutoResendChecksFrozenIdentityAndLiveness(t *testing.T) {
+	e, id, body := ccSetup(t)
+	worker := id + "_execute"
+	sub := filepath.Join(realPath(e.proj), ".nakama", id, "op_r")
+	status := filepath.Join(e.root, "status")
+	t.Setenv("NAKAMA_FAKE_STATUS_FILE", status)
+	busy := func(title string, extra ...string) {
+		os.WriteFile(status, []byte("working"), 0o644)
+		e.mustFail(append([]string{"send", "--team", id, "--from", "O1", "--task", "op_r", "--to", "W1", "--title", title, "--file", body}, extra...)...)
+		os.WriteFile(status, []byte("idle"), 0o644)
+	}
+
+	// ⑥ 冻结 session 为空：首次尝试观察到 S1 即持久化；之后的进程观察到 S2 拒绝。
+	pane, term := e.str("roles", "W1", "pane"), e.str("roles", "W1", "identity", "terminal_id")
+	e.stateSet(func(m map[string]any) {
+		m["roles"].(map[string]any)["W1"].(map[string]any)["identity"].(map[string]any)["session"] = ""
+	})
+	e.rowDel("@" + pane)
+	e.rowSet(worker, pane, term, e.str("roles", "W1", "identity", "kind"), "S1")
+	busy("派单：会话")
+	eq(t, lastRow(sub, "op_r/O1-000").Target.Session, "S1", "首次观察到的 session 已持久化")
+	e.rowSet(worker, pane, term, e.str("roles", "W1", "identity", "kind"), "S2")
+	n := len(e.prompts(worker))
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-000", "--wait-idle", "5s"), "identity_changed", "S1→S2 拒绝")
+	eq(t, len(e.prompts(worker)), n, "不提交")
+	e.rowSet(worker, pane, term, e.str("roles", "W1", "identity", "kind"), "S1")
+
+	// ⑦ 恢复指令 R 关联执行请求 E；取消写 cancels=E、invalidates=R，且取消本身尚未送达：不补发 R。
+	busy("续接：恢复", "--set", "execution_request=op_r/O1-000")                           // R = op_r/O1-001
+	busy("取消：执行", "--set", "cancels=op_r/O1-000", "--set", "invalidates=op_r/O1-001") // 也未送达
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-001", "--wait-idle", "5s"), "已被取消、替代或失效", "R 失效")
+	eq(t, len(e.prompts(worker)), n, "不提交")
+
+	// ⑧ 收件人 idle 但处于压缩窗口：轮询锁，释放后提交。
+	busy("派单：压缩中") // op_r/O1-003
+	lock := e.compactionLock(Ident{TerminalID: term, PaneID: pane, Kind: e.str("roles", "W1", "identity", "kind"), Session: "S1"})
+	os.MkdirAll(lock, 0o700)
+	c, out := e.proc("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-003", "--wait-idle", "30s")
+	time.Sleep(1500 * time.Millisecond)
+	eq(t, len(e.prompts(worker)), n, "压缩中不提交")
+	os.Remove(lock)
+	c.Wait()
+	has(t, out.String(), "delivery=SENT", "压缩结束后送达")
+	eq(t, len(e.prompts(worker)), n+1, "一次")
+
+	// ⑨ 旧台账没有冻结身份：转人工。
+	busy("派单：旧台账") // op_r/O1-004
+	b, _ := os.ReadFile(filepath.Join(sub, ledgerName))
+	var keep []string
+	for _, l := range strings.Split(strings.TrimRight(string(b), "\n"), "\n") {
+		if strings.Contains(l, `"op_r/O1-004"`) {
+			l = strings.NewReplacer(`"target":`, `"x_target":`, `"sender":`, `"x_sender":`).Replace(l)
+		}
+		keep = append(keep, l)
+	}
+	os.WriteFile(filepath.Join(sub, ledgerName), []byte(strings.Join(keep, "\n")+"\n"), 0o600)
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-004", "--wait-idle", "5s"), "没有冻结的收件人身份", "旧记录转人工")
+
+	// 参数：--wait-idle 不能改收件人、不能超过 60 分钟。
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-004", "--wait-idle", "61m"), "1s–60m", "超过上限")
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-004", "--to", "A1", "--wait-idle", "5s"), "不能改收件人", "不能转交")
+}
+
+// 空闲状态不可靠的引擎（pi、qoder、agy）拒绝后台自动补投。
+func TestAutoResendRequiresReliableIdle(t *testing.T) {
+	e, id, body := sendSetup(t, false) // normal 配置的 Worker 是 pi
+	t.Setenv("FAKE_WORKING_SUFFIX", "_execute")
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_p", "--to", "W1", "--title", "派单：pi", "--file", body)
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_p/O1-000", "--wait-idle", "5s"), "空闲状态不可靠", "pi 拒绝")
+	for _, g := range []string{"pi/m:low", "qoder/m", "agy/m"} {
+		eng, _ := parseEngine(g)
+		eq(t, eng.caps().idle, false, g+" 空闲不可靠")
+	}
+	for _, g := range []string{"cc", "ccenv/m", "codex/m:high"} {
+		eng, _ := parseEngine(g)
+		eq(t, eng.caps().idle, true, g+" 空闲可靠")
+	}
+}
+
+// 三种收件人（Owner、Advisor、Worker）走同一道门：压缩窗口内拒投、窗口结束后送达、后台补投在窗口结束后完成、换会话拒投。
+func TestDeliveryGateForEveryRole(t *testing.T) {
+	for _, c := range []struct{ to, from string }{{"O1", "W1"}, {"A1", "O1"}, {"W1", "O1"}} {
+		t.Run(c.to, func(t *testing.T) {
+			e, id, body := ccSetup(t)
+			name := e.str("roles", c.to, "name")
+			send := func(task string) (bool, string) {
+				return e.run("send", "--team", id, "--from", c.from, "--task", task, "--to", c.to, "--title", "消息：门", "--file", body)
+			}
+			lock := e.compactionLock(e.ident(c.to))
+			os.MkdirAll(lock, 0o700)
+			n := len(e.prompts(name))
+			ok, out := send("op_1")
+			eq(t, ok, false, "压缩中不投递")
+			has(t, out, "compacting", "原因")
+			has(t, e.mustRun("status", "--team", id), " compacting", "status 标出压缩中")
+			eq(t, len(e.prompts(name)), n, "没有 prompt")
+
+			c2, aout := e.proc("send", "--team", id, "--from", c.from, "--resend", "op_1/"+c.from+"-000", "--wait-idle", "30s")
+			time.Sleep(1200 * time.Millisecond)
+			os.Remove(lock)
+			c2.Wait()
+			has(t, aout.String(), "delivery=SENT", "压缩结束后后台补投送达")
+			eq(t, len(e.prompts(name)), n+1, "恰好一次")
+			has(t, e.prompts(name)[n], "from="+c.from+" to="+c.to, "消息头身份正确")
+
+			// 原生压缩不改 session：照常投递；换了会话：拒投。
+			pane, term := e.str("roles", c.to, "pane"), e.str("roles", c.to, "identity", "terminal_id")
+			e.rowDel("@" + pane)
+			e.rowSet(name, pane, term, "claude", "s-1")
+			e.stateSet(func(m map[string]any) {
+				m["roles"].(map[string]any)[c.to].(map[string]any)["identity"].(map[string]any)["session"] = "s-1"
+			})
+			has(t, func() string { _, o := send("op_2"); return o }(), "delivery=SENT", "同一会话照常投递")
+			e.rowSet(name, pane, term, "claude", "s-new")
+			ok, out = send("op_3")
+			eq(t, ok, false, "换会话拒投")
+			has(t, out, "delivery=NOT_SENT", "未送达")
+		})
+	}
+}
+
+// status：压缩中 / 卡住 / 状态不可读的标记；Owner、Advisor 的 auto_compact 只在能力齐备且 long-task 支持输入锁时 enabled。
+func TestStatusCompactionAndAutoCompact(t *testing.T) {
+	e, id, _ := ccSetup(t)
+	line := func(st, rn string) string {
+		for _, l := range strings.Split(st, "\n") {
+			if strings.Contains(l, " "+rn+" ") {
+				return l
+			}
+		}
+		return ""
+	}
+	st := e.mustRun("status", "--team", id)
+	has(t, line(st, "O1"), "auto_compact=disabled(long_task_contract)", "未装 long-task 时 Owner 不自动压缩")
+	has(t, line(st, "A1"), "auto_compact=disabled(long_task_contract)", "Advisor 同上")
+	hasNot(t, line(st, "W1"), "auto_compact", "Worker 走原生阈值，不显示")
+
+	old := longTaskContract
+	longTaskContract = func() int { return 1 }
+	t.Cleanup(func() { longTaskContract = old })
+	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=enabled", "契约满足时 enabled")
+
+	lock := e.compactionLock(e.ident("W1"))
+	os.MkdirAll(lock, 0o700)
+	has(t, line(e.mustRun("status", "--team", id), "W1"), " compacting", "压缩中")
+	past := time.Now().Add(-compactionStuckAfter - time.Minute)
+	os.Chtimes(lock, past, past)
+	has(t, line(e.mustRun("status", "--team", id), "W1"), " compaction-stuck", "超过时限标卡住")
+
+	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading", "agy/m": "no_reading"} {
+		eq(t, autoCompactState(&Role{Engine: g}, "owner"), " auto_compact=disabled("+want+")", g)
+	}
+}
+
+// context_full：收件人用量 ≥90% 且没有已生效的原生压缩时，新请求不投递；回报与控制类消息照常；读数未知照常。
+func TestContextFullGuard(t *testing.T) {
+	e, id, body := ccSetup(t)
+	sess := "s-owner"
+	pane := e.str("roles", "O1", "pane")
+	e.rowDel("@" + pane)
+	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "claude", sess)
+	e.stateSet(func(m map[string]any) {
+		m["roles"].(map[string]any)["O1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
+	})
+	tr := filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl")
+	os.MkdirAll(filepath.Dir(tr), 0o755)
+	write := func(n string) {
+		os.WriteFile(tr, []byte(`{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":0,"cache_read_input_tokens":`+n+`,"cache_creation_input_tokens":0}}}`+"\n"), 0o644)
+	}
+	send := func(extra ...string) (bool, string) {
+		return e.run(append([]string{"send", "--team", id, "--from", "A1", "--task", "op_f", "--to", "O1", "--title", "请求：审查", "--file", body}, extra...)...)
+	}
+	write("920000")
+	ok, out := send("--reply", "async")
+	eq(t, ok, false, "Owner 92% 时不塞新请求")
+	has(t, out, "context_full", "原因")
+	has(t, func() string { _, o := send("--status", "DONE", "--responds-to", "op_f/O1-000"); return o }(), "delivery=SENT", "回报照常投递")
+	has(t, func() string { _, o := send("--set", "cancels=op_f/O1-000"); return o }(), "delivery=SENT", "取消照常投递")
+	write("890000")
+	has(t, func() string { _, o := send("--reply", "async"); return o }(), "delivery=SENT", "89% 照常投递")
+	os.Remove(tr)
+	has(t, func() string { _, o := send("--reply", "async"); return o }(), "delivery=SENT", "读数未知照常投递")
+
+	// Worker 带原生阈值启动：即使读数高也不拦（原生压缩会处理）。
+	wr := &Role{Engine: "cc/haiku"}
+	eq(t, (&app{}).contextFull(wr, "W1", &message{Fields: map[string]string{}}), false, "Worker 有原生压缩时豁免")
+}
