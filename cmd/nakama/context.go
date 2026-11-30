@@ -292,12 +292,16 @@ func (c ctxReading) String(kind string) string {
 	if c.window <= 0 {
 		return "ctx=" + kTokens(c.used) + "/?"
 	}
-	pct := c.used * 100 / c.window
-	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), pct)
-	if p := compactThreshold(kind); p > 0 && pct >= p {
+	s := fmt.Sprintf("ctx=%s/%s(%d%%)", kTokens(c.used), kTokens(c.window), c.used*100/c.window)
+	if c.over(kind) {
 		s += " OVER"
 	}
 	return s
+}
+
+func (c ctxReading) over(kind string) bool {
+	p := compactThreshold(kind)
+	return c.used >= 0 && c.window > 0 && p > 0 && c.used*100/c.window >= p
 }
 
 func kTokens(n int) string {
