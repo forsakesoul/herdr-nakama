@@ -75,6 +75,10 @@ nakama project init . ../portal
 
 在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。已登记的项目在建组时将选定的上下文写入状态目录 `project-contexts/` 下的组专属文件（0600），随编组记录保留。修改或删除全局上下文、重新登记仓库，只影响之后新建的组。各目标工作树内另外引用的 `AGENTS.md` 仍按项目规则读取。
 
+已有 `projects` 配置的仓库可一次执行 `nakama project init . ../portal` 登记关联，原有 `context_file` 会一并加载。要解除这两个仓库的关联，运行 `nakama project unlink . ../portal`。对端已经删除时可用登记时显示的工作树路径。该命令只移除这一对仓库的双向关联，保留各自手写的上下文和其他关联。
+
+`--related` 只在新建编组时选择范围；已有组继续使用原快照。索引损坏时，单仓模式会提示原因并读取本仓已有的上下文，跨仓模式会拒绝加载有问题的关系。若整个 `relations.json` 已无法解析，先将损坏文件移到其他路径保留，再从备份恢复或按需要重新登记。关联仓库不授予写入、提交、推送或部署权限。
+
 ### Claude 日常编组
 
 参考 [Claude 模型选择指南](https://claude.dev/blog/which-claude-model-should-you-build-with/)（2026-11-09），结合本项目 Owner / Worker / Advisor 分工：Owner 与 Advisor 用 Opus / medium 负责设计裁决和审查，日常 Worker 按本项目偏好用 Haiku / medium。指南对明确范围的编码推荐 Sonnet；这里以 Haiku 为日常起点，必须保留完整验证，复杂任务在建组前评估 Sonnet / Opus。
@@ -90,6 +94,8 @@ nakama project init . ../portal
 ## 用法
 
 ```sh
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
 nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]

@@ -75,6 +75,10 @@ nakama project init . ../portal
 
 ロールの pane で `nakama rules --team <id>` を実行すると、worktree、出典と本文を確認できます。登録済みのプロジェクトでは、編組時に対象の本文を状態ディレクトリの `project-contexts/` にチーム専用ファイル（0600）として保存し、編組記録とともに保持します。グローバル設定の編集・削除や再登録は今後の新規チームに反映されます。別途参照される各 worktree の `AGENTS.md` はリポジトリのルールに従って読みます。
 
+既存の `projects` にあるリポジトリは `nakama project init . ../portal` で一度関連付けると、それぞれの `context_file` も読み込まれます。関連を解除するには `nakama project unlink . ../portal` を実行します。相手側が削除済みでも登録時に表示された worktree のパスを指定できます。この一組の双方向リンクだけが解除され、追記したコンテキストと他のリンクは保持されます。
+
+`--related` は新規編組時の範囲指定です。既存チームは元のスナップショットを使います。索引が破損した場合、単一リポジトリでは原因を表示してローカルのコンテキストを読み込み、複数リポジトリでは不正な関連の読み込みを拒否します。`relations.json` 全体が JSON として読めない場合は元ファイルを退避し、バックアップを復元するか必要な関連を再登録してください。関連付けによって書き込み、コミット、プッシュ、デプロイの権限は付与されません。
+
 ### Claude の日常編組
 
 [Claude モデル選択ガイド](https://claude.dev/blog/which-claude-model-should-you-build-with/)（2026-11-09）を参考に、Owner と Advisor は設計判断と審査を担う Opus / medium、日常の Worker は本プロジェクトの方針で Haiku / medium とします。ガイドは範囲が明確な実装に Sonnet を推奨しています。ここでは Haiku から始めても検証を省略せず、複雑な作業では編組前に Sonnet / Opus を評価します。
@@ -90,6 +94,8 @@ nakama project init . ../portal
 ## 使い方
 
 ```sh
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
 nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]

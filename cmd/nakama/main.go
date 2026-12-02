@@ -23,7 +23,6 @@ type app struct {
 	stop           atomic.Bool   // 收到信号后置位
 	poll           time.Duration // 轮询间隔；测试置 0
 	in             *bufio.Reader // pick 的交互输入
-	pickedScope    *projectScope // A picker confirmation applies only to the displayed project scope.
 	beforeUnlock   func()        // 测试钩子：pick 在释放锁前调用
 
 	// 测试钩子（nil 时无作用）：rebind 在对应检查点调用，用于注入漂移、中断与 Bridge 竞争。
@@ -78,7 +77,7 @@ func pluginRoot() string {
 const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Advisor）
 
 用法：
-  nakama project init [REPO ...]
+  ` + projectUsage + `
   nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
   nakama init --team <id> [--pane P] [--cwd C]
   nakama status [--team <id>]
@@ -111,7 +110,7 @@ func (a *app) dispatch(args []string) error {
 	case "project":
 		return a.cmdProject(args)
 	case "up":
-		return a.cmdUp(args)
+		return a.cmdUp(args, nil)
 	case "init":
 		return a.cmdInit(args)
 	case "status":

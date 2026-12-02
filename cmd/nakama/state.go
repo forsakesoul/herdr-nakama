@@ -17,17 +17,18 @@ import (
 // schema 2 增加 rebind 计划与审计；schema 3 增加任务目录、停用角色记录与 TEAM_UPDATE 待投递标记；
 // schema 4 把 roles 改为成员键（O1/W1/A1）到角色的 map，支持多 Worker 与多 Advisor。
 // schema 5 显式保存旧版本隐含的引擎默认值，使它们与本地默认值区分开。
-// schema 6 freezes the selected project contexts and their worktrees.
+// schema 6 预览版记录各项目上下文及其工作树。
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
-const schemaVersion = 6
+const schemaVersion = schemaVersionV6
 
-// Older role layouts migrate to schema 5 on save. Schema 6 remains readable for preview teams.
+// 旧角色布局保存时迁移到 schema 5，预览版编组仍可读取 schema 6。
 const (
 	schemaVersionV1 = 1
 	schemaVersionV2 = 2
 	schemaVersionV3 = 3
 	schemaVersionV4 = 4
 	schemaVersionV5 = 5
+	schemaVersionV6 = 6
 )
 
 // 每类在册人数上限；只限制同时在册的人数，不限制实例号的最大值。
@@ -640,7 +641,7 @@ func validateTeam(raw []byte) error {
 	// 低版本 schema 不得携带更高版本才有的字段：出现即视为损坏，而不是静默忽略。
 	if raw, exists := t["project_contexts"]; exists {
 		list, ok := raw.([]any)
-		if v < 6 || !ok || len(list) == 0 {
+		if v < schemaVersionV6 || !ok || len(list) == 0 {
 			return bad
 		}
 		for _, item := range list {

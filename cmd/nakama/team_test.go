@@ -987,7 +987,7 @@ func TestSharedAuthorizationDeadline(t *testing.T) { // R2：同一角色的授�
 	a := &app{stdout: &out, stderr: &out, root: e.repoRoot, st: newStore(), poll: 200 * time.Millisecond}
 	defer a.unlockAll()
 	start := time.Now()
-	err := a.cmdUp(nil)
+	err := a.cmdUp(nil, nil)
 	elapsed := time.Since(start)
 	if elapsed > 1400*time.Millisecond {
 		t.Fatalf("NAKAMA_START_WAIT_SECONDS=1 却重置授权预算，耗时 %s", elapsed)

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -135,7 +138,7 @@ func TestConcurrentProjectRegistrationKeepsBothLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eq(t, len(scope.index[scope.key].Peers), 2, "concurrent registrations retain each link")
+	eq(t, len(scope.peers), 2, "concurrent registrations retain each link")
 }
 
 func TestNonGitTeamIgnoresBrokenProjectIndex(t *testing.T) {
@@ -147,7 +150,7 @@ func TestNonGitTeamIgnoresBrokenProjectIndex(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projectsDir(), "relations.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e.mustFail("up") // A Git worktree needs the index.
+	e.mustFail("up", "--related")
 	t.Setenv("FAKE_ANCHOR_CWD", e.root)
 	e.mustRun("up")
 }
@@ -241,4 +244,107 @@ func TestRegistrationLeavesLegacyTeamAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, string(after), string(before), "registration and another team leave the legacy record untouched")
+}
+
+func TestUnlinkMissingPeerPreservesOtherLinks(t *testing.T) {
+	e := newEnv(t)
+	paths := []string{e.proj, filepath.Join(e.root, "old"), filepath.Join(e.root, "keep")}
+	for _, p := range paths[1:] {
+		if out, err := exec.Command("git", "init", "-q", p).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	e.mustRun(append([]string{"project", "init"}, paths...)...)
+	index, err := readProjectIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 一条损坏的直接关联也不能挡住另一对仓库的解除。
+	key, _, err := gitProject(e.proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := index.entry(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(e.root, "broken")
+	index[broken] = json.RawMessage(`3`)
+	entry.Peers = append([]string{broken}, entry.Peers...)
+	index.put(key, entry)
+	b, _ := json.Marshal(index)
+	f := filepath.Join(projectsDir(), "relations.json")
+	if err := os.WriteFile(f, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldKey, _, err := gitProject(paths[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(paths[1]); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun("project", "unlink", e.proj, paths[1])
+	scope, err := lookupProject(paths[2])
+	if err != nil || scope.relationErr != nil {
+		t.Fatalf("lookup: %v, %v", err, scope.relationErr)
+	}
+	eq(t, len(scope.peers), 2, "unaffected repository can resolve both peers")
+	index, err = readProjectIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := index.entry(oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(old.Peers, key) {
+		t.Fatal("reverse link retained")
+	}
+	entry, err = index.entry(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(entry.Peers, oldKey) || !slices.Contains(entry.Peers, broken) || !slices.Contains(entry.Peers, scope.key) {
+		t.Fatalf("unexpected remaining links: %v", entry.Peers)
+	}
+	eq(t, string(index[broken]), "3", "malformed peer retained")
+	if !readableFile(projectFile(oldKey)) {
+		t.Fatal("unlink removed hand-written context")
+	}
+}
+
+func TestBrokenRelationsKeepSingleRepositoryRules(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("project", "init", e.proj)
+	key, _, err := gitProject(e.proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectFile(key), []byte("local-only instruction"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectsDir(), "relations.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e.mustFail("up", "--related")
+	eq(t, e.count("pane", "split"), 0, "cross-repo scope fails before side effects")
+	has(t, e.mustRun("up"), "关联索引异常", "single repo shows the error")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	has(t, e.mustRun("rules", "--team", id, "--from", "O1"), "local-only instruction", "retains project constraints")
+	has(t, e.mustRun("up", "--related"), "--related 仅在新建编组时生效", "existing scope stays frozen")
+}
+
+func TestLookupDistinguishesGitFailure(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	t.Setenv("FAKE_ANCHOR_CWD", e.root)
+	has(t, e.mustFail("up", "--related"), "--related 需要在 Git 工作树内建组", "non-Git diagnostic")
+	t.Setenv("PATH", t.TempDir())
+	_, err := lookupProject(e.proj)
+	if err == nil || !strings.Contains(err.Error(), "git") {
+		t.Fatalf("missing git: %v", err)
+	}
 }

@@ -169,9 +169,10 @@ func (a *app) cmdPick(args []string) error {
 	}
 	a.outf("%s", scope.hint())
 	related := false
-	if peers := scope.index[scope.key].Peers; len(peers) > 0 {
-		for _, k := range peers {
-			a.outf("  %s\n", scope.index[k].Root)
+	if peers := scope.peers; len(peers) > 0 {
+		a.outf("%s", L("已登记的关联仓库：\n"))
+		for _, peer := range peers {
+			a.outf("  %s\n", peer.root)
 		}
 		a.outf("%s", L("本次加载以上关联仓库的上下文？[y/N] "))
 		ans, err := a.readLine()
@@ -202,6 +203,15 @@ func (a *app) cmdPick(args []string) error {
 			return err
 		}
 	}
+	if scope.key != "" {
+		a.outf("%s", L("本次建组使用的仓库：\n"))
+		a.outf("  %s\n", scope.root)
+		if related {
+			for _, peer := range scope.peers {
+				a.outf("  %s\n", peer.root)
+			}
+		}
+	}
 	a.outf(L("\n将以 pane %s（cwd %s）为锚点建组：\n  Owner   %s\n  Worker  %s\n  Advisor %s\n确认建组？[y/N] "),
 		a.anchor.PaneID, a.anchor.CWD, owner, scaledEngine(worker, nWorkers), scaledEngine(advisor, nAdvisors))
 	ans, err := a.readLine()
@@ -220,9 +230,8 @@ func (a *app) cmdPick(args []string) error {
 	if related {
 		upArgs = append(upArgs, "--related")
 	}
-	a.pickedScope = &scope
 	return a.guarded(func() error {
-		return a.cmdUp(upArgs)
+		return a.cmdUp(upArgs, &scope)
 	}, L("\n建组完成。\n"), L("\n建组失败，见上方信息。\n"))
 }
 

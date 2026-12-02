@@ -242,6 +242,22 @@ func (a *app) rulesPrompt(t *Team, key string) (string, error) {
 	return a.buildPrompt(t, key, false)
 }
 
+// 交付给角色的字节必须与建组时冻结的摘要相符，包含预检后源文件被替换的情况。
+func (ctx Context) verifiedBody() ([]byte, error) {
+	if !readableFile(ctx.File) {
+		return nil, fmt.Errorf(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
+	}
+	body, err := os.ReadFile(ctx.File)
+	if err != nil {
+		return nil, err
+	}
+	actual := fmt.Sprintf("%x", sha256.Sum256(body))
+	if actual != ctx.Sha256 {
+		return nil, fmt.Errorf(L("上下文文件已变化：%s（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), ctx.File, ctx.Sha256, actual)
+	}
+	return body, nil
+}
+
 func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 	variant := "none"
 	if t.hasAdvisor() {
@@ -253,12 +269,9 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 		if ctx.Worktree != "" {
 			fmt.Fprintf(&b, L("项目工作树：%s\n"), ctx.Worktree)
 		}
-		body, err := os.ReadFile(ctx.File)
+		body, err := ctx.verifiedBody()
 		if err != nil {
-			return "", a.fail(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(body)) != ctx.Sha256 {
-			return "", a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户；用户需重建编组或恢复上下文文件。"))
+			return "", a.fail("%v", err)
 		}
 		fmt.Fprintf(&b, L("项目上下文（来源：%s）：\n%s\n"), ctx.File, body)
 	}

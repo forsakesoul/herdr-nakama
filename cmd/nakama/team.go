@@ -313,7 +313,7 @@ func (a *app) hint(raw string) string {
 }
 
 // ---- up ----
-func (a *app) cmdUp(args []string) error {
+func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	var related bool
 	var cliOwner, cliWorker, cliAdvisor, cliWorkers, cliAdvisors, cliPane, cliCwd string
 	for i := 0; i < len(args); i++ {
@@ -347,17 +347,23 @@ func (a *app) cmdUp(args []string) error {
 	}
 	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
 
-	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.pickedScope != nil {
+	reuse := func(existing string) error {
+		if pickedScope != nil {
 			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
 		}
+		if related {
+			a.outf("%s", L("--related 仅在新建编组时生效；已有组沿用建组时的范围。\n"))
+		}
 		return a.upExisting(existing)
+	}
+	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
+		return reuse(existing)
 	}
 	proj, err := a.detectProject(cfg, a.anchor.CWD)
 	if err != nil {
 		return err
 	}
-	scope := a.pickedScope
+	scope := pickedScope
 	if scope == nil {
 		found, err := lookupProject(a.anchor.CWD)
 		if err != nil {
@@ -379,10 +385,7 @@ func (a *app) cmdUp(args []string) error {
 		return err
 	}
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.pickedScope != nil {
-			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
-		}
-		return a.upExisting(existing)
+		return reuse(existing)
 	}
 
 	if ids := a.st.findByPane(a.anchor.PaneID); len(ids) > 0 {
@@ -708,12 +711,8 @@ func (a *app) checkVersionsFor(t *Team, rules bool) error {
 		return drift(L("protocol.md 已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.ProtocolVersion, cur)
 	}
 	for _, ctx := range t.contextFiles() {
-		if !readableFile(ctx.File) {
-			return drift(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
-		}
-		cur, _ = sha256File(ctx.File)
-		if cur != ctx.Sha256 {
-			return drift(L("上下文文件已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), ctx.Sha256, cur)
+		if _, err := ctx.verifiedBody(); err != nil {
+			return drift("%v", err)
 		}
 	}
 	return nil

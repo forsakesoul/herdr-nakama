@@ -75,6 +75,10 @@ In an unregistered Git repository, the picker and `up` show the setup command. Y
 
 In a role pane, run `nakama rules --team <id>` to see worktrees, sources and contents. For registered projects, team creation writes the selected contexts to a team-specific file (0600) under `project-contexts/` in the state directory. It is retained with the team record. Editing or deleting global context files or registering peers again affects future teams. Separate references to worktree `AGENTS.md` files still follow repository rules.
 
+For repositories already listed in `projects`, register the pair once with `nakama project init . ../portal`. Their existing `context_file` entries are included. Use `nakama project unlink . ../portal` to remove that link. If the peer was deleted, use the worktree path printed at registration. Unlinking removes both directions of this one link and preserves edited context files and other links.
+
+`--related` selects the scope at team creation. Existing teams keep their snapshot. If the index is damaged, single-repository mode reports the problem and still loads the entry repository’s local context. Cross-repository mode rejects affected links. If the entire `relations.json` is unreadable as JSON, move the damaged file aside and restore a backup or register the desired links again. A link grants no write, commit, push or deployment permissions.
+
 ### Everyday Claude teams
 
 Based on the [Claude model selection guide](https://claude.dev/blog/which-claude-model-should-you-build-with/) (2026-11-09), keep Owners and Advisors on Opus / medium for design decisions and review. This project's preference is Haiku / medium for routine Workers. The guide recommends Sonnet for scoped coding; starting on Haiku here still requires full verification, with Sonnet / Opus assessed before creating a team for complex work.
@@ -90,6 +94,8 @@ Changing shared protocol content changes `protocol_version` for that language. T
 ## Usage
 
 ```sh
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
 nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
