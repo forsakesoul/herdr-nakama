@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -158,14 +159,13 @@ type projectScope struct {
 }
 
 func lookupProject(dir string) (projectScope, error) {
+	key, root, err := gitProject(dir)
+	if err != nil {
+		return projectScope{}, nil
+	}
 	index, err := readProjectIndex()
 	if err != nil {
 		return projectScope{}, err
-	}
-	key, root, err := gitProject(dir)
-	if err != nil {
-		// Non-Git directories still support plain teams.
-		return projectScope{}, nil
 	}
 	return projectScope{index, key, root}, nil
 }
@@ -182,7 +182,7 @@ func (s projectScope) hint() string {
 	return fmt.Sprintf(L("首次在此仓库建组？建议先运行 %s 生成项目上下文；要建立关联，在命令末尾加上其他仓库路径。也可以直接继续单仓建组。\n"), cmd)
 }
 
-func (s projectScope) contexts(a *app, cfg *config, related bool) ([]Context, error) {
+func (s projectScope) contextText(a *app, cfg *config, entryProject project, related bool) ([]byte, error) {
 	entry := s.index[s.key]
 	if related && len(entry.Peers) == 0 {
 		return nil, a.fail(L("尚无关联仓库。请先用 nakama project init 登记要一起使用的仓库。"))
@@ -194,34 +194,59 @@ func (s projectScope) contexts(a *app, cfg *config, related bool) ([]Context, er
 	if related {
 		keys = append(keys, entry.Peers...)
 	}
-	var out []Context
+	var text bytes.Buffer
 	for _, k := range keys {
 		root := s.root
+		p := entryProject
 		if k != s.key {
 			root = s.index[k].Root
 			current, _, err := gitProject(root)
 			if err != nil || current != k {
 				return nil, a.fail(L("关联工作树已变更，请重新登记：%s"), root)
 			}
-			p, err := a.detectProject(cfg, root)
+			p, err = a.detectProject(cfg, root)
 			if err != nil {
 				return nil, err
 			}
-			if p.contextFile != "" {
-				out = append(out, Context{File: p.contextFile, Worktree: root})
+		}
+		fmt.Fprintf(&text, L("项目工作树：%s\n"), root)
+		for _, file := range []string{p.contextFile, projectFile(k)} {
+			if file == "" {
+				continue
 			}
+			if !readableFile(file) {
+				return nil, a.fail(L("项目上下文不可读：%s"), file)
+			}
+			body, err := os.ReadFile(file)
+			if err != nil {
+				return nil, a.fail("%v", err)
+			}
+			fmt.Fprintf(&text, L("项目上下文（来源：%s）：\n%s\n"), file, body)
 		}
-		out = append(out, Context{File: projectFile(k), Worktree: root})
 	}
-	for i, c := range out {
-		if !readableFile(c.File) {
-			return nil, a.fail(L("项目上下文不可读：%s"), c.File)
-		}
-		sha, err := sha256File(c.File)
-		if err != nil {
-			return nil, a.fail("%v", err)
-		}
-		out[i].Sha256 = sha
+	return text.Bytes(), nil
+}
+
+// Publish the private file only through the new team's first state save.
+func (s store) projectSnapshot(id string, body []byte, trigger string) (*Context, error) {
+	dir, err := filepath.Abs(filepath.Join(s.dir, "project-contexts"))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	if err := mkdirSecure(dir); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(dir, id+"-*.md")
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.Write(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return &Context{File: f.Name(), Sha256: fmt.Sprintf("%x", sha256.Sum256(body)), Trigger: trigger}, nil
 }

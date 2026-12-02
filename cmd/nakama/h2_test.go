@@ -285,7 +285,7 @@ func TestV2V3LegacyStateReadOnlyThenMigrates(t *testing.T) {
 		renames := e.count("agent", "rename")
 		e.mustRun("rebind", "--team", "dm_fx0001", "--confirm-anchor", "term_new_anchor")
 		eq(t, e.count("agent", "rename")-renames, 1, "只改 worker（done 的 owner 不重发）")
-		eq(t, e.str("schema_version"), "6", "首次实际写入为 schema 6")
+		eq(t, e.str("schema_version"), "5", "首次实际写入为 schema 5")
 		eq(t, e.str("roles", "W2", "identity", "session"), "sess-worker", "非首实例 W2 迁移后确认生效")
 		eq(t, e.str("rebind_pending"), "<nil>", "计划已提交")
 		has(t, string(fixtureBytes(t, "dm_fx0001")), `"W2:session"`, "旧 worker:session 迁移为 W2:session")

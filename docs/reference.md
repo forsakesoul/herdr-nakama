@@ -57,8 +57,8 @@ Copy [config.example.json](../config.example.json) to `config.local.json` in tha
 - **`ccenv` launcher**: sources an env file in the pane (e.g. setting `ANTHROPIC_BASE_URL` to point at your own gateway), then starts `cc --model <model>`; `model` is required and effort is not accepted. `default_profile.cc_env_file` must point to a regular readable file on this machine; it is checked before `up` (`-f` and `-r`, content is never read or printed), and directories are rejected. If sourcing fails (including a non-zero `return`), the non-zero status is kept and `cc` is not started. The path appears in the **command text of the corresponding panes** (a path is not a secret); the env file's **content** is never put into commands / state / prompts / logs.
 - **Named `ccenv` environments**: `ccenv.<name>/<model>` loads a private env file from `default_profile.cc_env_files.<name>`. A missing entry fails before any pane is created.
 - **`agy` launcher**: `agy/<model>` starts the Google Antigravity CLI. `model` is required. nakama does not pass `--effort`; choose the level through the model id (list them with `agy models`), and the form `agy/<model>:<effort>` is rejected. Like cc and pi it starts in the pane with `pane run` and is renamed and bound at init (so a Worker can carry environment variables), with `--dangerously-skip-permissions`; the status bar showing `auto` is normal. A first start in a new directory shows a trust dialog: Herdr reports `blocked`, and startup evidence waits within the wait budget for you to confirm it in the pane.
-- The `projects` table only **references** context file paths and never copies their content; `init` stops if a file is missing or unreadable.
-- Before `init`, the current sha256 of `protocol.md` and the context file must equal the recorded values; on drift it refuses (asking you to `up` a new team) and never rewrites the hash.
+- A relative `context_file` resolves against its Git worktree root, or the team directory outside Git.
+- Teams in unregistered projects retain the original protocol and source-file digest checks at initialization and on rule rereads.
 
 ### Project context and related repositories
 
@@ -73,7 +73,7 @@ The command prints the absolute path of each editable `projects/<id>/context.md`
 
 In an unregistered Git repository, the picker and `up` show the setup command. You can exit to register first or continue creating the team. By default only the entry repository is included. For cross-repository work, confirm the listed peers in the picker or use `nakama up --related` to include directly linked repositories. The entry repository uses the current worktree and each peer uses its registered worktree.
 
-In a role pane, run `nakama rules --team <id>` to see worktrees, source paths and contents. Team creation freezes the digests of the selected contexts. After editing them, create a new team or restore the files. Read the applicable `AGENTS.md` in each worktree and specify each role’s writable scope and acceptance criteria in the handoff.
+In a role pane, run `nakama rules --team <id>` to see worktrees, sources and contents. For registered projects, team creation writes the selected contexts to a team-specific file (0600) under `project-contexts/` in the state directory. It is retained with the team record. Editing or deleting global context files or registering peers again affects future teams. Separate references to worktree `AGENTS.md` files still follow repository rules.
 
 ### Everyday Claude teams
 
@@ -113,7 +113,7 @@ nakama update [--check] [--yes]
 - Every Herdr call goes through `HERDR_BIN_PATH` (default `herdr`) with argv passed per argument — no eval, no shell concatenation.
 - `split` always passes `--pane/--cwd/--no-focus` explicitly.
 - If a role stops at an authorization/trust dialog after launch, `up` waits for you to approve it in that pane; each role's capture has a single wait limit `NAKAMA_START_WAIT_SECONDS` (default 600 s), and no input is sent while waiting.
-- The `init` anchor may be any role pane of a team: when a role pane is focused, the team is found by pane, and the caller is first verified to still be that team's role instance (read-only, refused before any prompt/rename). If multiple teams match, it errors and requires `--team`. `up` still decides existing teams by the anchor pane only; `pick` opens the team's management menu from the anchor or any role pane.
+- The `init` anchor may be any role pane of a team: when a role pane is focused, the team is found by pane, and the caller is first verified to still be that team's role instance (read-only, refused before any prompt/rename). If multiple teams match, it errors and requires `--team`. `up` still decides existing teams by the anchor pane only; `pick` opens the team's management menu from the anchor or any role pane. An existing member pane cannot serve as the anchor for a new team.
 
 ## Changing roles mid-task
 
@@ -223,7 +223,7 @@ Before execution and before commit the whole team is re-verified: stable-team co
 **Racing with Bridge.** Herdr's rename has no compare-and-swap semantics, so Bridge auto-naming between read and rename cannot be ruled out mathematically.
 On detected drift it stops and keeps the plan; the plugin does not chase or modify Bridge. Success does not mean the name never changes; later `init` / `prompt` still apply strict checks.
 
-**State compatibility.** Nakama reads older schemas 1–5 and writes `schema_version: 6` on the next save. Schema 2 added `rebind_pending` and `rebinds`, schema 3 added `task_dir`, `retired` and the per-role `team_update_pending`, and schema 4 introduced member keys such as `O1` and `W1`. On load, Nakama expands the previous implicit Claude and Sol defaults into explicit engine settings so a resumed launch keeps its intended parameters. Older binaries reject schema 6. Before downgrading, finish any pending plan and handle the upgraded state files separately.
+**State compatibility.** New teams for registered projects reference their snapshot through the schema 5 `context.file`, so a CLI supporting schema 5 can still read the shared state directory. Registering projects and creating other teams do not migrate existing teams. Schemas 1–4 retain their original upgrade to 5 on save. Schema 6 teams created by the preview keep their format and original source-file digest checks.
 
 **Never automatic.** `init` and `up` never rebind; when `init` detects a "candidate with only terminal, name or session changes" it only hints that `an explicit rebind --team <id> may be needed`,
 without marking stale or writing state. `status` is read-only, observes by recorded pane, prints `binding=bound|candidate|unverified`, and distinguishes the lifecycle `status` from whether the binding is valid. `bound` also requires the current task name to equal the recorded role name; a foreign or empty name gives at most `unverified`. `candidate` is only a candidate (same pane and kind, terminal, name or session changed; a runtime session drift counts as a candidate too) and does not guarantee `rebind` passes preflight — check with `--preflight` first.

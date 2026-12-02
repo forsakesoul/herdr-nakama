@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,13 @@ func (a *app) detectProject(cfg *config, cwd string) (project, error) {
 		repo = baseName(cwd)
 	}
 	p, _ := cfg.project(repo)
+	if p.contextFile != "" && !filepath.IsAbs(p.contextFile) {
+		_, root, err := gitProject(cwd)
+		if err != nil {
+			root = realPath(cwd)
+		}
+		p.contextFile = filepath.Join(root, p.contextFile)
+	}
 	if p.short != "" && !prefixValid(p.short) {
 		return p, a.fail(L("项目短名非法（须 ^[a-z][a-z0-9]{0,7}$）：%s"), p.short)
 	}
@@ -337,10 +345,6 @@ func (a *app) cmdUp(args []string) error {
 	if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 		return err
 	}
-	proj, err := a.detectProject(cfg, a.anchor.CWD)
-	if err != nil {
-		return err
-	}
 	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
 
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
@@ -348,6 +352,10 @@ func (a *app) cmdUp(args []string) error {
 			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
 		}
 		return a.upExisting(existing)
+	}
+	proj, err := a.detectProject(cfg, a.anchor.CWD)
+	if err != nil {
+		return err
 	}
 	scope := a.pickedScope
 	if scope == nil {
@@ -358,12 +366,12 @@ func (a *app) cmdUp(args []string) error {
 		scope = &found
 		fmt.Fprint(a.stderr, scope.hint())
 	}
-	contexts, err := scope.contexts(a, cfg, related)
+	projectText, err := scope.contextText(a, cfg, proj, related)
 	if err != nil {
 		return err
 	}
 	// 声明了上下文文件却读不到：在任何 split/run 之前拒绝，不留下注定 init 失败的半成品组。
-	if proj.contextFile != "" && !readableFile(proj.contextFile) {
+	if projectText == nil && proj.contextFile != "" && !readableFile(proj.contextFile) {
 		return a.fail(L("声明的上下文文件不可读：%s；停止（未创建任何 pane）。"), proj.contextFile)
 	}
 	// 锁序统一 anchor → team：新建组也必须在发布可发现状态前持有 team 锁。
@@ -377,6 +385,9 @@ func (a *app) cmdUp(args []string) error {
 		return a.upExisting(existing)
 	}
 
+	if ids := a.st.findByPane(a.anchor.PaneID); len(ids) > 0 {
+		return a.fail(L("该 pane 是编组 %s 的成员。请在空闲 pane 新建编组。"), strings.Join(ids, ", "))
+	}
 	ownerEng, err := cfg.pickEngine("owner", cliOwner)
 	if err != nil {
 		return a.fail("%v", err)
@@ -448,7 +459,7 @@ func (a *app) cmdUp(args []string) error {
 		return a.fail(L("无法读取 protocol.md：%v"), err)
 	}
 	t := &Team{
-		ProjectContexts: contexts, SchemaVersion: schemaVersion, TeamID: prefix, Prefix: prefix,
+		TeamID: prefix, Prefix: prefix,
 		Anchor: Anchor{PaneID: a.anchor.PaneID, WorkspaceID: a.anchor.WorkspaceID, TabID: a.anchor.TabID, CWD: a.anchor.CWD},
 		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: protoSha, Phase: "starting",
 	}
@@ -459,7 +470,12 @@ func (a *app) cmdUp(args []string) error {
 	for i := 1; i <= nAdvisors; i++ {
 		t.addRole(memberKey("advisor", i), &Role{Name: roleName(prefix, "advisor", i), Engine: advisorEng, Instance: i})
 	}
-	if proj.contextFile != "" {
+	if projectText != nil {
+		t.Context, err = a.st.projectSnapshot(prefix, projectText, proj.trigger)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+	} else if proj.contextFile != "" {
 		ctxSha := ""
 		if readableFile(proj.contextFile) {
 			ctxSha, _ = sha256File(proj.contextFile)
@@ -467,6 +483,9 @@ func (a *app) cmdUp(args []string) error {
 		t.Context = &Context{File: proj.contextFile, Trigger: proj.trigger, Sha256: ctxSha}
 	}
 	if err := a.save(t); err != nil {
+		if projectText != nil {
+			os.Remove(t.Context.File)
+		}
 		return err
 	}
 	if err := a.captureAnchorIdentity(t); err != nil {

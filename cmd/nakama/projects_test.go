@@ -98,10 +98,9 @@ func TestProjectScopeAcrossWorktrees(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+			out = e.mustRun("rules", "--team", id, "--from", "W1")
 			if related {
-				e.mustFail("rules", "--team", id, "--from", "W1")
-			} else {
-				e.mustRun("rules", "--team", id, "--from", "W1")
+				has(t, out, "custom gateway constraint", "active team keeps original body")
 			}
 		})
 	}
@@ -137,4 +136,109 @@ func TestConcurrentProjectRegistrationKeepsBothLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, len(scope.index[scope.key].Peers), 2, "concurrent registrations retain each link")
+}
+
+func TestNonGitTeamIgnoresBrokenProjectIndex(t *testing.T) {
+	e := newEnv(t)
+	e.config("noproj")
+	if err := os.MkdirAll(projectsDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectsDir(), "relations.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e.mustFail("up") // A Git worktree needs the index.
+	t.Setenv("FAKE_ANCHOR_CWD", e.root)
+	e.mustRun("up")
+}
+
+func TestRunningTeamsKeepTheirProjectContext(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	// The entry and peer both declare a relative filename. The process sees a third file.
+	peer := filepath.Join(e.root, "peer")
+	if out, err := exec.Command("git", "init", "-q", peer).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	t.Chdir(e.root)
+	e.rawConfig(`{"default_profile":{"owner":"codex/gpt-6.2-sol","worker":"codex/gpt-6.2-sol","advisor":"none"},"projects":{"demo-repo":{"context_file":"policy.md"},"peer":{"context_file":"policy.md"}}}`)
+	write := func(dir, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "policy.md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(e.root, "process cwd rules")
+	write(e.proj, "entry v1")
+	write(peer, "peer v1")
+	e.mustRun("project", "init", e.proj, peer)
+	e.mustRun("up", "--related")
+	first := e.teamID()
+	e.mustRun("init", "--team", first)
+	rules := func(id string) string { return e.mustRun("rules", "--team", id, "--from", "W1") }
+	old := rules(first)
+	oldWorker := e.str("roles", "W1", "name")
+	deliveries := len(e.prompts(oldWorker))
+	eq(t, e.str("schema_version"), "5", "new snapshot team is readable by the stable CLI")
+	snap := e.str("context", "file")
+	info, err := os.Stat(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, info.Mode().Perm(), os.FileMode(0600), "private snapshot")
+	has(t, old, "entry v1", "entry-relative source")
+	has(t, old, "peer v1", "peer-relative source")
+	hasNot(t, old, "process cwd rules", "independent of invoking directory")
+	oldState, err := os.ReadFile(newStore().file(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(e.proj, "entry v2")
+	write(peer, "peer v2")
+	e.mustRun("project", "init", peer, e.proj)
+	e.mustRun("up", "--related") // Active anchor.
+	splits := e.count("pane", "split")
+	t.Setenv("FAKE_ANCHOR_PANE", e.str("roles", "W1", "pane"))
+	e.mustFail("up", "--related")
+	eq(t, e.count("pane", "split"), splits, "occupied role pane cannot nest a team")
+	t.Setenv("FAKE_ANCHOR_PANE", "w0:p2")
+	e.mustRun("up", "--related")
+	second := newStore().findByAnchor("w0:p2")
+	if second == first || second == "" {
+		t.Fatal("expected a separate team")
+	}
+	e.mustRun("init", "--team", second)
+	has(t, rules(second), "peer v2", "new team starts with updated peer rules")
+	eq(t, len(e.prompts(oldWorker)), deliveries, "new team sends no prompt to existing worker")
+	eq(t, rules(first), old, "running team reads its original context")
+	after, err := os.ReadFile(newStore().file(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, string(after), string(oldState), "other team's creation and initialization do not rewrite state")
+}
+
+func TestRegistrationLeavesLegacyTeamAlone(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	rules := e.mustRun("rules", "--team", id, "--from", "O1")
+	f := newStore().file(id)
+	before, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun("project", "init", e.proj)
+	t.Setenv("FAKE_ANCHOR_PANE", "w0:p2")
+	e.mustRun("up")
+	other := newStore().findByAnchor("w0:p2")
+	e.mustRun("init", "--team", other)
+	eq(t, e.mustRun("rules", "--team", id, "--from", "O1"), rules, "running unregistered team keeps its original sources")
+	after, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, string(after), string(before), "registration and another team leave the legacy record untouched")
 }

@@ -21,12 +21,13 @@ import (
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
 const schemaVersion = 6
 
-// 旧 schema 仍可读取；由本版本保存时升级为 schemaVersion。
+// Older role layouts migrate to schema 5 on save. Schema 6 remains readable for preview teams.
 const (
 	schemaVersionV1 = 1
 	schemaVersionV2 = 2
 	schemaVersionV3 = 3
 	schemaVersionV4 = 4
+	schemaVersionV5 = 5
 )
 
 // 每类在册人数上限；只限制同时在册的人数，不限制实例号的最大值。
@@ -510,8 +511,10 @@ func (s store) save(t *Team) error {
 	if err := mkdirSecure(s.teamsDir()); err != nil {
 		return err
 	}
-	// 本版本写出的状态一律为当前 schema；旧版本读到更高 schema 即拒绝，不会丢字段地覆盖。
-	t.SchemaVersion = schemaVersion
+	// A snapshot uses the original context_file contract. Preserve format 6 only for teams already using it.
+	if t.SchemaVersion < schemaVersionV5 {
+		t.SchemaVersion = schemaVersionV5
+	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err

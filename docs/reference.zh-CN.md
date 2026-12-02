@@ -57,8 +57,8 @@ herdr plugin action list --plugin forsakesoul.nakama
 - **`ccenv` 启动器**：先在 pane 里 `source` 一个 env 文件（例如设置 `ANTHROPIC_BASE_URL` 等指向自建网关），再启动 `cc --model <model>`；`model` 必填、不接受 effort。`default_profile.cc_env_file` 指向本机普通可读文件；`up` 前校验（`-f` 且 `-r`，不读内容、不打印值），目录路径即拒绝。source 失败（含 `return` 非零）时保留非零、不启动 `cc`。启动时该路径会出现在**对应 panes 的命令文本**里（路径不是密钥），env 文件**内容**绝不会被拼入命令/状态/prompt/日志。
 - **命名的 `ccenv` 环境**：`ccenv.<名称>/<model>` 从 `default_profile.cc_env_files.<名称>` 加载独立的私有 env 文件。缺少该配置会在创建 pane 前报错。
 - **`agy` 启动器**：`agy/<model>`，即 Google Antigravity CLI。`model` 必填。nakama 不传 `--effort`，档位通过模型 id 选择（用 `agy models` 查看）；`agy/<model>:<effort>` 写法会被拒绝。与 cc、pi 一样用 `pane run` 在 pane 中启动、初始化时再改名绑定（这样 Worker 才能带上环境变量），带 `--dangerously-skip-permissions`，状态栏显示 `auto` 属正常。首次在新目录启动会弹信任对话框，Herdr 报 `blocked`，启动取证在等待预算内等用户在 pane 中确认。
-- `projects` 表只**引用**上下文文件路径，不复制正文；文件缺失/不可读时 `init` 停止。
-- `init` 前核对 `protocol.md` 与上下文文件的当前 sha256 等于记录值；漂移则拒绝（提示重新 `up` 新组），不自动改 hash。
+- 直接配置的相对 `context_file` 以所属 Git 工作树根目录为基准，非 Git 目录以建组目录为基准。
+- 未登记项目的编组沿用原有校验：`init` 和 `rules` 检查源文件与协议摘要。
 
 ### 项目上下文与跨仓关联
 
@@ -73,7 +73,7 @@ nakama project init . ../portal
 
 首次在尚未登记的 Git 仓库建组时，选择界面和 `up` 会显示生成命令，可以先退出登记，也可直接建组。默认只加载入口仓。跨仓任务在选择界面确认列出的关联仓，或用 `nakama up --related` 加载直接关联的仓库。入口仓使用当前 worktree，关联仓使用登记的 worktree。
 
-在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。编组冻结所选上下文的摘要，修改正文后需重建编组或恢复原文件。按来源读取各目标工作树的 `AGENTS.md`，在交接包中写清写入范围与验收条件。
+在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。已登记的项目在建组时将选定的上下文写入状态目录 `project-contexts/` 下的组专属文件（0600），随编组记录保留。修改或删除全局上下文、重新登记仓库，只影响之后新建的组。各目标工作树内另外引用的 `AGENTS.md` 仍按项目规则读取。
 
 ### Claude 日常编组
 
@@ -113,7 +113,7 @@ nakama update [--check] [--yes]
 - 所有 Herdr 调用走 `HERDR_BIN_PATH`（缺省 `herdr`），argv 逐参数，不 eval、不拼 shell。
 - `split` 一律显式 `--pane/--cwd/--no-focus`。
 - 角色启动后若停在授权/信任对话框，`up` 会等待你在该 pane 完成授权；每个角色的一次取证只有一个等待上限 `NAKAMA_START_WAIT_SECONDS`（缺省 600 秒），等待期间不发送任何输入。
-- `init` 的锚点可以是任一编组角色 pane：焦点在角色 pane 时按 pane 找所属编组，并先核验调用者仍是该组的对应角色实例（只读，任何 prompt/rename 前拒绝）；同时命中多个编组时报错，须用 `--team` 指定。`up` 仍只按锚点 pane 判断已有编组；`pick` 在锚点或角色 pane 上都会进入该编组的管理菜单。
+- `init` 的锚点可以是任一编组角色 pane：焦点在角色 pane 时按 pane 找所属编组，并先核验调用者仍是该组的对应角色实例（只读，任何 prompt/rename 前拒绝）；同时命中多个编组时报错，须用 `--team` 指定。`up` 仍只按锚点 pane 判断已有编组；`pick` 在锚点或角色 pane 上都会进入该编组的管理菜单。 已有成员 pane 不能作为新组的锚点。
 
 ## 中途增减与替换角色
 
@@ -223,7 +223,7 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 **与 Bridge 的竞争。** Herdr 的 rename 没有比较并交换语义，读取与改名之间无法从数学上排除 Bridge 的自动命名。
 检测到漂移时停止，计划保留；插件不追逐、不修改 Bridge。成功不代表名称永久不变，之后的 `init` / `prompt` 仍按严格规则检查。
 
-**状态兼容。** Nakama 可读旧 schema 1–5，下次保存时写为 `schema_version: 6`。schema 2 新增 `rebind_pending` 和 `rebinds`，schema 3 新增 `task_dir`、`retired` 和角色的 `team_update_pending`，schema 4 引入 `O1`、`W1` 等成员键。读取旧状态时，Nakama 会把当时隐含的 Claude 和 Sol 默认值展开为显式引擎配置，恢复启动时沿用原参数。旧二进制拒绝 schema 6。降级前先完成未结计划，并单独处理已升级的状态文件。
+**状态兼容。** 已登记项目的新组在 schema 5 的 `context.file` 中引用自己的快照，使用 schema 5 的 CLI 可以继续读取同一状态目录。已有编组不会因登记项目或创建其他组而迁移；原有 schema 1–4 沿用保存时升级到 5 的行为。曾运行本功能预览版的 schema 6 编组仍按原路径和摘要校验，并保留其格式。
 
 **不会自动发生。** `init` 与 `up` 不执行重绑；`init` 在检测到“仅 terminal、名称或 session 变化的候选”时只提示 `可能需要显式 rebind --team <id>`，
 不标 stale、不写状态。`status` 只读，按记录 pane 观测，输出 `binding=bound|candidate|unverified`，并区分生命周期 `status` 与绑定是否有效。`bound` 还要求当前任务名等于记录的角色名；名称为他人名或为空时至多 `unverified`。`candidate` 只是候选（同 pane 与 kind，terminal、名称或 session 已变；运行期 session 漂移也属于候选），不保证 `rebind` 能通过预检，需先 `--preflight` 核对。

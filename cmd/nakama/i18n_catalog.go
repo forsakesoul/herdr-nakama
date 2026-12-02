@@ -2,8 +2,9 @@ package main
 
 // catalog: 中文源文案 → {en, ja}。新增面向用户的中文文案必须在此补齐（TestCatalogComplete 会检查）。
 var catalog = map[string][2]string{
-	"无法识别 Git 工作树：%s": {"Cannot identify the Git worktree at %s.", "Git worktree を識別できません: %s"},
-	"项目关联文件无效：%s":     {"Invalid project relations file: %s", "プロジェクト関連付けファイルが無効です: %s"},
+	"该 pane 是编组 %s 的成员。请在空闲 pane 新建编组。": {"This pane is a member of team %s. Create the new team in a free pane.", "この pane はチーム %s のメンバーです。空いている pane で新しいチームを作成してください。"},
+	"无法识别 Git 工作树：%s":                   {"Cannot identify the Git worktree at %s.", "Git worktree を識別できません: %s"},
+	"项目关联文件无效：%s":                       {"Invalid project relations file: %s", "プロジェクト関連付けファイルが無効です: %s"},
 	"在目标工作树读取适用的 AGENTS.md。在此补充该项目的协作约束。仓库关联本身不授予写入或部署权限。\n": {"Read the applicable AGENTS.md in the target worktree. Add project-specific collaboration rules here. Linking repositories grants no write or deployment permissions.\n", "対象の worktree に適用される AGENTS.md を読み、このプロジェクト固有の協業ルールをここに追記してください。関連付けによって書き込みやデプロイの権限は付与されません。\n"},
 	"项目上下文不可读：%s": {"Cannot read project context: %s", "プロジェクトコンテキストを読み取れません: %s"},
 	"首次在此仓库建组？建议先运行 %s 生成项目上下文；要建立关联，在命令末尾加上其他仓库路径。也可以直接继续单仓建组。\n": {"First team in this repository? Run %s first to generate its context. Append other repository paths to link them. You can also continue with a single-repository team.\n", "このリポジトリで初めて編組しますか？ 先に %s を実行するとコンテキストを生成できます。関連付けるリポジトリのパスを末尾に追加してください。単一リポジトリのまま続行することもできます。\n"},
