@@ -457,14 +457,14 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		return err
 	}
 
-	protoSha, err := a.protocolSha()
+	files, err := readRuleFiles(filepath.Dir(a.protocolPath()), ruleNames...)
 	if err != nil {
-		return a.fail(L("无法读取 protocol.md：%v"), err)
+		return a.fail("%v", err)
 	}
 	t := &Team{
 		TeamID: prefix, Prefix: prefix,
 		Anchor: Anchor{PaneID: a.anchor.PaneID, WorkspaceID: a.anchor.WorkspaceID, TabID: a.anchor.TabID, CWD: a.anchor.CWD},
-		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: protoSha, Phase: "starting",
+		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: files.protocolSHA(), RulesSHA256: files.digest(), Phase: "starting",
 	}
 	t.addRole(ownerKey, &Role{Name: roleName(prefix, "owner", 1), Engine: ownerEng, Instance: 1})
 	for i := 1; i <= nWorkers; i++ {
@@ -485,7 +485,14 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		}
 		t.Context = &Context{File: proj.contextFile, Trigger: proj.trigger, Sha256: ctxSha}
 	}
+	if err := a.st.saveRules(prefix, files); err != nil {
+		if projectText != nil {
+			os.Remove(t.Context.File)
+		}
+		return a.fail("%v", err)
+	}
 	if err := a.save(t); err != nil {
+		os.Remove(a.st.ruleFile(prefix))
 		if projectText != nil {
 			os.Remove(t.Context.File)
 		}
@@ -695,24 +702,20 @@ func (a *app) ensureRole(t *Team, key string) error {
 // ---- 版本核对（init 前）：protocol 与 context 的 sha256 必须等于记录值；不自动改 hash ----
 func (a *app) checkVersions(t *Team) error { return a.checkVersionsFor(t, false) }
 
-// rules 路径给出专用漂移文案（已安装插件与编组记录的规则不一致）；其余调用点文案不变。
+// rules 失败时提醒当前成员停写，保留具体原因与恢复命令。
 func (a *app) checkVersionsFor(t *Team, rules bool) error {
-	drift := func(format string, v ...any) error {
+	drift := func(err error) error {
 		if rules {
-			return a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户；用户需重建编组或恢复上下文文件。"))
+			return a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户。%v"), err)
 		}
-		return a.fail(format, v...)
+		return a.fail("%v", err)
 	}
-	cur, err := a.protocolSha()
-	if err != nil {
-		return a.fail(L("无法读取 protocol.md：%v"), err)
-	}
-	if cur != t.ProtocolVersion {
-		return drift(L("protocol.md 已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.ProtocolVersion, cur)
+	if _, err := a.rulesFor(t); err != nil {
+		return drift(err)
 	}
 	for _, ctx := range t.contextFiles() {
 		if _, err := ctx.verifiedBody(); err != nil {
-			return drift("%v", err)
+			return drift(err)
 		}
 	}
 	return nil

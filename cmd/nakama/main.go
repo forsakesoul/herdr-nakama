@@ -92,6 +92,7 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
   nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）
   nakama rules --team <id> [--from <成员键>] [--section <章节>]              # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节
+  ` + restoreRulesUsage + `
   nakama down --team <id> [--yes]                                            # 解散编组（状态归档，不关闭 pane）
   nakama resolve --team <id> --delivered | --not-delivered                   # 人工核对后处理结果不明的投递
   nakama version [--check]                                                   # 显示版本；--check 同时查询最新发布
@@ -131,6 +132,8 @@ func (a *app) dispatch(args []string) error {
 		return a.cmdClean(args)
 	case "send":
 		return a.cmdSend(args)
+	case "restore-rules":
+		return a.cmdRestoreRules(args)
 	case "rules":
 		return a.cmdRules(args)
 	case "down":

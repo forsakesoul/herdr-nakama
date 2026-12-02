@@ -47,7 +47,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 設定ディレクトリ：`$HERDR_PLUGIN_CONFIG_DIR`（Herdr が注入）、なければ `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`。
 [config.example.json](../config.example.json) をこのディレクトリの `config.local.json` にコピーし、ロールの既定値、モデルの別名、provider、ローカルパスを設定します。`config.local.json` がなければ、同じディレクトリの既存の `config.json` を読み込みます。
 
-- **言語**：CLI の出力とエージェントのプロンプトは `NAKAMA_LANG=en|zh|ja` で選び、未設定なら `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`）の順に参照し、それ以外は英語です。この変数はプラグインのプロセスが読むため、Herdr を起動する環境で設定してください。`up` と `init` では同じ言語を使ってください。言語ごとにプロンプトが異なるため、途中で切り替えると protocol ハッシュのずれとして拒否されます。
+- **言語**：CLI の出力とエージェントのプロンプトは `NAKAMA_LANG=en|zh|ja` で選び、未設定なら `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`）の順に参照し、それ以外は英語です。この変数はプラグインのプロセスが読むため、Herdr を起動する環境で設定してください。新しいチームは `up` 時に選んだ言語のテンプレートを保持します。スナップショットのない旧チームでは元の言語を使用してください。
 - 優先順位：CLI > `default_profile` > 組み込みの中立な既定値（設定がなければエラー。個人の provider は組み込まない）。
 - **`compact_pct`**：`default_profile.compact_pct` でロールごとの整理の閾値（有効ウィンドウに対する割合、1–90 の整数）を設定します。例：`{"owner": 20, "advisor": 30, "worker": 40}`。書かなかったロールは既定値を使い、既定値はこの 3 つの数です。Owner と Advisor の既定値は 9 時間の #160 チームの実測データに基づき、コストと圧縮頻度の折り合い（およそ 1 時間に 1 回と 30 分に 1 回）で決めています。`status` は毎回設定を読むため、変更はチームを作り直さなくても `OVER` の判定にすぐ反映されます。Worker のネイティブ閾値は起動時に設定するので、変更はその後に起動する Worker から有効です。`fallback`（既定 50）は Owner と Advisor の起動時に設定するネイティブ自動圧縮のフォールバック割合です。通常は安全な停止点で上記の閾値に従い long-task で整理し、それが漏れたとき（ユーザーとの長い直接の対話で読み値を見なかった場合など）はエンジンがこの割合で自ら圧縮します。`owner` と `advisor` より大きくする必要があり、これもその後に起動するロールから有効です。不正な値（オブジェクトでない、未知のキー、1–90 の範囲外、整数でない、`fallback` が `owner`/`advisor` 以下）では `up` がエラーになり、`status` は既定値に戻します。JSON にはコメントがないため、値を選んだ理由を残したいときは、本プラグインが読まないキー（例：`"_compact_pct_note": "…"`）を追加してください。
 - **`auto_init`**：`default_profile.auto_init: true` の場合、`up`（新規作成したチーム）と `add` / `swap` は、起動に成功すると自分のロックを先に解放してから続けて `init` を実行します。既定ではオフです。2 段階に分けているのは、prompt を送る前に各 pane のモデルと権限を確認できるようにするためです。`up` で再開した半端なチームは自動では初期化されません。
@@ -89,7 +89,15 @@ nakama project init . ../portal
 
 失敗時の検証、モデル昇格と調整の承認は[共有プロトコルの Claude ルール](../prompts/ja/protocol.md)に従います。在籍インスタンスのエンジンは固定したままとし、調整が必要なら安全な停止点で引き継いでそのロールのインスタンスを交代させるか（「途中でのロールの追加・削除・交代」参照）、プロトコルに従って新しい pane に編組を作成します。
 
-共有プロトコルの内容を変えると、その言語の `protocol_version` が変わります。このバージョンは `protocol.md` を変更したため、それ以前に作成された編組は init / add / swap で拒否されます。作り直してください。そのメンバーの `rules` と `rules --section` による再読み込みも拒否され、書き込みを止めるよう指示されます。Worker はネイティブ圧縮の後にルールを読み直すため、実行中の編組を先に収束させてからアップグレードしてください。実行中の編組にバイナリの変更だけが必要なときは、`bin/nakama` だけを置き換え、既存の `prompts/` は残します。旧編組の初期化時に hash が一致しなければ、新しい編組を作成し、状態を書き換えて回避しません。既存ロールのコンテキストは自動更新されません。
+### アップグレードとルールの復元
+
+新しいチームは `protocol.md`、`owner.md`、`worker.md`、`advisor.md` を状態ディレクトリの `rule-snapshots/<team-id>.json` に保存します。初期化、`rules`、`rules --section`、メンバー変更はそのチームの検証済みスナップショットを使用します。更新後に作成するチームは新しいテンプレートを使用します。
+
+旧チームを復元するには、編組時の信頼できるチェックアウトまたはバックアップから 4 ファイルがそろった元の言語ディレクトリを指定してください。元のチームと同じ状態ディレクトリで以下のコマンドを実行します（エラーに接頭辞が表示されます）。元のプロトコルの SHA-256 を検証し、指定チームにだけ保存します。旧記録にはロール別のハッシュがないため、4 ファイルすべての出所を確認してください。既存の完全なスナップショットでは全体のハッシュも照合します。再実行でき、復元後に各メンバーの pane で元の `rules` を再読できます。
+
+```sh
+nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/ja
+```
 
 ## 使い方
 
@@ -107,6 +115,7 @@ nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <メンバーキー> --title <タイトル> --file <本文ファイル> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <メンバーキー>]
 nakama send --team <id> --resend <req> [--to <メンバーキー>] [--from <メンバーキー>]
 nakama rules --team <id> [--from <メンバーキー>] [--section <章>[,<章>]]
+nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -131,7 +140,7 @@ nakama update [--check] [--yes]
 - **アイドルのロールにだけ通知**：`[TEAM_UPDATE]` は識別の検証に通り、idle/done のロールにだけ送ります。作業中やダイアログで止まっているロールには未通知の印が残り（`status` に `team_update=pending` と表示）、アイドルになってからもう一度 `prefix+i` を押します。
 - **旧インスタンス**：交代または削除されたインスタンスは状態の `retired` に記録されます。その pane は閉じず、名前も変えず、プラグインからの入力も送りません。Worker を交代させる前に旧 Worker が書き込みを止めたことを確認し、その pane はご自身で処理してください。
 - **インスタンス番号は再利用しません**：新しいインスタンスは `W2`、`A2`…、名前は `<prefix>_execute2`、`<prefix>_advisor2`… です。最初のインスタンスは元の名前のままです。
-- **前提条件**：チームが `initialized` で、未確認の副作用や未完了の rebind がなく、`protocol.md` とコンテキストファイルの hash が変わっていないこと。プロトコル変更前に作成したチームは変更できないため、新しいチームを作成してください。
+- **前提条件**：チームが `initialized` で、未確認の副作用や未完了の rebind がなく、`protocol.md` とコンテキストファイルの hash が変わっていないこと。
 - **中断からの復旧**：変更が途中で失敗するとチームは `phase=changing` のままになり、`init` は拒否します。確認のうえ、同じコマンドまたは `up` を再実行して完了させます。
 
 ## タスクディレクトリと削除
@@ -236,7 +245,7 @@ stale にせず状態も書き込みません。`status` は読み取り専用�
 
 ## プロトコルの出典
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` は共有プロトコルとロール本文の唯一の正本で、実行時に直接読み込まれます。`protocol_version` は選択した言語の `protocol.md` の sha256 です。中国語が原文で、英語と日本語は翻訳です。同じ `<!-- … -->` マーカーを保つ必要があります（テストで検査）。下流でこれらのテンプレートを再利用する場合は、このディレクトリから同期し、出典バージョンを各自で検証してください。手動 Skill の許可はプロジェクトのコンテキストファイルまたは依頼内容に記述し、プロトコル自体は Skill の許可リストを持ちません。
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` は共有プロトコルとロール本文の唯一の正本で、編組時にチームのスナップショットに保存されます。`protocol_version` は選択した言語の `protocol.md` の sha256 です。中国語が原文で、英語と日本語は翻訳です。同じ `<!-- … -->` マーカーを保つ必要があります（テストで検査）。下流でこれらのテンプレートを再利用する場合は、このディレクトリから同期し、出典バージョンを各自で検証してください。手動 Skill の許可はプロジェクトのコンテキストファイルまたは依頼内容に記述し、プロトコル自体は Skill の許可リストを持ちません。
 
 `protocol.md` では、`<!-- role:owner,worker -->` と `<!-- /role -->` の間の行は列挙されたロールにだけ送られ、それ以外はすべてのロールに送られます。`protocol_version` はこれまでどおりファイル全体の sha256 です。`<!-- section:<key> -->` と `<!-- /section -->` の間はオンデマンドの章です。既定の `rules` では出力されず、`rules --section <key>` で指定した章だけを出力します。初期化プロンプトは全文を含みます。章の標記行は出力されません。
 

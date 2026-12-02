@@ -47,7 +47,7 @@ Maintainers: to release, change `version` in `herdr-plugin.toml` in a PR. After 
 Config directory: `$HERDR_PLUGIN_CONFIG_DIR` (injected by Herdr), otherwise `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`.
 Copy [config.example.json](../config.example.json) to `config.local.json` in that directory. Set role defaults, model aliases, provider and local paths there. If `config.local.json` is missing, Nakama reads the existing `config.json`.
 
-- **Language**: CLI output and agent prompts follow `NAKAMA_LANG=en|zh|ja`, otherwise `LC_ALL` / `LC_MESSAGES` / `LANG` (`zh*`, `ja*`), otherwise English. The variable is read by the plugin process, so set it in the environment Herdr is started from. Use the same language for `up` and `init`: prompts differ per language, so switching in between is refused as a protocol hash drift.
+- **Language**: CLI output and agent prompts follow `NAKAMA_LANG=en|zh|ja`, otherwise `LC_ALL` / `LC_MESSAGES` / `LANG` (`zh*`, `ja*`), otherwise English. The variable is read by the plugin process, so set it in the environment Herdr is started from. New teams keep the template language chosen by `up`. Legacy teams without a snapshot still require the original language.
 - Precedence: CLI > `default_profile` > built-in neutral defaults (missing config is an error; no personal provider is built in).
 - **`compact_pct`**: `default_profile.compact_pct` sets the consolidation threshold per role (a percentage of the effective window, an integer from 1 to 90), e.g. `{"owner": 20, "advisor": 30, "worker": 40}`; roles left out use the defaults, which are those three numbers. The Owner and Advisor defaults come from measured data of one 9-hour #160 team, trading cost against compaction frequency (about once an hour and once every half hour). `status` reads the config every time, so a change takes effect on `OVER` at once without recreating the team; the Worker's native threshold is injected at start, so a change applies to Workers started afterwards. `fallback` (default 50) is the native auto-compaction backstop injected when the Owner and Advisors start: normally they consolidate through long-task at a safe stop point using the thresholds above, and if they miss it (for example during a long direct conversation with the user, without looking at the reading) the engine compacts on its own at this percentage. It must be greater than `owner` and `advisor`, and also applies only to roles started afterwards. An invalid value (not an object, an unknown key, outside 1–90, not an integer, `fallback` not greater than `owner`/`advisor`) makes `up` fail; `status` falls back to the defaults. JSON has no comments; to record why a value was chosen, add a key the plugin does not read, such as `"_compact_pct_note": "…"`.
 - **`auto_init`**: with `default_profile.auto_init: true`, `up` (for a newly created team) and `add` / `swap` run `init` right after the launch succeeds, releasing their locks first. It is off by default: the two-step flow exists so that you can check each pane's model and permissions before any prompt is sent. A half-built team resumed with `up` is not initialized automatically.
@@ -89,7 +89,15 @@ This optional preset is selected by entering `claude` for a role. Check the actu
 
 Follow the [shared protocol's Claude rules](../prompts/en/protocol.md) for failure verification, model escalation and adjustment authorization. Instances on a team keep their frozen engines; when adjustment is needed, hand off at a safe stop and replace that role instance (see "Changing roles mid-task"), or create a team in a new pane under that protocol.
 
-Changing shared protocol content changes `protocol_version` for that language. This version changes `protocol.md`, so teams created before it are refused at init / add / swap and must be recreated; their `rules` and `rules --section` re-reads are refused too (the member is told to stop writing), and Workers re-read rules after a native compaction, so wind down running teams first, or replace only `bin/nakama` and keep the old `prompts/` when running teams just need the binary change. If an old team's hash does not match at initialization, create a new team rather than rewriting state to bypass the check. Existing role contexts are not refreshed automatically.
+### Upgrades and rule recovery
+
+New teams freeze `protocol.md`, `owner.md`, `worker.md` and `advisor.md` in `rule-snapshots/<team-id>.json` in the state directory. Initialization, `rules`, `rules --section` and membership changes use that verified snapshot. Later teams pick up the upgraded templates.
+
+For a legacy team, use the original language directory from a trusted checkout or backup. Use the same plugin state directory as the team (the error prints the command prefix). Nakama checks the full recorded protocol SHA-256 before binding the four files to the specified team. Legacy records lack role hashes, so the source of all four files matters. If the team already has a snapshot, the whole bundle must match. The command can be rerun. Each affected member can then repeat its original `rules` command.
+
+```sh
+nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en
+```
 
 ## Usage
 
@@ -107,6 +115,7 @@ nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <member key>]
 nakama send --team <id> --resend <req> [--to <member key>] [--from <member key>]
 nakama rules --team <id> [--from <member key>] [--section <key>[,<key>]]
+nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -131,7 +140,7 @@ After a team is initialized you can add, remove or replace Workers / Advisors, i
 - **Only idle roles are notified**: `[TEAM_UPDATE]` goes only to roles whose identity verifies and that are idle/done. A busy or dialog-blocked role keeps a pending flag (`status` shows `team_update=pending`); press `prefix+i` again once it is idle.
 - **Old instances**: a replaced or removed instance is recorded under `retired` in the state. Its pane is not closed or renamed and receives no further input from the plugin. Before replacing a Worker, make sure the old one has stopped writing, then deal with that pane yourself.
 - **Instance numbers are never reused**: new instances are `W2`, `A2`…, named `<prefix>_execute2`, `<prefix>_advisor2`…; the first instance keeps the original name.
-- **Preconditions**: the team is `initialized`, has no unconfirmed side effect and no unfinished rebind, and the hashes of `protocol.md` and the context file are unchanged. A team created before a protocol change cannot be changed; create a new team.
+- **Preconditions**: the team is `initialized`, has no unconfirmed side effect and no unfinished rebind, and the hashes of `protocol.md` and the context file are unchanged.
 - **Recovery**: if a change fails midway the team stays at `phase=changing` and `init` refuses; check, then rerun the same command or `up` to finish it.
 
 ## Task directory and cleanup
@@ -236,7 +245,7 @@ without marking stale or writing state. `status` is read-only, observes by recor
 
 ## Protocol source
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` are the single source of truth for the shared protocol and role prompts and are read at runtime; `protocol_version` is the sha256 of the selected language's `protocol.md`. The Chinese text is the original; English and Japanese are translations that must keep the same `<!-- … -->` markers (checked by tests). Downstream projects reusing these templates should sync from this directory and verify the source version themselves. Authorization for manual Skills is written in the project context file or the request; the protocol itself ships no Skill allowlist.
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` are the single source of truth for the shared protocol and role prompts and are captured when a team is created; `protocol_version` is the sha256 of the selected language's `protocol.md`. The Chinese text is the original; English and Japanese are translations that must keep the same `<!-- … -->` markers (checked by tests). Downstream projects reusing these templates should sync from this directory and verify the source version themselves. Authorization for manual Skills is written in the project context file or the request; the protocol itself ships no Skill allowlist.
 
 In `protocol.md`, the lines between `<!-- role:owner,worker -->` and `<!-- /role -->` are sent only to the listed roles; everything else goes to every role. `protocol_version` remains the sha256 of the whole file. Lines between `<!-- section:<key> -->` and `<!-- /section -->` are on-demand sections: a default `rules` re-read omits them, `rules --section <key>` prints only the listed sections, and the init prompt includes them in full. Section markers are never printed.
 

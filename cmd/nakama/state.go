@@ -116,6 +116,7 @@ type Team struct {
 	Roles           map[string]*Role `json:"roles"` // 成员键 -> 角色，见 memberKey
 	TeamRev         int              `json:"team_rev"`
 	ProtocolVersion string           `json:"protocol_version"`
+	RulesSHA256     string           `json:"rules_sha256,omitempty"`
 	Context         *Context         `json:"context"`
 	ProjectContexts []Context        `json:"project_contexts,omitempty"`
 	Phase           string           `json:"phase"`
@@ -637,6 +638,12 @@ func validateTeam(raw []byte) error {
 	v, ok := t["schema_version"].(float64)
 	if !ok || v != float64(int(v)) || v < schemaVersionV1 || v > schemaVersion {
 		return bad
+	}
+	if raw, exists := t["rules_sha256"]; exists {
+		digest, err := hex.DecodeString(asStr(raw))
+		if err != nil || len(digest) != 32 {
+			return bad
+		}
 	}
 	// 低版本 schema 不得携带更高版本才有的字段：出现即视为损坏，而不是静默忽略。
 	if raw, exists := t["project_contexts"]; exists {
