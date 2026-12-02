@@ -60,6 +60,21 @@ Copy [config.example.json](../config.example.json) to `config.local.json` in tha
 - The `projects` table only **references** context file paths and never copies their content; `init` stops if a file is missing or unreadable.
 - Before `init`, the current sha256 of `protocol.md` and the context file must equal the recorded values; on drift it refuses (asking you to `up` a new team) and never rewrites the hash.
 
+### Project context and related repositories
+
+In the entry repository, pass `.` for a single repository or include the paths of its peers. In a regular shell, first select the same configuration directory as Herdr. If `nakama` is outside your PATH, use the executable path printed in the first-use hint.
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+The command prints the absolute path of each editable `projects/<id>/context.md` and the shared `projects/relations.json`. The ID uses the local Git common directory. Linked worktrees share a context and independent clones register separately. Registering again preserves edits and existing links and updates the supplied worktree paths. Any existing `projects.<repo>.context_file` is also included.
+
+In an unregistered Git repository, the picker and `up` show the setup command. You can exit to register first or continue creating the team. By default only the entry repository is included. For cross-repository work, confirm the listed peers in the picker or use `nakama up --related` to include directly linked repositories. The entry repository uses the current worktree and each peer uses its registered worktree.
+
+In a role pane, run `nakama rules --team <id>` to see worktrees, source paths and contents. Team creation freezes the digests of the selected contexts. After editing them, create a new team or restore the files. Read the applicable `AGENTS.md` in each worktree and specify each role’s writable scope and acceptance criteria in the handoff.
+
 ### Everyday Claude teams
 
 Based on the [Claude model selection guide](https://claude.dev/blog/which-claude-model-should-you-build-with/) (2026-11-09), keep Owners and Advisors on Opus / medium for design decisions and review. This project's preference is Haiku / medium for routine Workers. The guide recommends Sonnet for scoped coding; starting on Haiku here still requires full verification, with Sonnet / Opus assessed before creating a team for complex work.
@@ -75,7 +90,7 @@ Changing shared protocol content changes `protocol_version` for that language. T
 ## Usage
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <member-key|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <member-key>]...
@@ -208,7 +223,7 @@ Before execution and before commit the whole team is re-verified: stable-team co
 **Racing with Bridge.** Herdr's rename has no compare-and-swap semantics, so Bridge auto-naming between read and rename cannot be ruled out mathematically.
 On detected drift it stops and keeps the plan; the plugin does not chase or modify Bridge. Success does not mean the name never changes; later `init` / `prompt` still apply strict checks.
 
-**State compatibility.** Nakama reads older schemas 1–4 and writes `schema_version: 5` on the next save. Schema 2 added `rebind_pending` and `rebinds`, schema 3 added `task_dir`, `retired` and the per-role `team_update_pending`, and schema 4 introduced member keys such as `O1` and `W1`. On load, Nakama expands the previous implicit Claude and Sol defaults into explicit engine settings so a resumed launch keeps its intended parameters. Older binaries reject schema 5. Before downgrading, finish any pending plan and handle the upgraded state files separately.
+**State compatibility.** Nakama reads older schemas 1–5 and writes `schema_version: 6` on the next save. Schema 2 added `rebind_pending` and `rebinds`, schema 3 added `task_dir`, `retired` and the per-role `team_update_pending`, and schema 4 introduced member keys such as `O1` and `W1`. On load, Nakama expands the previous implicit Claude and Sol defaults into explicit engine settings so a resumed launch keeps its intended parameters. Older binaries reject schema 6. Before downgrading, finish any pending plan and handle the upgraded state files separately.
 
 **Never automatic.** `init` and `up` never rebind; when `init` detects a "candidate with only terminal, name or session changes" it only hints that `an explicit rebind --team <id> may be needed`,
 without marking stale or writing state. `status` is read-only, observes by recorded pane, prints `binding=bound|candidate|unverified`, and distinguishes the lifecycle `status` from whether the binding is valid. `bound` also requires the current task name to equal the recorded role name; a foreign or empty name gives at most `unverified`. `candidate` is only a candidate (same pane and kind, terminal, name or session changed; a runtime session drift counts as a candidate too) and does not guarantee `rebind` passes preflight — check with `--preflight` first.

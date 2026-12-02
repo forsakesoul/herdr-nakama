@@ -163,6 +163,23 @@ func (a *app) cmdPick(args []string) error {
 	}
 	a.outf(L("锚点 pane %s\n"), a.anchor.PaneID)
 
+	scope, err := lookupProject(a.anchor.CWD)
+	if err != nil {
+		return a.pickReject("%v", err)
+	}
+	a.outf("%s", scope.hint())
+	related := false
+	if peers := scope.index[scope.key].Peers; len(peers) > 0 {
+		for _, k := range peers {
+			a.outf("  %s\n", scope.index[k].Root)
+		}
+		a.outf("%s", L("本次加载以上关联仓库的上下文？[y/N] "))
+		ans, err := a.readLine()
+		if err != nil {
+			return a.fail(L("输入结束，已取消（未创建任何内容）。"))
+		}
+		related = strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
+	}
 	owner, err := a.askEngine(cfg, "owner", "Owner", false, "")
 	if err != nil {
 		return err
@@ -200,7 +217,10 @@ func (a *app) cmdPick(args []string) error {
 	if advisor != "none" {
 		upArgs = append(upArgs, "--advisors", strconv.Itoa(nAdvisors))
 	}
-	a.createOnly = true
+	if related {
+		upArgs = append(upArgs, "--related")
+	}
+	a.pickedScope = &scope
 	return a.guarded(func() error {
 		return a.cmdUp(upArgs)
 	}, L("\n建组完成。\n"), L("\n建组失败，见上方信息。\n"))

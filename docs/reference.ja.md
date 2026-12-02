@@ -60,6 +60,21 @@ herdr plugin action list --plugin forsakesoul.nakama
 - `projects` テーブルはコンテキストファイルのパスを**参照**するだけで、本文はコピーしません。ファイルが存在しない / 読めない場合 `init` は停止します。
 - `init` の前に `protocol.md` とコンテキストファイルの現在の sha256 が記録値と一致することを確認します。ずれていれば拒否し（新しいチームを `up` するよう案内）、ハッシュを自動更新することはありません。
 
+### プロジェクトコンテキストと関連リポジトリ
+
+開始リポジトリで、単一の場合は `.` を、複数の場合は関連リポジトリのパスも渡します。通常のシェルでは先に Herdr と同じ設定ディレクトリを指定します。 PATH に `nakama` がない場合は、初回に表示された実行ファイルの絶対パスを使ってください。
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+各リポジトリの編集可能な `projects/<id>/context.md` の絶対パスと、双方向の関連を保存する `projects/relations.json` が表示されます。ID はローカル Git の共通ディレクトリから生成されます。複数の worktree は設定を共有し、別のクローンは個別に登録できます。再登録時には追記内容と既存の関連を保持し、指定した worktree のパスを更新します。既存の `projects.<repo>.context_file` も読み込みます。
+
+未登録の Git リポジトリでは選択画面と `up` に登録コマンドが表示されます。先に終了して登録するか、そのまま編組できます。既定では開始リポジトリだけを読み込みます。複数リポジトリで作業する場合は選択画面で関連先を確認するか、`nakama up --related` で直接関連付けたリポジトリを読み込みます。開始側では現在の worktree、関連先では登録済みの worktree を使います。
+
+ロールの pane で `nakama rules --team <id>` を実行すると、worktree、出典と本文を確認できます。編組時にハッシュを固定するため、本文を編集した後は新しく編組するか、元のファイルを復元してください。各 worktree の `AGENTS.md` を参照し、引き継ぎで書き込み範囲と検証条件を指定します。
+
 ### Claude の日常編組
 
 [Claude モデル選択ガイド](https://claude.dev/blog/which-claude-model-should-you-build-with/)（2026-11-09）を参考に、Owner と Advisor は設計判断と審査を担う Opus / medium、日常の Worker は本プロジェクトの方針で Haiku / medium とします。ガイドは範囲が明確な実装に Sonnet を推奨しています。ここでは Haiku から始めても検証を省略せず、複雑な作業では編組前に Sonnet / Opus を評価します。
@@ -75,7 +90,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 ## 使い方
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <メンバーキー|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <メンバーキー>]...
@@ -208,7 +223,7 @@ CLI では Herdr サーバーの名前空間を証明できません。アンカ
 **Bridge との競合。** Herdr の rename には compare-and-swap の意味論がないため、読み取りと改名の間に Bridge が自動命名する可能性を数学的に排除できません。
 ずれを検出したら停止して計画を保持します。プラグインは Bridge を追いかけたり変更したりしません。成功しても名前が永久に変わらないとは限らず、その後の `init` / `prompt` は引き続き厳格なルールで検査します。
 
-**状態の互換性。** Nakama は旧 schema 1〜4 を読み込み、次回の保存時に `schema_version: 5` を書き込みます。schema 2 で `rebind_pending` と `rebinds`、schema 3 で `task_dir`、`retired`、ロールごとの `team_update_pending`、schema 4 で `O1` や `W1` などのメンバーキーを導入しました。旧状態の読み込み時は、当時の暗黙の Claude と Sol の既定値を明示して、再開後も元の起動パラメータを使います。旧バイナリは schema 5 を拒否します。ダウングレード前に保留中の計画を完了し、更新済みの状態ファイルは個別に扱ってください。
+**状態の互換性。** Nakama は旧 schema 1〜5 を読み込み、次回の保存時に `schema_version: 6` を書き込みます。schema 2 で `rebind_pending` と `rebinds`、schema 3 で `task_dir`、`retired`、ロールごとの `team_update_pending`、schema 4 で `O1` や `W1` などのメンバーキーを導入しました。旧状態の読み込み時は、当時の暗黙の Claude と Sol の既定値を明示して、再開後も元の起動パラメータを使います。旧バイナリは schema 6 を拒否します。ダウングレード前に保留中の計画を完了し、更新済みの状態ファイルは個別に扱ってください。
 
 **自動では行われないこと。** `init` と `up` は再バインドを行いません。`init` は「terminal、名前または session だけが変わった候補」を検出すると `明示的な rebind --team <id> が必要な可能性` を案内するだけで、
 stale にせず状態も書き込みません。`status` は読み取り専用で、記録された pane に基づいて観測し、`binding=bound|candidate|unverified` を出力して、ライフサイクルの `status` とバインドの有効性を区別します。`bound` は現在のタスク名が記録されたロール名と一致することも要求し、他者の名前や空の場合は最大でも `unverified` です。`candidate` は候補（同じ pane と kind で terminal、名前または session が変化。実行中の session 漂移も候補です）にすぎず、`rebind` がプリフライトを通過する保証はないため、まず `--preflight` で確認してください。

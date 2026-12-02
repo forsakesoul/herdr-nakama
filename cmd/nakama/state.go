@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,8 +17,9 @@ import (
 // schema 2 增加 rebind 计划与审计；schema 3 增加任务目录、停用角色记录与 TEAM_UPDATE 待投递标记；
 // schema 4 把 roles 改为成员键（O1/W1/A1）到角色的 map，支持多 Worker 与多 Advisor。
 // schema 5 显式保存旧版本隐含的引擎默认值，使它们与本地默认值区分开。
+// schema 6 freezes the selected project contexts and their worktrees.
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
-const schemaVersion = 5
+const schemaVersion = 6
 
 // 旧 schema 仍可读取；由本版本保存时升级为 schemaVersion。
 const (
@@ -82,9 +84,17 @@ type Anchor struct {
 }
 
 type Context struct {
-	File    string `json:"file"`
-	Trigger string `json:"trigger"`
-	Sha256  string `json:"sha256"`
+	Worktree string `json:"worktree,omitempty"`
+	File     string `json:"file"`
+	Trigger  string `json:"trigger"`
+	Sha256   string `json:"sha256"`
+}
+
+func (t *Team) contextFiles() []Context {
+	if t.Context == nil || t.Context.File == "" {
+		return t.ProjectContexts
+	}
+	return append([]Context{*t.Context}, t.ProjectContexts...)
 }
 
 // Pending：副作用前先落盘；delivery 非 SENT 即无法确认，不重发。
@@ -105,6 +115,7 @@ type Team struct {
 	TeamRev         int              `json:"team_rev"`
 	ProtocolVersion string           `json:"protocol_version"`
 	Context         *Context         `json:"context"`
+	ProjectContexts []Context        `json:"project_contexts,omitempty"`
 	Phase           string           `json:"phase"`
 	Pending         *Pending         `json:"pending"`
 	RebindPending   *RebindPlan      `json:"rebind_pending,omitempty"`
@@ -505,13 +516,16 @@ func (s store) save(t *Team) error {
 	if err != nil {
 		return err
 	}
-	dest := s.file(t.TeamID)
-	f, err := os.CreateTemp(s.teamsDir(), filepath.Base(dest)+".tmp.*")
+	return writeAtomic(s.file(t.TeamID), append(b, '\n'))
+}
+
+func writeAtomic(dest string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".tmp.*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	_, werr := f.Write(append(b, '\n'))
+	_, werr := f.Write(b)
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
@@ -621,6 +635,19 @@ func validateTeam(raw []byte) error {
 		return bad
 	}
 	// 低版本 schema 不得携带更高版本才有的字段：出现即视为损坏，而不是静默忽略。
+	if raw, exists := t["project_contexts"]; exists {
+		list, ok := raw.([]any)
+		if v < 6 || !ok || len(list) == 0 {
+			return bad
+		}
+		for _, item := range list {
+			obj, _ := item.(map[string]any)
+			digest, err := hex.DecodeString(asStr(obj["sha256"]))
+			if !filepath.IsAbs(asStr(obj["worktree"])) || !nonEmptyStr(obj["file"]) || err != nil || len(digest) != 32 {
+				return bad
+			}
+		}
+	}
 	if v < schemaVersionV3 && (t["task_dir"] != nil || t["retired"] != nil) {
 		return bad
 	}

@@ -306,6 +306,7 @@ func (a *app) hint(raw string) string {
 
 // ---- up ----
 func (a *app) cmdUp(args []string) error {
+	var related bool
 	var cliOwner, cliWorker, cliAdvisor, cliWorkers, cliAdvisors, cliPane, cliCwd string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -313,8 +314,10 @@ func (a *app) cmdUp(args []string) error {
 			"--workers": &cliWorkers, "--advisors": &cliAdvisors, "--pane": &cliPane, "--cwd": &cliCwd}[arg]
 		switch {
 		case arg == "-h" || arg == "--help":
-			a.outf("%s", L("用法：nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]\n"))
+			a.outf("%s", L("用法：nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]\n"))
 			return nil
+		case arg == "--related":
+			related = true
 		case dst == nil:
 			return a.fail(L("未知参数：%s"), arg)
 		case i+1 >= len(args):
@@ -341,10 +344,23 @@ func (a *app) cmdUp(args []string) error {
 	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
 
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.createOnly {
+		if a.pickedScope != nil {
 			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
 		}
 		return a.upExisting(existing)
+	}
+	scope := a.pickedScope
+	if scope == nil {
+		found, err := lookupProject(a.anchor.CWD)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		scope = &found
+		fmt.Fprint(a.stderr, scope.hint())
+	}
+	contexts, err := scope.contexts(a, cfg, related)
+	if err != nil {
+		return err
 	}
 	// 声明了上下文文件却读不到：在任何 split/run 之前拒绝，不留下注定 init 失败的半成品组。
 	if proj.contextFile != "" && !readableFile(proj.contextFile) {
@@ -355,7 +371,7 @@ func (a *app) cmdUp(args []string) error {
 		return err
 	}
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.createOnly {
+		if a.pickedScope != nil {
 			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
 		}
 		return a.upExisting(existing)
@@ -432,7 +448,7 @@ func (a *app) cmdUp(args []string) error {
 		return a.fail(L("无法读取 protocol.md：%v"), err)
 	}
 	t := &Team{
-		SchemaVersion: schemaVersion, TeamID: prefix, Prefix: prefix,
+		ProjectContexts: contexts, SchemaVersion: schemaVersion, TeamID: prefix, Prefix: prefix,
 		Anchor: Anchor{PaneID: a.anchor.PaneID, WorkspaceID: a.anchor.WorkspaceID, TabID: a.anchor.TabID, CWD: a.anchor.CWD},
 		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: protoSha, Phase: "starting",
 	}
@@ -672,13 +688,13 @@ func (a *app) checkVersionsFor(t *Team, rules bool) error {
 	if cur != t.ProtocolVersion {
 		return drift(L("protocol.md 已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.ProtocolVersion, cur)
 	}
-	if t.Context != nil && t.Context.File != "" {
-		if !readableFile(t.Context.File) {
-			return drift(L("声明的上下文文件不可读：%s；停止初始化。"), t.Context.File)
+	for _, ctx := range t.contextFiles() {
+		if !readableFile(ctx.File) {
+			return drift(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
 		}
-		cur, _ = sha256File(t.Context.File)
-		if cur != t.Context.Sha256 {
-			return drift(L("上下文文件已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.Context.Sha256, cur)
+		cur, _ = sha256File(ctx.File)
+		if cur != ctx.Sha256 {
+			return drift(L("上下文文件已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), ctx.Sha256, cur)
 		}
 	}
 	return nil

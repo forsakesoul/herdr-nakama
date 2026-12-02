@@ -121,6 +121,7 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 - 引擎写法是 `<launcher>/<model>[:effort]`，也可以在 `engine_map` 里定义简写。
 - `projects` 为指定仓库设置编组名前缀和项目背景文件，初始化时一并带给各成员。 若希望 Owner/Advisor 到阈值时自行原生压缩，请在项目上下文文件或需求中明确授权；否则它们只报告阈值与手动 /compact 入口。
+- 用 `nakama project init` 生成全局项目上下文。首次建组会提示如何登记，关联仓可按任务选择加载。 [项目上下文与跨仓关联](docs/reference.zh-CN.md#项目上下文与跨仓关联)
 - `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。
 - 界面和提示词语言由 `NAKAMA_LANG=en|zh|ja` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
 - 各启动器的细节（`pi` 的 provider、`ccenv`、Claude 模型预设）见[参考文档](docs/reference.zh-CN.md)。

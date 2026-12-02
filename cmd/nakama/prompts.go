@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -248,12 +249,18 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(t.mapping() + "\n" + a.mappingExtras(t) + selfLine(t, key) + "\n")
-	if t.Context != nil && t.Context.File != "" {
-		body, err := os.ReadFile(t.Context.File)
-		if err != nil {
-			return "", a.fail(L("声明的上下文文件不可读：%s；停止初始化。"), t.Context.File)
+	for _, ctx := range t.contextFiles() {
+		if ctx.Worktree != "" {
+			fmt.Fprintf(&b, L("项目工作树：%s\n"), ctx.Worktree)
 		}
-		fmt.Fprintf(&b, L("项目上下文（来源：%s）：\n%s\n"), t.Context.File, body)
+		body, err := os.ReadFile(ctx.File)
+		if err != nil {
+			return "", a.fail(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(body)) != ctx.Sha256 {
+			return "", a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户；用户需重建编组或恢复上下文文件。"))
+		}
+		fmt.Fprintf(&b, L("项目上下文（来源：%s）：\n%s\n"), ctx.File, body)
 	}
 	proto, err := os.ReadFile(a.protocolPath())
 	if err != nil {

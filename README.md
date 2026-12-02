@@ -121,6 +121,7 @@ Copy [config.example.json](config.example.json) to `config.local.json` in that d
 
 - An engine is written as `<launcher>/<model>[:effort]`, or as a shorthand you define in `engine_map`.
 - `projects` gives a repository its team-name prefix and a project context file that every member receives at initialization. To let an Owner or Advisor compact natively at the threshold on its own, authorize that in this context file or in the request; otherwise it only reports the threshold and the manual /compact entry.
+- Generate global project contexts with `nakama project init`. The first team setup explains registration. You can include related repositories per team. [Project context and related repositories](docs/reference.md#project-context-and-related-repositories)
 - `default_profile.auto_init: true` initializes the team right after it is created or a member is added or replaced. It is off by default so that you can check each pane's model and permissions first.
 - The language of the interface and prompts is set by `NAKAMA_LANG=en|zh|ja` and otherwise follows the system locale; set it in the environment that starts Herdr.
 - Launcher details (the `pi` provider, `ccenv`, the Claude model preset) are in the [reference](docs/reference.md).

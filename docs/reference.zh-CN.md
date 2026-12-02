@@ -60,6 +60,21 @@ herdr plugin action list --plugin forsakesoul.nakama
 - `projects` 表只**引用**上下文文件路径，不复制正文；文件缺失/不可读时 `init` 停止。
 - `init` 前核对 `protocol.md` 与上下文文件的当前 sha256 等于记录值；漂移则拒绝（提示重新 `up` 新组），不自动改 hash。
 
+### 项目上下文与跨仓关联
+
+在入口仓执行以下命令。单仓只传 `.`，跨仓再加其他仓库路径。普通终端先指定与 Herdr 相同的配置目录。 若 PATH 中找不到 `nakama`，可直接使用首次提示中的可执行文件绝对路径。
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+命令输出各仓可编辑的 `projects/<标识>/context.md` 的绝对路径和双向关联表 `projects/relations.json`。标识来自本地 Git 公共目录，同一仓库的 worktree 共享约束，独立克隆分别登记。再次登记保留人工补充的正文和已有关系，并更新所传仓库的工作树路径。既有的 `projects.<仓名>.context_file` 也会加载。
+
+首次在尚未登记的 Git 仓库建组时，选择界面和 `up` 会显示生成命令，可以先退出登记，也可直接建组。默认只加载入口仓。跨仓任务在选择界面确认列出的关联仓，或用 `nakama up --related` 加载直接关联的仓库。入口仓使用当前 worktree，关联仓使用登记的 worktree。
+
+在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。编组冻结所选上下文的摘要，修改正文后需重建编组或恢复原文件。按来源读取各目标工作树的 `AGENTS.md`，在交接包中写清写入范围与验收条件。
+
 ### Claude 日常编组
 
 参考 [Claude 模型选择指南](https://claude.dev/blog/which-claude-model-should-you-build-with/)（2026-11-09），结合本项目 Owner / Worker / Advisor 分工：Owner 与 Advisor 用 Opus / medium 负责设计裁决和审查，日常 Worker 按本项目偏好用 Haiku / medium。指南对明确范围的编码推荐 Sonnet；这里以 Haiku 为日常起点，必须保留完整验证，复杂任务在建组前评估 Sonnet / Opus。
@@ -75,7 +90,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 ## 用法
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <成员键|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <成员键>]...
@@ -208,7 +223,7 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 **与 Bridge 的竞争。** Herdr 的 rename 没有比较并交换语义，读取与改名之间无法从数学上排除 Bridge 的自动命名。
 检测到漂移时停止，计划保留；插件不追逐、不修改 Bridge。成功不代表名称永久不变，之后的 `init` / `prompt` 仍按严格规则检查。
 
-**状态兼容。** Nakama 可读旧 schema 1–4，下次保存时写为 `schema_version: 5`。schema 2 新增 `rebind_pending` 和 `rebinds`，schema 3 新增 `task_dir`、`retired` 和角色的 `team_update_pending`，schema 4 引入 `O1`、`W1` 等成员键。读取旧状态时，Nakama 会把当时隐含的 Claude 和 Sol 默认值展开为显式引擎配置，恢复启动时沿用原参数。旧二进制拒绝 schema 5。降级前先完成未结计划，并单独处理已升级的状态文件。
+**状态兼容。** Nakama 可读旧 schema 1–5，下次保存时写为 `schema_version: 6`。schema 2 新增 `rebind_pending` 和 `rebinds`，schema 3 新增 `task_dir`、`retired` 和角色的 `team_update_pending`，schema 4 引入 `O1`、`W1` 等成员键。读取旧状态时，Nakama 会把当时隐含的 Claude 和 Sol 默认值展开为显式引擎配置，恢复启动时沿用原参数。旧二进制拒绝 schema 6。降级前先完成未结计划，并单独处理已升级的状态文件。
 
 **不会自动发生。** `init` 与 `up` 不执行重绑；`init` 在检测到“仅 terminal、名称或 session 变化的候选”时只提示 `可能需要显式 rebind --team <id>`，
 不标 stale、不写状态。`status` 只读，按记录 pane 观测，输出 `binding=bound|candidate|unverified`，并区分生命周期 `status` 与绑定是否有效。`bound` 还要求当前任务名等于记录的角色名；名称为他人名或为空时至多 `unverified`。`candidate` 只是候选（同 pane 与 kind，terminal、名称或 session 已变；运行期 session 漂移也属于候选），不保证 `rebind` 能通过预检，需先 `--preflight` 核对。
