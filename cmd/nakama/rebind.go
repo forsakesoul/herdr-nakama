@@ -577,6 +577,7 @@ func (a *app) observeRebindAnchor(t *Team, o rebindOpts, res *rebindResult) {
 
 // observeRebind 只读：逐角色、锚点观测，汇总问题、需要的确认与待改名步骤。
 func (a *app) observeRebind(t *Team, o rebindOpts) rebindResult {
+	a.outf(L("== rebind 预检：编组 %s ==\n"), t.TeamID)
 	res := rebindResult{used: map[string]bool{}, retire: o.retire}
 	skip := retireSet(o.retire)
 	for _, rn := range t.members() {
@@ -599,6 +600,7 @@ func (a *app) observeRebind(t *Team, o rebindOpts) rebindResult {
 	if o.confirmAnchor != "" && !res.anchorUsed {
 		res.problems = append(res.problems, L("--confirm-anchor 未被使用（锚点不需要 terminal 确认）。"))
 	}
+	res.problems = append(res.problems, res.evidenceHolds...)
 	return res
 }
 
@@ -639,9 +641,7 @@ func (a *app) planRebind(t *Team, o rebindOpts) error {
 	if msg := rebindApplicable(t, retireSet(o.retire)); msg != "" {
 		return a.fail("%s", msg)
 	}
-	a.outf(L("== rebind 预检：编组 %s ==\n"), t.TeamID)
 	res := a.observeRebind(t, o)
-	res.problems = append(res.problems, res.evidenceHolds...)
 	a.outRebindDiff(res)
 	if len(res.problems) > 0 {
 		for _, p := range res.problems {

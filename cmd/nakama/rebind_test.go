@@ -763,6 +763,24 @@ func TestRebindMissingCandidateTranscript(t *testing.T) {
 	has(t, out, "冻结记录最后修改于", "原会话静默时给出可对照的时刻")
 	hasNot(t, out, "--confirm-session O1=background", "不诱导确认后台 ID")
 
+	t.Run("menu rejects before confirmation", func(t *testing.T) {
+		e.anchorEnv(t)
+		withTTY(t, true)
+		renames := e.count("agent", "rename")
+		ok, menu := e.pick("b\ny\n")
+		if ok {
+			t.Fatal("菜单预检应拒绝没有记录的候选")
+		}
+		hasNot(t, menu, "确认？[y/N]", "不应邀请用户确认已被拒绝的候选")
+		has(t, menu, "无法核实候选 ID", "在菜单预检中解释拒绝原因")
+		header := strings.Index(menu, "== rebind 预检")
+		if header < 0 || strings.Index(menu, "候选 background 的原生记录") < header {
+			t.Fatal("预检标题应在候选证据之前")
+		}
+		eq(t, string(readState(t, e)), string(before), "菜单拒绝时零状态写入")
+		eq(t, e.count("agent", "rename"), renames, "菜单拒绝时零改名")
+	})
+
 	out = e.mustFail("rebind", "--team", id, "--confirm-session", "O1=background")
 	has(t, out, "无法核实候选 ID", "安静的采样窗口也不能确认缺失记录的候选")
 	eq(t, string(readState(t, e)), string(before), "保留原绑定")
