@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -314,6 +315,13 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		mark()
 		return "NOT_SENT", "context_full"
 	}
+	// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
+	hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
+	if kindOf(m.To) == "worker" && m.Fields["status"] == "" && m.Fields["execution_request"] != "" && m.Fields["resumes"] != "" {
+		if files, err := a.rulesFor(t); err == nil && slices.Contains(protocolSections(files["protocol"]), "worker-recovery") {
+			hint += " --section worker-recovery"
+		}
+	}
 	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
 	mark()
 	delivery, note := "NOT_SENT", ""
@@ -331,8 +339,6 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = "ledger"
 			return
 		}
-		// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
-		hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
 		args := []string{"agent", "prompt", r.Name, m.header() + "\nfile=" + m.File + "\n" + hint}
 		if sync {
 			args = append(args, "--wait", "--timeout", "120000")
@@ -655,10 +661,19 @@ func (a *app) statusTasks(t *Team) {
 				continue
 			}
 			state, event, cancel := "WAITING", "", ""
+			var resume message
 			for _, other := range order {
 				x := last[other].Fields
 				if d := last[other].Delivery; d == "NOT_SENT" || d == "UNKNOWN" {
 					continue
+				}
+				if x["responds_to"] == req && x["status"] != "" {
+					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
+					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
+					if last[other].From != m.To || state != "WAITING" || (linked && (resume.Req == "" ||
+						x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
+						continue
+					}
 				}
 				switch {
 				case state == "REPLIED" || state == "SUPERSEDED" || state == "CANCELLED":
@@ -674,8 +689,9 @@ func (a *app) statusTasks(t *Team) {
 					state, event = "BLOCKED", other
 				case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
 					state, event = "PAUSED", other
-				case event != "" && x["resumes"] == event:
-					state, event = "WAITING", ""
+				case event != "" && x["status"] == "" && x["resumes"] == event && last[other].To == m.To &&
+					(x["execution_request"] == "" || (x["execution_request"] == req && kindOf(last[other].From) == "owner")):
+					state, event, resume = "WAITING", "", last[other]
 				}
 			}
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {
