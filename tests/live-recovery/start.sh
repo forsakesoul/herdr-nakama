@@ -30,11 +30,12 @@ profile = dict(owner="cc/haiku:low", worker=engine, advisor="none", compact_pct=
 if engine.startswith("pi/"):
     profile["pi_provider"] = os.environ["NAKAMA_TEST_PI_PROVIDER"]
 (run / "config/config.local.json").write_text(json.dumps({"default_profile": profile}))
-(run / "repo/manifest.json").write_text(json.dumps({
-    "case": case, "native_probe": engine.startswith("codex/"),
-    "required_input": 128 if case == "gain" else 142000,
-    "step_budget": 103360, "boundaries": 1 if case == "gain" else 2,
-}))
+step = {"required_input": 128 if case == "gain" else 142000, "step_budget": 103360}
+if engine.startswith("codex/"):
+    # The Worker must encounter the native boundary before it can decide the business outcome.
+    (run / "next-step.json").write_text(json.dumps(step))
+    step = {"boundaries": 1 if case == "gain" else 2, "input_source": "python3 batch.py"}
+(run / "repo/manifest.json").write_text(json.dumps(step))
 PY
 cp "$run/candidate/tests/live-recovery/H1.md" "$run/candidate/tests/live-recovery/batch.py" "$run/repo/"
 cd "$run/repo"
