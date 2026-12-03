@@ -9,14 +9,14 @@ import (
 )
 
 // Match the live Codex status row, including its interrupt shortcut.
-var codexWorkingRow = regexp.MustCompile(`(?im)^\s*[•◦◌∙●○⠁-⣿]?\s*(?:Working|Compacting(?: context| conversation)?)(?:…|\.\.\.)?[ \t]*\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)[ \t]*$`)
+var codexWorkingRow = regexp.MustCompile(`(?im)^\s*[•◦◌∙●○⠁-⣿]?\s*(?:Working|Compacting(?: context| conversation)?)(?:…|\.\.\.)?[ \t]*\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)(?:[ \t]+·[^\r\n]*)?[ \t]*\r?$`)
 
 // Native activity can veto Herdr's idle observation even inside the input gate.
 func (a *app) nativeInputVeto(o agentObj, id Ident) string {
 	if id.Kind != "codex" || (o.AgentStatus != "idle" && o.AgentStatus != "done") {
 		return ""
 	}
-	pane := a.herdr("pane", "read", id.PaneID, "--source", "visible", "--lines", "12", "--format", "text", "--raw")
+	pane := a.herdr("pane", "read", id.PaneID, "--source", "visible", "--format", "text")
 	if !pane.ok() {
 		return "pane_unreadable"
 	}

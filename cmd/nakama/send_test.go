@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -795,25 +796,27 @@ func TestSendReadbackUTF8AndLargeBody(t *testing.T) {
 }
 
 func TestCodexNativeActivityVetoesIdle(t *testing.T) {
-	for _, sample := range []string{"Working", "Compacting", "tool"} {
+	for _, sample := range []string{"Working", "Compacting", "tool", "no-session"} {
 		t.Run(sample, func(t *testing.T) {
 			e := newEnv(t)
 			e.config("codex")
 			t.Setenv("CODEX_HOME", e.root)
-			t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+			if sample != "no-session" {
+				t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+			}
 			e.mustRun("up")
 			id := e.teamID()
 			e.mustRun("init", "--team", id)
 			target := e.ident("W1")
-			if target.Session == "" {
-				t.Fatal("fixture requires a bound Codex session")
-			}
+			eq(t, target.Session == "", sample == "no-session", "fixture session binding")
 			rollout := filepath.Join(e.root, "sessions/2026/12/02", "rollout-test-"+target.Session+".jsonl")
 			event := func(at time.Time) []byte {
 				return []byte(fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\"}}\n", at.UTC().Format(time.RFC3339Nano)))
 			}
 			if sample == "tool" {
 				writeFile(t, rollout, event(time.Now().Add(-25*time.Second)))
+			} else if sample == "no-session" {
+				t.Setenv("FAKE_PANE_TEXT", "• Working (2m 22s • esc to interrupt) · 1 background terminal running · /ps to view\r\n"+strings.Repeat("draft line\r\n", 15))
 			} else {
 				t.Setenv("FAKE_PANE_TEXT", "• "+sample+" (17h 22m • esc to interrupt)\n\n› ")
 			}
@@ -821,17 +824,29 @@ func TestCodexNativeActivityVetoesIdle(t *testing.T) {
 			targetName := e.str("roles", "W1", "name")
 			n := len(e.prompts(targetName))
 			args := []string{"send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", "执行", "--file", e.ctx}
+			before := len(e.argvs())
 			ok, out := e.run(args...)
 			if ok || !strings.Contains(out, "NOT_SENT") || n != len(e.prompts(targetName)) {
 				t.Fatalf("false idle: success=%v prompts=%d delivery=%s", ok, len(e.prompts(targetName))-n, out)
 			}
 			req := "op/O1-000"
+			if sample == "no-session" {
+				// 真 Herdr 的 --raw 保留 ANSI；限制行数会裁掉多行输入上方的状态行。
+				want := []string{"pane", "read", target.PaneID, "--source", "visible", "--format", "text"}
+				eq(t, slices.ContainsFunc(e.argvs()[before:], func(argv []string) bool {
+					return slices.Equal(argv, want)
+				}), true, "读取完整可见纯文本")
+				has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", req), "codex_active", "人工补投重验画面")
+				eq(t, len(e.prompts(targetName)), n, "人工补投零输入")
+			}
 			retry := []string{"send", "--team", id, "--from", "O1", "--resend", req, "--wait-idle", "1s"}
 			has(t, e.mustFail(retry...), "timeout", "后台不投递")
 			eq(t, lastRow(filepath.Join(e.str("task_dir"), "op"), req).Delivery, "NOT_SENT", "台账保留未投递")
 			eq(t, len(e.prompts(targetName)), n, "后台零输入")
 			t.Setenv("FAKE_PANE_TEXT", "previous output mentions Working and Compacting\n› ")
-			writeFile(t, rollout, event(time.Now().Add(-time.Hour)))
+			if sample == "tool" {
+				writeFile(t, rollout, event(time.Now().Add(-time.Hour)))
+			}
 			has(t, e.mustRun(retry...), "delivery=SENT", "稳定空闲")
 			e.mustRun(retry...)
 			eq(t, len(e.prompts(targetName)), n+1, "一次投递")

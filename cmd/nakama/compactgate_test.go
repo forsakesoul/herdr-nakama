@@ -455,11 +455,11 @@ func TestProbeLongTask(t *testing.T) {
 func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {
 	e := newEnv(t)
 	e.config("codex")
-	t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
 	e.mustRun("up")
 	id := e.teamID()
 	e.mustRun("init", "--team", id)
 	target := e.ident("W1")
+	eq(t, target.Session, "", "门内仅有画面可用于识别活动")
 	paneText := filepath.Join(e.root, "pane")
 	writeFile(t, paneText, nil)
 	t.Setenv("FAKE_PANE_TEXT_FILE", paneText)
@@ -478,7 +478,7 @@ func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		eq(t, readCount(), "2", "锁外已读取两次空闲画面")
-		writeFile(t, paneText, []byte("• Working (1m 2s • esc to interrupt)"))
+		writeFile(t, paneText, []byte("• Compacting conversation (1m 2s • esc to interrupt) · 2 background terminals running\r\n"))
 	})
 	eq(t, reason, "", "持有目标输入锁")
 	if c.Wait() == nil {
