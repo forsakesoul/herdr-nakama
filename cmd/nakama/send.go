@@ -650,6 +650,8 @@ func (a *app) statusTasks(t *Team) {
 		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
 		hints := map[int]string{}
+		// 有效恢复控制沿用原请求的回报，即使控制本身带 reply=async。
+		resumeControls := map[string]bool{}
 		for _, req := range order {
 			m := last[req]
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
@@ -657,7 +659,7 @@ func (a *app) statusTasks(t *Team) {
 				hints[len(lines)-1] = a.resendHint(t, req, m)
 			}
 			// 确证没送出去的请求只列为未送达，不再同时算作等待答复。
-			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" {
+			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || resumeControls[req] {
 				continue
 			}
 			state, event, cancel := "WAITING", "", ""
@@ -692,6 +694,9 @@ func (a *app) statusTasks(t *Team) {
 				case event != "" && x["status"] == "" && x["resumes"] == event && last[other].To == m.To &&
 					(x["execution_request"] == "" || (x["execution_request"] == req && kindOf(last[other].From) == "owner")):
 					state, event, resume = "WAITING", "", last[other]
+					if x["execution_request"] == req {
+						resumeControls[other] = true
+					}
 				}
 			}
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {

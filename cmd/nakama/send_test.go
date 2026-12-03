@@ -870,7 +870,7 @@ func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
 	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
 	send("O1", "W1", "--reply", "async")
 	send("W1", "O1", "--responds-to", req, "--status", "BLOCKED")
-	send("O1", "W1", "--set", "execution_request="+req, "--set", "resumes="+stop)
+	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+stop)
 	has(t, e.lastPrompt(e.str("roles", "W1", "name")), "--section worker-recovery", "恢复控制给出本组冻结的短规则入口")
 	// 静默 Worker 的压缩次数供 Owner 巡检，不替 Worker 结算业务请求。
 	transcript := filepath.Join(e.root, "sessions/2026/12/02", "rollout-test-"+e.ident("W1").Session+".jsonl")
@@ -891,7 +891,7 @@ func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
 	report("W1", "DONE", resume, stop)
 	has(t, view(), "BLOCKED  "+req, "旧控制不能越过新停点")
 	nextStop := "op/W1-004"
-	send("O1", "W1", "--set", "execution_request="+req, "--set", "resumes="+nextStop)
+	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+nextStop)
 	report("W1", "DONE", "op/O1-002", nextStop)
 	has(t, view(), "open=0", "当前控制及停点均匹配后结清")
 }
