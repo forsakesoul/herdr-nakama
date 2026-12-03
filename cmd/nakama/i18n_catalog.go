@@ -2,6 +2,10 @@ package main
 
 // catalog: 中文源文案 → {en, ja}。新增面向用户的中文文案必须在此补齐（TestCatalogComplete 会检查）。
 var catalog = map[string][2]string{
+	"当前实例没有可读取的初始化请求。":                                       {"There is no pending initialization request for this instance.", "このインスタンスには読める初期化要求がありません。"},
+	"运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial": {"Run this command, read the full output, and initialize according to its role instructions: %s rules --team %s --initial", "次のコマンドを実行し、出力の全文を読み、役割の指示に従って初期化してください：%s rules --team %s --initial"},
+	"回报须使用原请求的任务：请设置 --task %s。":                             {"Use the original request's task for the reply: set --task %s.", "元のリクエストと同じタスクを指定してください：--task %s。"},
+
 	"规则文件不是普通文件：%s": {"Rule file is not a regular file: %s", "ルールファイルが通常のファイルではありません: %s"},
 	"共享协议有变化：已有规则快照的编组会继续使用原规则。旧组若提示漂移，请按提示运行 restore-rules。\n":    {"The shared protocol changed. Teams with snapshots keep their rules. For a legacy team reporting drift, follow its restore-rules instructions.\n", "共有プロトコルが変わりました。スナップショットのあるチームは元のルールを使います。旧チームで差異が報告された場合は restore-rules の案内に従ってください。\n"},
 	"编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户。%v":                    {"Team rules or context do not match or cannot be read. Stop writing and notify the user. %v", "編組のルールまたはコンテキストが一致しないか読み取れません。書き込みを停止してユーザーに報告してください。%v"},
@@ -237,7 +241,7 @@ var catalog = map[string][2]string{
 	"半组恢复完成（继续缺失步骤，不重复已建角色）。\n":                                                          {"half-built team recovered (missing steps continued; created roles not repeated).\n", "作りかけのチームを再開しました（不足していた手順を続行し、作成済みロールは繰り返していません）。\n"},
 	"上下文文件已变化：%s（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。":                                 {"context file changed: %s (recorded %s, current %s); up a new team or confirm manually. The hash is never updated automatically.", "コンテキストファイルが変化しました: %s（記録 %s、現在 %s）。新しいチームを up するか手動で確認してください。ハッシュは自動で更新しません。"},
 	"用法：nakama init --team <id>\n":                                                       {"usage: nakama init --team <id>\n", "使い方：nakama init --team <id>\n"},
-	"用法：nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]\n":               {"usage: nakama rules --team <id> [--from <member key>] [--section <section>[,<section>]]\n", "使い方：nakama rules --team <id> [--from <メンバーキー>] [--section <章>[,<章>]]\n"},
+	"用法：nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>] | --initial]\n":   {"usage: nakama rules --team <id> [--from <member key>] [--section <section>[,<section>] | --initial]\n", "使い方：nakama rules --team <id> [--from <メンバーキー>] [--section <章>[,<章>] | --initial]\n"},
 	"未知的规则章节：%s。合法章节：%s":                                                                 {"unknown rules section: %s. valid sections: %s", "不明な規則の章：%s。有効な章：%s"},
 	"本角色无该章节内容：%s":                                                                       {"this role has no content for section: %s", "このロールにはこの章の内容がありません：%s"},
 	"规则命令（压缩或会话恢复后重读本角色规则）：%s rules --team %s\n":                                         {"rules command (re-read this role's rules after compaction or session recovery): %s rules --team %s\n", "ルールコマンド（圧縮またはセッション復旧後に本ロールのルールを読み直す）：%s rules --team %s\n"},

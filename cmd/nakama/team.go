@@ -973,6 +973,9 @@ func (a *app) initRole(t *Team, rn string) int {
 	if err != nil {
 		return 2
 	}
+	if eng.launcher == "qoder" {
+		prompt = fmt.Sprintf(L("运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial"), a.cliPrefix(), t.TeamID)
+	}
 	if a.interrupted() {
 		return 2
 	}

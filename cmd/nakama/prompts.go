@@ -290,7 +290,7 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 // rules：只读重读本角色规则（压缩或会话恢复后用）。调用者须是在册且身份核验通过的成员；
 // 版本漂移或上下文不可读时整体失败，stdout 不输出半份规则；成员尚未初始化时只提示无需运行并以 0 退出；不写状态、不投递 prompt。
 func (a *app) cmdRules(args []string) error {
-	v, help, err := a.parseArgs(args, L("用法：nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]\n"), []string{"--team", "--from", "--section"}, nil)
+	v, help, err := a.parseArgs(args, L("用法：nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>] | --initial]\n"), []string{"--team", "--from", "--section"}, []string{"--initial"})
 	if help || err != nil {
 		return err
 	}
@@ -301,6 +301,30 @@ func (a *app) cmdRules(args []string) error {
 	t, err := a.st.load(id)
 	if err != nil {
 		return a.fail("%v", err)
+	}
+	// Qoder 的长初始化文本不经过 TUI 粘贴。仅允许待初始化实例在自己的 pane 拉取同一份冻结输入。
+	if _, initial := v["--initial"]; initial {
+		key, err := a.senderKey(t, first(v["--from"]))
+		if err != nil {
+			return err
+		}
+		r := t.role(key)
+		if len(v["--section"]) != 0 || os.Getenv("HERDR_PANE_ID") != string(r.Pane) ||
+			r.Inited || r.Stale || r.Identity == nil || r.Identity.Kind != "qodercli" || t.Pending == nil ||
+			t.Pending.Step != "prompt" || t.Pending.Role != key {
+			return a.fail(L("当前实例没有可读取的初始化请求。"))
+		}
+		if obj, msg := a.verifyIdentity(t, key, r.Identity, false); msg != "" {
+			if _, ok := fillSession(*r.Identity, obj.ident()); !ok || obj.Name != r.Name {
+				return a.fail("%s", msg)
+			}
+		}
+		prompt, err := a.assemblePrompt(t, key)
+		if err != nil {
+			return err
+		}
+		a.outf("%s\n", prompt)
+		return nil
 	}
 	// 初始化那一轮成员常会照映射里的规则命令试跑：身份尚未冻结所以不输出规则，但这不是故障，不以非零退出引出误报。
 	if key, err := a.senderKey(t, first(v["--from"])); err != nil {

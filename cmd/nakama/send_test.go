@@ -869,6 +869,8 @@ func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
 	view := func() string { return e.mustRun("status", "--team", id) }
 	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
 	send("O1", "W1", "--reply", "async")
+	has(t, e.mustFail("send", "--team", id, "--from", "W1", "--to", "O1", "--task", id,
+		"--file", body, "--title", "test", "--responds-to", req, "--status", "BLOCKED"), "--task op", "回报不能落到其他任务")
 	send("W1", "O1", "--responds-to", req, "--status", "BLOCKED")
 	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+stop)
 	has(t, e.lastPrompt(e.str("roles", "W1", "name")), "--section worker-recovery", "恢复控制给出本组冻结的短规则入口")

@@ -282,6 +282,8 @@ applies to every team and every role; the team only decides recipients and the r
 - Keep the last actual change or focused test result and the next action in the existing handoff or recovery record. Check it once and perform that action. Re-reading the ledger and hashing the same snapshot do not advance the request.
 - If the next action will not fit, or another compaction returns to the same stop with no new change or verification evidence, stop reading and report BLOCKED to the Owner. Include the stop, context reading and missing capacity or evidence. Set responds_to to the original execution_request and include the consumed resume_req and resumes. New evidence permits the next unit. Report DONE once when acceptance passes.
 <!-- /role -->
+- Check the known request files and the working diff once. When that evidence already shows the next step cannot fit, send the linked BLOCKED report immediately, before searching the repository again.
+
 <!-- /section -->
 
 <!-- section:user-compact -->

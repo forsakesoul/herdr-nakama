@@ -144,3 +144,23 @@ func TestIdentityRetryKeepsSavedBaseline(t *testing.T) {
 	has(t, e.mustFail("init", "--team", e.teamID()), "与启动观测不一致", "拒绝")
 	eq(t, e.str("roles", "W1", "launch_identity", "session"), "", "基准未被覆盖")
 }
+
+func TestQoderInitialRulesRequirePendingMember(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(`{"default_profile":{"owner":"cc","worker":"qoder/DeepSeek-Flash","advisor":"none"}}`)
+	e.mustRun("up")
+	id := e.teamID()
+	t.Setenv("FAKE_PROMPT_ERROR", "agent_prompt_stalled")
+	e.mustFail("init", "--team", id)
+	has(t, e.lastPrompt(e.str("roles", "W1", "name")), "rules --team "+id+" --initial", "发送单行规则入口")
+	args := []string{"rules", "--team", id, "--initial"}
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "O1", "pane"))
+	e.mustFail(args...)
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	has(t, e.mustRun(args...), "## 现在：只初始化", "本实例取回完整初始化段")
+	e.mustFail(append(args, "--section", "worker-recovery")...)
+	t.Setenv("HERDR_PANE_ID", "")
+	e.mustRun("resolve", "--team", id, "--delivered")
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	e.mustFail(args...)
+}

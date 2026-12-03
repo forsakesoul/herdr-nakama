@@ -523,8 +523,12 @@ func (a *app) cmdSend(args []string) error {
 		fields["reply"], fields["reply_to"] = s, from
 	}
 	if s := first(v["--responds-to"]); s != "" {
-		if tk, inst, _ := strings.Cut(s, "/"); !taskNameRe.MatchString(tk) || !msgIDRe.MatchString(inst) {
+		linkedTask, inst, _ := strings.Cut(s, "/")
+		if !taskNameRe.MatchString(linkedTask) || !msgIDRe.MatchString(inst) {
 			return a.fail(L("--responds-to 须为完整请求号（如 op_x/O1-001）：%s"), s)
+		}
+		if linkedTask != task {
+			return a.fail(L("回报须使用原请求的任务：请设置 --task %s。"), linkedTask)
 		}
 		fields["responds_to"] = s
 	}
