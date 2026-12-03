@@ -159,13 +159,12 @@ func (a *app) observeLaunch(target string) (agentObj, bool) {
 	return agentObj{}, false
 }
 
-// ponytail: 按屏幕文字认 Codex 的启动对话框（Herdr 把它们报成 idle）；文案随 Codex 版本变，Herdr 能报 blocked 后删掉。
-// 真机见过的页脚：enter continue · esc quit / enter confirm · esc skip / enter review · esc close。
-var dialogFooter = regexp.MustCompile(`enter [a-z]+ · esc [a-z]+`)
+// Codex 和 Qoder 的启动选择框均可能报告 idle；按可见页脚识别，避免把初始化文本送进信任窗口。
+var dialogFooter = regexp.MustCompile(`(?i)enter [a-z]+ · esc [a-z]+`)
 
 // ok=false：屏幕读不到，不能当作“没有对话框”。
 func (a *app) startupDialog(pane string) (dialog, ok bool) {
-	r := a.herdr("pane", "read", pane, "--source", "visible")
+	r := a.herdr("pane", "read", pane, "--source", "visible", "--format", "text")
 	return dialogFooter.Match(r.stdout), r.ok()
 }
 

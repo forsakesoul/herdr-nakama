@@ -2,6 +2,7 @@ package main
 
 // catalog: 中文源文案 → {en, ja}。新增面向用户的中文文案必须在此补齐（TestCatalogComplete 会检查）。
 var catalog = map[string][2]string{
+	"恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。":                       {"Resume control %s has not been delivered. End this turn and report after receiving its actual notification.", "再開指示 %s は未配信です。このターンを終え、実際の通知を受け取ってから報告してください。"},
 	"当前实例没有可读取的初始化请求。":                                       {"There is no pending initialization request for this instance.", "このインスタンスには読める初期化要求がありません。"},
 	"运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial": {"Run this command, read the full output, and initialize according to its role instructions: %s rules --team %s --initial", "次のコマンドを実行し、出力の全文を読み、役割の指示に従って初期化してください：%s rules --team %s --initial"},
 	"回报须使用原请求的任务：请设置 --task %s。":                             {"Use the original request's task for the reply: set --task %s.", "元のリクエストと同じタスクを指定してください：--task %s。"},

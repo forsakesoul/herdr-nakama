@@ -897,3 +897,36 @@ func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
 	report("W1", "DONE", "op/O1-002", nextStop)
 	has(t, view(), "open=0", "当前控制及停点均匹配后结清")
 }
+
+func TestReportCannotConsumeAnUndeliveredResume(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", e.ctx, "--title", "test"}, flags...)
+	}
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req)...)
+	sub := filepath.Join(e.str("task_dir"), "op")
+	appendRow := func(m message) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(sub, ledgerName), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := json.NewEncoder(f).Encode(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	control := message{Req: resume, From: "O1", To: "W1", Delivery: "NOT_SENT", Fields: map[string]string{"resumes": stop, "execution_request": req}}
+	appendRow(control)
+	has(t, e.mustFail(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "resumes="+stop, "--set", "resume_req="+resume)...), "尚未送达", "不给未送达的控制发消费回报")
+	appendRow(message{Req: "op/W1-001", From: "W1", To: "O1", Delivery: "SENT", Fields: map[string]string{"responds_to": req, "status": "DONE", "resumes": stop, "resume_req": resume}})
+	control.Delivery = "SENT"
+	appendRow(control)
+	has(t, e.mustRun("status", "--team", id), "WAITING  "+req, "历史回报不能因后来的送达变为有效")
+}

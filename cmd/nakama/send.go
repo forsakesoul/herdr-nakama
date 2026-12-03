@@ -564,6 +564,11 @@ func (a *app) cmdSend(args []string) error {
 	if err != nil {
 		return err
 	}
+	if control := fields["resume_req"]; control != "" && fields["status"] != "" {
+		if row := lastRow(sub, control); row != nil && row.Delivery == "NOT_SENT" {
+			return a.fail(L("恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。"), control)
+		}
+	}
 	if len(body) > 16384 {
 		a.warnf(L("正文 %d 字节超过 16KB：正文偏长，证据类内容改传路径，结论类内容按本角色输出格式压缩。"), len(body))
 	}
@@ -642,9 +647,12 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 func (a *app) statusTasks(t *Team) {
 	for _, k := range a.listTasks(t) {
 		last, order := map[string]message{}, []string{}
+		// 控制可能在回报落盘后才送达；后来的 SENT 不能倒推先前已消费。
+		premature := map[string]bool{}
 		for _, e := range readLedger(filepath.Join(t.TaskDir, k.name)) {
 			if _, ok := last[e.Req]; !ok {
 				order = append(order, e.Req)
+				premature[e.Req] = last[e.Fields["resume_req"]].Delivery == "NOT_SENT"
 			}
 			last[e.Req] = e
 		}
@@ -676,7 +684,7 @@ func (a *app) statusTasks(t *Team) {
 				if x["responds_to"] == req && x["status"] != "" {
 					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
 					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
-					if last[other].From != m.To || state != "WAITING" || (linked && (resume.Req == "" ||
+					if premature[other] || last[other].From != m.To || state != "WAITING" || (linked && (resume.Req == "" ||
 						x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
 						continue
 					}

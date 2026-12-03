@@ -120,8 +120,10 @@ func TestInitRefusesStartupDialog(t *testing.T) {
 	e := newEnv(t)
 	e.config("codex")
 	e.mustRun("up")
-	t.Setenv("FAKE_PANE_TEXT", "  enter confirm · esc skip")
-	has(t, e.mustFail("init", "--team", e.teamID()), "停在启动对话框", "拒绝")
+	for _, footer := range []string{"enter confirm · esc skip", "↑/↓ navigate · Enter select · Esc back"} {
+		t.Setenv("FAKE_PANE_TEXT", footer)
+		has(t, e.mustFail("init", "--team", e.teamID()), "停在启动对话框", footer)
+	}
 	eq(t, e.count("agent", "prompt"), 0, "未发送输入")
 	eq(t, e.str("pending"), "<nil>", "不留 pending")
 	t.Setenv("FAKE_PANE_TEXT", "")
