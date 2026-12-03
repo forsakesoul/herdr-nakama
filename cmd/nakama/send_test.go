@@ -976,6 +976,31 @@ func TestStatusRecoveryBoundaries(t *testing.T) {
 			m[2].Note = "in-flight"
 			return append(m, control)
 		}},
+		{"report prepared before dispatch", "WAITING", func(m []message) []message {
+			pending := m[0]
+			pending.Delivery = "NOT_SENT"
+			direct := msg(d, "W1", "O1", map[string]string{"responds_to": r, "status": "DONE"})
+			early := direct
+			early.Delivery = "NOT_SENT"
+			return []message{pending, early, m[0], direct}
+		}},
+		{"control prepared before stop", "BLOCKED", func(m []message) []message {
+			early := m[2]
+			early.Delivery = "NOT_SENT"
+			return []message{m[0], early, m[1], m[2], m[3]}
+		}},
+		{"sync reply later replayed", "", func(m []message) []message {
+			m[0].Fields["reply"] = "sync"
+			direct := msg("op/W1-002", "W1", "O1", map[string]string{"responds_to": r, "status": "DONE"})
+			replay := direct
+			direct.Delivery = "SYNC"
+			return []message{m[0], direct, m[1], m[2], replay}
+		}},
+		{"sync control later delivered", "WAITING", func(m []message) []message {
+			delivered := m[2]
+			m[2].Delivery = "SYNC"
+			return append(m, delivered)
+		}},
 		{"stale async control", "BLOCKED", func(m []message) []message {
 			m[3].Fields["status"] = "BLOCKED"
 			stale := m[2]
@@ -995,11 +1020,34 @@ func TestStatusRecoveryBoundaries(t *testing.T) {
 			writeFile(t, filepath.Join(e.str("task_dir"), "op", ledgerName), data)
 			got := e.mustRun("status", "--team", id)
 			if tc.state == "" {
-				has(t, got, "open=0", "已确认的在途投递允许快速回报")
+				has(t, got, "open=0", "已生效的回报结清原请求")
 				return
 			}
 			has(t, got, "open=1", "只有一个业务请求")
 			has(t, got, fmt.Sprintf("%-8s %s", tc.state, r), "保留原请求")
 		})
 	}
+}
+
+func TestStatusLateReportResendAfterResume(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	const req, stale, stop, resume = "op/O1-000", "op/W1-000", "op/W1-001", "op/O1-001"
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", body, "--title", "test"}, flags...)
+	}
+	view := func() string { return e.mustRun("status", "--team", id) }
+
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "handoff=h1")...)
+	t.Setenv("FAKE_WORKING_SUFFIX", "_design")
+	has(t, e.mustFail(send("W1", "O1", "--status", "DONE", "--responds-to", req)...), "NOT_SENT", "原始 DONE 待补投")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req, "--set", "handoff=h1")...)
+	e.mustRun(send("O1", "W1", "--set", "execution_request="+req, "--set", "resumes="+stop, "--set", "handoff=h1")...)
+	has(t, view(), "messages=4 open=2", "原请求和待投消息")
+	e.mustRun("send", "--team", id, "--from", "W1", "--resend", stale)
+	got := view()
+	has(t, got, "messages=4 open=1", "补投只移除待投项")
+	has(t, got, "WAITING  "+req, "等待本次恢复的回报")
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "handoff=h1", "--set", "resume_req="+resume, "--set", "resumes="+stop)...)
+	has(t, view(), "messages=5 open=0", "合法新回报结单")
 }

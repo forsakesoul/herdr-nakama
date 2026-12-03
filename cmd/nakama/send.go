@@ -649,7 +649,7 @@ type ledgerMessage struct {
 	registered, lastRow, deliveredFrom int
 }
 
-func indexLedger(rows []message) (map[string]ledgerMessage, []string) {
+func indexLedger(rows []message) (map[string]ledgerMessage, []string, []ledgerMessage) {
 	last := make(map[string]ledgerMessage)
 	var order []string
 	for i, m := range rows {
@@ -662,7 +662,10 @@ func indexLedger(rows []message) (map[string]ledgerMessage, []string) {
 		if entry.To != m.To {
 			entry.deliveredFrom = 0
 		}
-		if m.Delivery == "SENT" && entry.deliveredFrom == 0 {
+		// A synchronous answer is already returned to its requester when recorded.
+		// Replaying it later must not move that answer to another recovery cycle.
+		syncAnswer := m.Delivery == "SYNC" && m.Fields["status"] != "" && last[m.Fields["responds_to"]].Fields["reply"] == "sync"
+		if (m.Delivery == "SENT" || syncAnswer) && entry.deliveredFrom == 0 {
 			entry.deliveredFrom = row
 			if entry.To == m.To && entry.Delivery == "UNKNOWN" && entry.Note == "in-flight" {
 				entry.deliveredFrom = entry.lastRow
@@ -671,7 +674,17 @@ func indexLedger(rows []message) (map[string]ledgerMessage, []string) {
 		entry.message, entry.lastRow = m, row
 		last[m.Req] = entry
 	}
-	return last, order
+	// Keep the display in registration order, but apply transitions where the
+	// successful attempt began. Retrying an old report cannot backdate its effect.
+	var delivered []ledgerMessage
+	for i, m := range rows {
+		entry := last[m.Req]
+		if (entry.Delivery == "SENT" && entry.deliveredFrom == i+1) ||
+			(entry.Delivery == "SYNC" && entry.registered == i+1) {
+			delivered = append(delivered, entry)
+		}
+	}
+	return last, order, delivered
 }
 
 func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool {
@@ -687,7 +700,7 @@ func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool 
 // 请求是否结清仍由各角色按协议裁决。
 func (a *app) statusTasks(t *Team) {
 	for _, k := range a.listTasks(t) {
-		last, order := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
+		last, order, delivered := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
 		if len(order) == 0 {
 			continue
 		}
@@ -706,17 +719,14 @@ func (a *app) statusTasks(t *Team) {
 			}
 			state, event, cancel := "WAITING", "", ""
 			var resume ledgerMessage
-			for _, other := range order {
-				row := last[other]
-				x := row.Fields
-				if d := row.Delivery; d == "NOT_SENT" || d == "UNKNOWN" {
-					continue
-				}
+			for _, row := range delivered {
+				other, x := row.Req, row.Fields
 				if x["responds_to"] == req && x["status"] != "" {
 					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
 					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
-					if !row.answers(m, resume.Req == "") || state != "WAITING" || row.registered < resume.deliveredFrom || (linked && (resume.Req == "" ||
-						x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
+					if !row.answers(m, resume.Req == "") || state != "WAITING" ||
+						row.registered < max(last[req].deliveredFrom, resume.deliveredFrom) ||
+						(linked && (resume.Req == "" || x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
 						continue
 					}
 				}
@@ -735,7 +745,7 @@ func (a *app) statusTasks(t *Team) {
 				case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
 					state, event = "PAUSED", other
 				case event != "" && x["status"] == "" && x["resumes"] == event &&
-					row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
+					row.registered >= last[event].deliveredFrom && row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
 					x["handoff"] == m.Fields["handoff"] && (x["execution_request"] == "" || x["execution_request"] == req):
 					state, event, resume = "WAITING", "", row
 				}
