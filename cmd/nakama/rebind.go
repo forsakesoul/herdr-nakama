@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -322,6 +323,7 @@ type rebindResult struct {
 	anchorIdentOld *Ident
 	anchorChanged  bool
 	confirmed      []string
+	evidenceHolds  []string
 	problems       []string
 	needNotes      []string
 	needArgs       []string
@@ -352,13 +354,90 @@ func (r rebindResult) plan(op string) *RebindPlan {
 	}
 }
 
+// 只读文件元数据。Herdr 未提供漂移发生时间，只能用首次观测到漂移之后的增长证明仍在写入。
+func transcriptStat(kind, session string) (string, os.FileInfo, error) {
+	path, _, why := sessionTranscript(kind, session)
+	if why == "transcript_0" {
+		return "", nil, os.ErrNotExist
+	}
+	if why == "" {
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() {
+			return path, info, nil
+		}
+		if os.IsNotExist(err) {
+			return "", nil, os.ErrNotExist
+		}
+	}
+	return "", nil, os.ErrInvalid
+}
+
+func transcriptStatus(err error) string {
+	switch err {
+	case nil:
+		return L("存在")
+	case os.ErrNotExist:
+		return L("未找到")
+	default:
+		return L("无法核实")
+	}
+}
+
+func (a *app) reportSessionEvidence(key string, old, candidate Ident, path string, before os.FileInfo, frozen, native error) {
+	a.outf(L("%s：候选 %s 的原生记录：%s；冻结 %s 的原生记录：%s。\n"), key, candidate.Session, transcriptStatus(native), old.Session, transcriptStatus(frozen))
+	if before == nil {
+		a.outf("%s", L("  冻结记录在漂移后是否写入：未知。\n"))
+		return
+	}
+	sleepFor(a.poll)
+	after, err := os.Lstat(path)
+	if err == nil && os.SameFile(before, after) {
+		if after.Size() > before.Size() {
+			a.outf("%s", L("  观察到漂移后，冻结记录继续增长。\n"))
+		} else {
+			a.outf(L("  本次采样未观察到增长。冻结记录最后修改于 %s，请与首次发现漂移的时间对照。\n"), after.ModTime().Format(time.RFC3339Nano))
+		}
+	} else {
+		a.outf("%s", L("  冻结记录在漂移后是否写入：未知。\n"))
+	}
+}
+
+// A quiet sample cannot clear a previously observed drift. If the frozen transcript is
+// available, require a verifiable candidate even when resuming an interrupted plan.
+func (a *app) sessionEvidence(key string, old, candidate Ident, explain bool) string {
+	if old.Session == "" || candidate.Session == "" || old.Session == candidate.Session {
+		return ""
+	}
+	path, before, frozen := transcriptStat(old.Kind, old.Session)
+	_, _, native := transcriptStat(candidate.Kind, candidate.Session)
+	if explain {
+		a.reportSessionEvidence(key, old, candidate, path, before, frozen, native)
+	}
+	if before == nil || native == nil || (old.Kind != "codex" && old.Kind != "claude") {
+		return ""
+	}
+	if explain {
+		a.outf("%s", L("  请勿直接按候选重绑。先核对前台会话 ID；若确为冻结 ID，在同一 Herdr 实例手动纠正后，回读 pane get 的 agent_session.value 并重跑预检。\n"))
+		cli := posixQuote(herdrBin())
+		a.outf("  %s pane report-agent-session %s --source herdr:%s --agent %s --agent-session-id %s --session-start-source resume --seq \"$(python3 -c 'import time; print(time.time_ns())')\"\n  %s pane get %s\n", cli, posixQuote(candidate.PaneID), old.Kind, old.Kind, posixQuote(old.Session), cli, posixQuote(candidate.PaneID))
+	}
+	return fmt.Sprintf(L("%s：无法核实候选 ID 的唯一原生记录，请先核对前台会话。"), key)
+}
+
 // checkRebindSession：记录 session 与观测相等时只检查确认参数是否为回显；记录为空或与观测不同时，
 // 都必须有与本次观测相等的 --confirm-session。非空漂移只在 stable（原 terminal 不变且任务名仍为原角色名）时可确认，
 // 否则证据不足直接拒绝：terminal 与会话同时变化无法区分是重启还是换人，须改用 swap/up。
-func checkRebindSession(key, recorded, observed string, stable bool, confirm map[string]string, res *rebindResult) {
+func (a *app) checkRebindSession(key string, old, candidate Ident, stable bool, confirm map[string]string, res *rebindResult) {
+	recorded, observed := old.Session, candidate.Session
 	c, given := confirm[key]
 	if given {
 		res.used[key] = true
+	}
+	if stable {
+		if msg := a.sessionEvidence(key, old, candidate, true); msg != "" {
+			res.evidenceHolds = append(res.evidenceHolds, msg)
+			return
+		}
 	}
 	switch {
 	case observed == "":
@@ -371,7 +450,7 @@ func checkRebindSession(key, recorded, observed string, stable bool, confirm map
 	case recorded != "" && !stable:
 		res.problems = append(res.problems, fmt.Sprintf(L("%s：session 漂移且 terminal 或任务名同时变化，证据不足，拒绝；请用 swap/up 重建该成员。"), key))
 	case !given && recorded != "":
-		res.needNotes = append(res.needNotes, fmt.Sprintf(L("%s 记录 session=%s，观测到 session=%s（请人工核对是同一会话的延续，如压缩后换 id）"), key, recorded, observed))
+		res.needNotes = append(res.needNotes, fmt.Sprintf(L("%s 记录 session=%s，观测到 session=%s（请以引擎的前台会话 ID 核对候选）"), key, recorded, observed))
 		res.needArgs = append(res.needArgs, fmt.Sprintf("--confirm-session %s=%s", key, observed))
 	case !given:
 		res.needNotes = append(res.needNotes, fmt.Sprintf(L("%s 的记录 session 为空，观测到 session=%s"), key, observed))
@@ -415,7 +494,7 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 		res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：kind 变化（记录 %s，观测 %s），拒绝。"), rn, old.Kind, nid.Kind))
 		return
 	}
-	checkRebindSession(rn, old.Session, nid.Session, old.TerminalID == nid.TerminalID && obj.Name == r.Name, confirm, res)
+	a.checkRebindSession(rn, old, nid, old.TerminalID == nid.TerminalID && obj.Name == r.Name, confirm, res)
 	cur := obj.Name
 	step := RebindStep{Role: rn, Pane: pane, Name: r.Name, Current: cur, Old: old, New: nid}
 	switch {
@@ -460,7 +539,7 @@ func (a *app) observeRebindAnchor(t *Team, o rebindOpts, res *rebindResult) {
 			res.problems = append(res.problems, L("锚点：kind 变化，拒绝。"))
 			return
 		}
-		checkRebindSession("anchor", an.Identity.Session, nid.Session, an.Identity.TerminalID == nid.TerminalID, o.confirm, res)
+		a.checkRebindSession("anchor", *an.Identity, nid, an.Identity.TerminalID == nid.TerminalID, o.confirm, res)
 		ident, old := nid, *an.Identity
 		res.anchorChanged = nid != old
 		res.anchorOld, res.anchorNew, res.anchorIdent, res.anchorIdentOld = old.TerminalID, nid.TerminalID, &ident, &old
@@ -498,6 +577,7 @@ func (a *app) observeRebindAnchor(t *Team, o rebindOpts, res *rebindResult) {
 
 // observeRebind 只读：逐角色、锚点观测，汇总问题、需要的确认与待改名步骤。
 func (a *app) observeRebind(t *Team, o rebindOpts) rebindResult {
+	a.outf(L("== rebind 预检：编组 %s ==\n"), t.TeamID)
 	res := rebindResult{used: map[string]bool{}, retire: o.retire}
 	skip := retireSet(o.retire)
 	for _, rn := range t.members() {
@@ -520,6 +600,7 @@ func (a *app) observeRebind(t *Team, o rebindOpts) rebindResult {
 	if o.confirmAnchor != "" && !res.anchorUsed {
 		res.problems = append(res.problems, L("--confirm-anchor 未被使用（锚点不需要 terminal 确认）。"))
 	}
+	res.problems = append(res.problems, res.evidenceHolds...)
 	return res
 }
 
@@ -561,7 +642,6 @@ func (a *app) planRebind(t *Team, o rebindOpts) error {
 		return a.fail("%s", msg)
 	}
 	res := a.observeRebind(t, o)
-	a.outf(L("== rebind 预检：编组 %s ==\n"), t.TeamID)
 	a.outRebindDiff(res)
 	if len(res.problems) > 0 {
 		for _, p := range res.problems {
@@ -752,6 +832,9 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 			}
 			return a.fail(L("角色 %s 身份与计划不符（漂移）：计划保留，零新增 rename。"), s.Role)
 		}
+		if msg := a.sessionEvidence(s.Role, s.Old, s.New, false); msg != "" {
+			return a.fail("%s", msg)
+		}
 		changeable := obj.Name == "" || obj.Name == bridgeAutoName(t.CWD, s.New.TerminalID)
 		switch {
 		case obj.Name == s.Name:
@@ -771,6 +854,9 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 		obj, ok := a.observeAgent(t.Anchor.PaneID)
 		if !ok || obj.ident() != *p.AnchorIdentityNew {
 			return a.fail(L("锚点身份与计划不符（漂移）：计划保留，不提交。"))
+		}
+		if msg := a.sessionEvidence("anchor", *p.AnchorIdentityOld, *p.AnchorIdentityNew, false); msg != "" {
+			return a.fail("%s", msg)
 		}
 	}
 	return nil

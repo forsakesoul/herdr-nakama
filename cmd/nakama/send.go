@@ -156,6 +156,21 @@ func (a *app) senderKey(t *Team, cliFrom string) (string, error) {
 	}
 	// 有 pane 却不是在册成员（如已停用的实例）：不能靠 --from 借用其他成员的名义。
 	if pane != "" && byPane == "" {
+		var owners []string
+		for _, id := range a.st.findByPane(pane) {
+			other, err := a.st.load(id)
+			if err != nil {
+				continue
+			}
+			for _, member := range other.members() {
+				if string(other.role(member).Pane) == pane {
+					owners = append(owners, id+"/"+member)
+				}
+			}
+		}
+		if len(owners) > 0 {
+			return "", a.fail(L("当前 pane %s 不是编组 %s 的在册成员，不能发送。在册位置（编组/成员）：%s"), pane, t.TeamID, strings.Join(owners, ", "))
+		}
 		return "", a.fail(L("当前 pane %s 不是编组 %s 的在册成员，不能发送。"), pane, t.TeamID)
 	}
 	if cliFrom == "" {
@@ -200,7 +215,7 @@ func (a *app) messageIdentityError(t *Team, key, party string, expected Ident, o
 		expected.PaneID = string(r.Pane)
 		expected.Session = observed.Session
 		if sameIdent(expected, observed) {
-			return fmt.Sprintf(L("%s %s 会话绑定失配（binding=candidate，pane 与 terminal 未变）。请先运行 %s rebind --team %s --preflight，核对是否为同一会话的延续，再按预检输出显式确认。"), party, key, a.cliPrefix(), t.TeamID)
+			return fmt.Sprintf(L("%s %s 会话绑定失配（binding=candidate，pane 与 terminal 未变）。请先运行 %s rebind --team %s --preflight，按预检证据核对前台会话 ID。"), party, key, a.cliPrefix(), t.TeamID)
 		}
 	}
 	return fmt.Sprintf(L("%s身份核验失败：%s"), party, reason)

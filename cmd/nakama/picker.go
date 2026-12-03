@@ -326,7 +326,6 @@ func (a *app) menuRebindArgs(t *Team) ([]string, error) {
 		return nil, a.pickReject("%s", msg)
 	}
 	res := a.observeRebind(t, rebindOpts{confirm: map[string]string{}})
-	a.outf(L("== rebind 预检：编组 %s ==\n"), t.TeamID)
 	a.outRebindDiff(res)
 	if len(res.problems) > 0 {
 		for _, p := range res.problems {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -740,6 +741,103 @@ func TestRebindSessionDriftSameTerminalConfirmed(t *testing.T) {
 	has(t, e.mustRun("send", "--team", id, "--resend", "op_drift/W1-000"), "delivery=SENT to=O1", "确认后可按原请求补投")
 	t.Setenv("HERDR_PANE_ID", pane)
 	has(t, e.mustRun(send("W1")...), "delivery=SENT to=W1", "确认后 Owner 可重新发件")
+}
+
+func TestRebindMissingCandidateTranscript(t *testing.T) {
+	e, id := rebindSetup(t, true, false)
+	t.Setenv("CODEX_HOME", filepath.Join(e.root, ".codex"))
+	pane := e.str("roles", "O1", "pane")
+	e.rowSet(e.str("roles", "O1", "name"), pane, e.str("roles", "O1", "identity", "terminal_id"), "codex", "background")
+	dir := filepath.Join(os.Getenv("CODEX_HOME"), "sessions/2026/11/30")
+	path := filepath.Join(dir, "rollout-test-sess-owner.jsonl")
+	writeFile(t, path, []byte("original session\n"))
+	body := filepath.Join(e.root, "report.md")
+	writeFile(t, body, []byte("done"))
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	out := e.mustFail("send", "--team", id, "--task", "drift", "--to", "O1", "--title", "report", "--file", body)
+	has(t, out, "req=drift/W1-000 delivery=NOT_SENT", "身份漂移期间保留原回报")
+	before := readState(t, e)
+	args := []string{"rebind", "--team", id, "--preflight"}
+	out = e.mustFail(args...)
+	has(t, out, "候选 background 的原生记录：未找到", "候选没有记录")
+	has(t, out, "冻结记录最后修改于", "原会话静默时给出可对照的时刻")
+	hasNot(t, out, "--confirm-session O1=background", "不诱导确认后台 ID")
+
+	t.Run("menu rejects before confirmation", func(t *testing.T) {
+		e.anchorEnv(t)
+		withTTY(t, true)
+		renames := e.count("agent", "rename")
+		ok, menu := e.pick("b\ny\n")
+		if ok {
+			t.Fatal("菜单预检应拒绝没有记录的候选")
+		}
+		hasNot(t, menu, "确认？[y/N]", "不应邀请用户确认已被拒绝的候选")
+		has(t, menu, "无法核实候选 ID", "在菜单预检中解释拒绝原因")
+		header := strings.Index(menu, "== rebind 预检")
+		if header < 0 || strings.Index(menu, "候选 background 的原生记录") < header {
+			t.Fatal("预检标题应在候选证据之前")
+		}
+		eq(t, string(readState(t, e)), string(before), "菜单拒绝时零状态写入")
+		eq(t, e.count("agent", "rename"), renames, "菜单拒绝时零改名")
+	})
+
+	out = e.mustFail("rebind", "--team", id, "--confirm-session", "O1=background")
+	has(t, out, "无法核实候选 ID", "安静的采样窗口也不能确认缺失记录的候选")
+	eq(t, string(readState(t, e)), string(before), "保留原绑定")
+
+	// 同步将 CLI 输出追加到模拟的 rollout，确保两次 stat 之间确有写入，不依赖定时器。
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	err, out = e.rebindInProc(func(a *app) {
+		a.stdout = io.MultiWriter(a.stdout, f)
+	}, "--team", id, "--confirm-session", "O1=background")
+	if err == nil {
+		t.Fatal("活跃冻结记录且候选缺失，应拦下误确认")
+	}
+	has(t, out, "冻结记录继续增长", "检测真实文件增长")
+	has(t, out, "--agent-session-id 'sess-owner' --session-start-source resume --seq", "纠正 Herdr 原会话")
+	has(t, out, posixQuote(herdrBin())+" pane get '"+pane+"'", "要求回读实际 ID")
+	hasNot(t, out, "--retire", "可恢复的漂移不推荐停用")
+	eq(t, string(readState(t, e)), string(before), "拒绝错误确认时零写入")
+	eq(t, e.count("pane", "report-agent-session"), 0, "不会自动改 Herdr")
+
+	name, term := e.str("roles", "O1", "name"), e.str("roles", "O1", "identity", "terminal_id")
+	e.rowSet(name, pane, term, "codex", "sess-owner")
+	has(t, e.mustRun(args...), "预检通过", "上报回到原 ID 即恢复")
+	eq(t, string(readState(t, e)), string(before), "无需重绑")
+	has(t, e.mustRun("send", "--team", id, "--resend", "drift/W1-000"), "delivery=SENT", "原编号回报可以补投")
+
+	e.rowSet(name, pane, term, "codex", "background")
+	candidatePath := filepath.Join(dir, "rollout-test-background.jsonl")
+	writeFile(t, candidatePath, []byte("candidate session\n"))
+	out = e.mustFail(args...)
+	has(t, out, "候选 background 的原生记录：存在", "真实候选记录可核对")
+	has(t, out, "--confirm-session O1=background", "有候选记录仍需人工确认")
+	// 候选记录在落计划后消失时，提交前和恢复旧计划时都须重新核对。
+	err, out = e.rebindInProc(func(a *app) {
+		a.hookBeforeCommit = func() {
+			if err := os.Rename(candidatePath, candidatePath+".moved"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}, "--team", id, "--confirm-session", "O1=background")
+	if err == nil {
+		t.Fatal("提交前应拒绝消失的候选")
+	}
+	has(t, out, "无法核实候选 ID", "提交前复核")
+	eq(t, e.str("roles", "O1", "identity", "session"), "sess-owner", "保留原绑定")
+	pending := readState(t, e)
+	out = e.mustFail("rebind", "--team", id)
+	has(t, out, "无法核实候选 ID", "重试时重新核对原生记录")
+	eq(t, string(readState(t, e)), string(pending), "未完成计划不变")
+	if err := os.Rename(candidatePath+".moved", candidatePath); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun("rebind", "--team", id)
+	eq(t, e.str("roles", "O1", "identity", "session"), "background", "证据完整后提交先前明确确认的候选")
 }
 
 // 未完成的重绑计划存在时 init 必须在任何写入或 prompt 之前拒绝：状态字节不变、零 prompt。
