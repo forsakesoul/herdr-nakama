@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Match the live Codex status row, including its interrupt shortcut.
-var codexWorkingRow = regexp.MustCompile(`(?im)^\s*[•◦◌∙●○⠁-⣿]?\s*(?:Working|Compacting(?: context| conversation)?)(?:…|\.\.\.)?[ \t]*\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)(?:[ \t]+·[^\r\n]*)?[ \t]*\r?$`)
+// Codex may replace "Working" with a reasoning title; identify the timed interrupt hint.
+var codexWorkingRow = regexp.MustCompile(`(?im)^[ \t]*(?:[•◦◌∙●○⠁-⣿][ \t]*|[\p{L}\p{N}])[^\r\n]*[ \t]+\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)(?:[ \t]+·[^\r\n]*)?[ \t]*\r?$`)
 
 // Native activity can veto Herdr's idle observation even inside the input gate.
 func (a *app) nativeInputVeto(o agentObj, id Ident) string {

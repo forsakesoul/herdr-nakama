@@ -796,7 +796,7 @@ func TestSendReadbackUTF8AndLargeBody(t *testing.T) {
 }
 
 func TestCodexNativeActivityVetoesIdle(t *testing.T) {
-	for _, sample := range []string{"Working", "Compacting", "tool", "no-session"} {
+	for _, sample := range []string{"Working", "Compacting", "Checking runner source", "tool", "no-session"} {
 		t.Run(sample, func(t *testing.T) {
 			e := newEnv(t)
 			e.config("codex")
@@ -816,7 +816,7 @@ func TestCodexNativeActivityVetoesIdle(t *testing.T) {
 			if sample == "tool" {
 				writeFile(t, rollout, event(time.Now().Add(-25*time.Second)))
 			} else if sample == "no-session" {
-				t.Setenv("FAKE_PANE_TEXT", "• Working (2m 22s • esc to interrupt) · 1 background terminal running · /ps to view\r\n"+strings.Repeat("draft line\r\n", 15))
+				t.Setenv("FAKE_PANE_TEXT", "  Thinking (2m 22s • esc to interrupt) · 1 background terminal running · /ps to view\r\n"+strings.Repeat("draft line\r\n", 15))
 			} else {
 				t.Setenv("FAKE_PANE_TEXT", "• "+sample+" (17h 22m • esc to interrupt)\n\n› ")
 			}
@@ -843,7 +843,7 @@ func TestCodexNativeActivityVetoesIdle(t *testing.T) {
 			has(t, e.mustFail(retry...), "timeout", "后台不投递")
 			eq(t, lastRow(filepath.Join(e.str("task_dir"), "op"), req).Delivery, "NOT_SENT", "台账保留未投递")
 			eq(t, len(e.prompts(targetName)), n, "后台零输入")
-			t.Setenv("FAKE_PANE_TEXT", "previous output mentions Working and Compacting\n› ")
+			t.Setenv("FAKE_PANE_TEXT", "previous output mentions Working and Compacting\n│ Thinking (2s • esc to interrupt)\n› Checking runner source (2s • esc to interrupt)")
 			if sample == "tool" {
 				writeFile(t, rollout, event(time.Now().Add(-time.Hour)))
 			}
@@ -929,4 +929,76 @@ func TestReportCannotConsumeAnUndeliveredResume(t *testing.T) {
 	control.Delivery = "SENT"
 	appendRow(control)
 	has(t, e.mustRun("status", "--team", id), "WAITING  "+req, "历史回报不能因后来的送达变为有效")
+}
+
+func TestStatusRecoveryBoundaries(t *testing.T) {
+	e, id, _ := sendSetup(t, false)
+	const r, b, c, d = "op/O1-000", "op/W1-000", "op/O1-001", "op/W1-001"
+	msg := func(req, from, to string, fields map[string]string) message {
+		fields["handoff"] = "h1"
+		return message{Req: req, From: from, To: to, Delivery: "SENT", Fields: fields}
+	}
+	sent := func() []message {
+		return []message{
+			msg(r, "O1", "W1", map[string]string{"reply": "async"}),
+			msg(b, "W1", "O1", map[string]string{"responds_to": r, "status": "BLOCKED"}),
+			msg(c, "O1", "W1", map[string]string{"resumes": b, "execution_request": r, "reply": "async"}),
+			msg(d, "W1", "O1", map[string]string{"responds_to": r, "status": "DONE", "resumes": b, "resume_req": c}),
+		}
+	}
+	for _, tc := range []struct {
+		name, state string
+		alter       func([]message) []message
+	}{
+		{"report version", "WAITING", func(m []message) []message { m[3].Fields["handoff"] = "h2"; return m }},
+		{"report recipient", "WAITING", func(m []message) []message { m[3].To = "A1"; return m }},
+		{"control version", "BLOCKED", func(m []message) []message { m[2].Fields["handoff"] = "h2"; return m }},
+		{"wrong legacy ruler", "BLOCKED", func(m []message) []message {
+			m[2].From = "A1"
+			delete(m[2].Fields, "execution_request")
+			delete(m[3].Fields, "resume_req")
+			delete(m[3].Fields, "resumes")
+			return m
+		}},
+		{"control recorded only", "BLOCKED", func(m []message) []message { m[2].Delivery = "SYNC"; return m }},
+		{"late retry", "WAITING", func(m []message) []message {
+			control := m[2]
+			m[2].Delivery = "UNKNOWN"
+			m[2].Note = "in-flight"
+			failed := control
+			failed.Delivery = "NOT_SENT"
+			return append(m, failed, m[2], control)
+		}},
+		{"concurrent success", "", func(m []message) []message {
+			control := m[2]
+			m[2].Delivery = "UNKNOWN"
+			m[2].Note = "in-flight"
+			return append(m, control)
+		}},
+		{"stale async control", "BLOCKED", func(m []message) []message {
+			m[3].Fields["status"] = "BLOCKED"
+			stale := m[2]
+			stale.Req = "op/O1-002"
+			return append(m, stale)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var data []byte
+			for _, row := range tc.alter(sent()) {
+				line, err := json.Marshal(row)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = append(append(data, line...), '\n')
+			}
+			writeFile(t, filepath.Join(e.str("task_dir"), "op", ledgerName), data)
+			got := e.mustRun("status", "--team", id)
+			if tc.state == "" {
+				has(t, got, "open=0", "已确认的在途投递允许快速回报")
+				return
+			}
+			has(t, got, "open=1", "只有一个业务请求")
+			has(t, got, fmt.Sprintf("%-8s %s", tc.state, r), "保留原请求")
+		})
+	}
 }

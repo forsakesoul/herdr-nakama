@@ -565,7 +565,7 @@ func (a *app) cmdSend(args []string) error {
 		return err
 	}
 	if control := fields["resume_req"]; control != "" && fields["status"] != "" {
-		if row := lastRow(sub, control); row != nil && row.Delivery == "NOT_SENT" {
+		if row := lastRow(sub, control); row != nil && (row.Delivery == "NOT_SENT" || row.Delivery == "SYNC") {
 			return a.fail(L("恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。"), control)
 		}
 	}
@@ -642,49 +642,77 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	return a.finishSend(t, sub, m, m.Via == "" && m.Fields["reply"] == "sync")
 }
 
+// Rows in one ledger can share a timestamp. Use append order to distinguish a
+// fast reply during a successful prompt from one preceding a later retry.
+type ledgerMessage struct {
+	message
+	registered, lastRow, deliveredFrom int
+}
+
+func indexLedger(rows []message) (map[string]ledgerMessage, []string) {
+	last := make(map[string]ledgerMessage)
+	var order []string
+	for i, m := range rows {
+		row := i + 1
+		entry := last[m.Req]
+		if entry.registered == 0 {
+			entry.registered = row
+			order = append(order, m.Req)
+		}
+		if entry.To != m.To {
+			entry.deliveredFrom = 0
+		}
+		if m.Delivery == "SENT" && entry.deliveredFrom == 0 {
+			entry.deliveredFrom = row
+			if entry.To == m.To && entry.Delivery == "UNKNOWN" && entry.Note == "in-flight" {
+				entry.deliveredFrom = entry.lastRow
+			}
+		}
+		entry.message, entry.lastRow = m, row
+		last[m.Req] = entry
+	}
+	return last, order
+}
+
+func (report ledgerMessage) answers(request message) bool {
+	return report.From == request.To && report.To == request.From &&
+		report.Fields["handoff"] == request.Fields["handoff"] &&
+		(report.Delivery == "SENT" || (report.Delivery == "SYNC" && request.Fields["reply"] == "sync"))
+}
+
 // status 的任务视图：按台账推导未答复请求与未送达消息。只读，是给人和压缩后的角色看的线索；
 // 请求是否结清仍由各角色按协议裁决。
 func (a *app) statusTasks(t *Team) {
 	for _, k := range a.listTasks(t) {
-		last, order := map[string]message{}, []string{}
-		// 控制可能在回报落盘后才送达；后来的 SENT 不能倒推先前已消费。
-		premature := map[string]bool{}
-		for _, e := range readLedger(filepath.Join(t.TaskDir, k.name)) {
-			if _, ok := last[e.Req]; !ok {
-				order = append(order, e.Req)
-				premature[e.Req] = last[e.Fields["resume_req"]].Delivery == "NOT_SENT"
-			}
-			last[e.Req] = e
-		}
+		last, order := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
 		if len(order) == 0 {
 			continue
 		}
 		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
 		hints := map[int]string{}
-		// 有效恢复控制沿用原请求的回报，即使控制本身带 reply=async。
-		resumeControls := map[string]bool{}
 		for _, req := range order {
-			m := last[req]
+			m := last[req].message
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", m.Delivery, req, m.From, m.To, m.Title))
 				hints[len(lines)-1] = a.resendHint(t, req, m)
 			}
 			// 确证没送出去的请求只列为未送达，不再同时算作等待答复。
-			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || resumeControls[req] {
+			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || (m.Fields["status"] == "" && m.Fields["resumes"] != "") {
 				continue
 			}
 			state, event, cancel := "WAITING", "", ""
-			var resume message
+			var resume ledgerMessage
 			for _, other := range order {
-				x := last[other].Fields
-				if d := last[other].Delivery; d == "NOT_SENT" || d == "UNKNOWN" {
+				row := last[other]
+				x := row.Fields
+				if d := row.Delivery; d == "NOT_SENT" || d == "UNKNOWN" {
 					continue
 				}
 				if x["responds_to"] == req && x["status"] != "" {
 					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
 					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
-					if premature[other] || last[other].From != m.To || state != "WAITING" || (linked && (resume.Req == "" ||
+					if !row.answers(m) || state != "WAITING" || row.registered < resume.deliveredFrom || (linked && (resume.Req == "" ||
 						x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
 						continue
 					}
@@ -695,7 +723,7 @@ func (a *app) statusTasks(t *Team) {
 					state = "SUPERSEDED"
 				case x["cancels"] == req:
 					cancel = other
-				case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE":
+				case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE" && row.answers(last[cancel].message):
 					state = "CANCELLED"
 				case x["responds_to"] == req && x["status"] == "DONE":
 					state = "REPLIED"
@@ -703,12 +731,10 @@ func (a *app) statusTasks(t *Team) {
 					state, event = "BLOCKED", other
 				case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
 					state, event = "PAUSED", other
-				case event != "" && x["status"] == "" && x["resumes"] == event && last[other].To == m.To &&
-					(x["execution_request"] == "" || (x["execution_request"] == req && kindOf(last[other].From) == "owner")):
-					state, event, resume = "WAITING", "", last[other]
-					if x["execution_request"] == req {
-						resumeControls[other] = true
-					}
+				case event != "" && x["status"] == "" && x["resumes"] == event &&
+					row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
+					x["handoff"] == m.Fields["handoff"] && (x["execution_request"] == "" || x["execution_request"] == req):
+					state, event, resume = "WAITING", "", row
 				}
 			}
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {
