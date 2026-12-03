@@ -273,6 +273,11 @@ func TestRulesOnDemandSections(t *testing.T) {
 				}
 			}
 
+			recovery := e.mustRun("rules", "--team", id, "--from", "W1", "--section", "worker-recovery")
+			for _, field := range []string{"BLOCKED", "execution_request", "responds_to", "resume_req", "resumes", "DONE"} {
+				has(t, recovery, field, "原生压缩恢复")
+			}
+			hasNot(t, recovery, lc.title["worker"], "恢复只读一节")
 			// --section：只输出所列章节，不含映射与角色模板；逗号与重复写法等价。
 			for kind, key := range rulesKeys {
 				out := e.mustRun("rules", "--team", id, "--from", key, "--section", "cancel")

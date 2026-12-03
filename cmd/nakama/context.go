@@ -34,8 +34,9 @@ func compactThreshold(kind string) int {
 }
 
 type ctxReading struct {
-	used, window int // used<0 表示没有可用读数
-	model, why   string
+	used, window      int // used<0 表示没有可用读数
+	model, why        string
+	nativeCompactions int // Codex boundaries visible in the bounded tail of the current turn.
 }
 
 const ctxTailBytes = 2 << 20
@@ -75,45 +76,11 @@ func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
 	if s == "" {
 		return ctxReading{used: -1, why: "no_session"}
 	}
-	home := os.Getenv("HOME")
-	envOr := func(k, def string) string {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-		return def
+	path, parse, why := sessionTranscript(r.Identity.Kind, s)
+	if why != "" {
+		return ctxReading{used: -1, why: why}
 	}
-	var root, pattern string
-	var parse func([]byte) ctxReading
-	switch r.Identity.Kind {
-	case "claude":
-		root, parse = filepath.Join(envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "projects"), parseClaudeCtx
-		pattern = filepath.Join(root, "*", s+".jsonl")
-	case "codex":
-		root, parse = filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "sessions"), parseCodexCtx
-		pattern = filepath.Join(root, "*", "*", "*", "rollout-*-"+s+".jsonl")
-	case "pi":
-		root, parse = filepath.Join(envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "sessions"), parsePiCtx
-		pattern = filepath.Join(root, "*", "*_"+s+".jsonl")
-	default:
-		return ctxReading{used: -1, why: "unsupported_engine"}
-	}
-	var files []string
-	switch {
-	// Herdr 对 pi 上报的 session 就是会话文件的绝对路径：须恰在 sessions/<目录>/ 下，才直接采用。
-	case r.Identity.Kind == "pi" && filepath.IsAbs(s):
-		if filepath.Clean(s) != s || filepath.Dir(filepath.Dir(s)) != root || !strings.HasSuffix(s, ".jsonl") {
-			return ctxReading{used: -1, why: "bad_session"}
-		}
-		files = []string{s}
-	case strings.ContainsAny(s, `/\*?[`):
-		return ctxReading{used: -1, why: "bad_session"}
-	default:
-		files, _ = filepath.Glob(pattern)
-	}
-	if len(files) != 1 {
-		return ctxReading{used: -1, why: fmt.Sprintf("transcript_%d", len(files))}
-	}
-	tail, err := readTail(files[0], ctxTailBytes)
+	tail, err := readTail(path, ctxTailBytes)
 	if err != nil {
 		return ctxReading{used: -1, why: "unreadable"}
 	}
@@ -127,6 +94,48 @@ func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
 		c.window = engineWindow(r.Engine, model)
 	}
 	return c
+}
+
+func sessionTranscript(kind, s string) (string, func([]byte) ctxReading, string) {
+	home := os.Getenv("HOME")
+	envOr := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return def
+	}
+	var root, pattern string
+	var parse func([]byte) ctxReading
+	switch kind {
+	case "claude":
+		root, parse = filepath.Join(envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "projects"), parseClaudeCtx
+		pattern = filepath.Join(root, "*", s+".jsonl")
+	case "codex":
+		root, parse = filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "sessions"), parseCodexCtx
+		pattern = filepath.Join(root, "*", "*", "*", "rollout-*-"+s+".jsonl")
+	case "pi":
+		root, parse = filepath.Join(envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "sessions"), parsePiCtx
+		pattern = filepath.Join(root, "*", "*_"+s+".jsonl")
+	default:
+		return "", nil, "unsupported_engine"
+	}
+	var files []string
+	switch {
+	// Herdr 对 pi 上报的 session 就是会话文件的绝对路径：须恰在 sessions/<目录>/ 下，才直接采用。
+	case kind == "pi" && filepath.IsAbs(s):
+		if filepath.Clean(s) != s || filepath.Dir(filepath.Dir(s)) != root || !strings.HasSuffix(s, ".jsonl") {
+			return "", nil, "bad_session"
+		}
+		files = []string{s}
+	case strings.ContainsAny(s, `/\*?[`):
+		return "", nil, "bad_session"
+	default:
+		files, _ = filepath.Glob(pattern)
+	}
+	if len(files) != 1 {
+		return "", nil, fmt.Sprintf("transcript_%d", len(files))
+	}
+	return files[0], parse, ""
 }
 
 // 引擎写法后缀（如 [1M]）优先，其次按记录中的实际模型查表；都没有则 0（窗口未知）。
@@ -231,6 +240,7 @@ func parseCodexCtx(b []byte) ctxReading {
 	return scanCtx(b, func(raw map[string]json.RawMessage, c *ctxReading) {
 		switch str(raw, "type") {
 		case "compacted":
+			c.nativeCompactions++
 			compacted(c)
 		case "turn_context":
 			var p struct{ Model string }
@@ -249,7 +259,14 @@ func parseCodexCtx(b []byte) ctxReading {
 			}
 			// 用量取该轮 total_tokens（含输出，下一轮会进入上下文）。压缩后 codex 先记一条全零的 token_count：
 			// 那不是 0%，仍按压缩后无读数处理。
-			if json.Unmarshal(raw["payload"], &p) != nil || p.Type != "token_count" || p.Info == nil || p.Info.Last.Total <= 0 {
+			if json.Unmarshal(raw["payload"], &p) != nil {
+				return
+			}
+			switch p.Type {
+			case "task_started", "task_complete", "turn_aborted":
+				c.nativeCompactions = 0
+			}
+			if p.Type != "token_count" || p.Info == nil || p.Info.Last.Total <= 0 {
 				return
 			}
 			c.used, c.window = p.Info.Last.Total, p.Info.Window

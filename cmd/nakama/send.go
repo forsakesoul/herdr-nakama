@@ -259,6 +259,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	// 本次发送的身份基准：空 session 首次补全后固定下来，之后的观测都与它比较。
 	base := *r.Identity
+	if m.Target != nil {
+		if filled, ok := fillSession(base, *m.Target); ok {
+			base = filled
+		}
+	}
 	check := func() (string, string) {
 		obj, msg := a.verifyIdentity(t, m.To, &base, false)
 		if filled, ok := fillSession(base, obj.ident()); ok {
@@ -269,6 +274,9 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		// 冻结目标的 session 为空（codex/agy 首条 prompt 前）时，把首次观察到的值记入台账；之后的补投据此比对。
 		if m.Target != nil && m.Target.Session == "" && base.Session != "" {
 			m.Target.Session = base.Session
+		}
+		if msg == "" {
+			msg = a.nativeInputVeto(obj, base)
 		}
 		return obj.AgentStatus, msg
 	}
@@ -816,7 +824,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && a.recipientBusy(r, *m.Target) {
+		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && (m.Note == "codex_active" || a.recipientBusy(r, *m.Target)) {
 			continue // 取锁与提交之间收件人又忙了或进入压缩：仍在期限内就继续等
 		}
 		return a.reportSend(t, m, false)
@@ -846,7 +854,12 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			// 压缩窗口内角色多半是 idle，agent wait 会立即返回，只能轮询锁。
 			sleepFor(2 * a.poll)
 		case o.AgentStatus == "idle" || o.AgentStatus == "done":
-			return ""
+			switch reason := a.nativeInputVeto(o, o.ident()); reason {
+			case "codex_active":
+				sleepFor(min(time.Until(deadline), max(2*a.poll, 100*time.Millisecond)))
+			default:
+				return reason
+			}
 		case o.AgentStatus == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			a.herdr("agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10))

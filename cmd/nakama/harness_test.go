@@ -346,7 +346,16 @@ func fakeHerdr(args []string) {
 		if os.Getenv("FAKE_PANE_READ_FAIL") != "" {
 			errOut("server_unavailable")
 		}
-		fmt.Println(os.Getenv("FAKE_PANE_TEXT"))
+		if path := os.Getenv("FAKE_PANE_TEXT_FILE"); path != "" {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				errOut("read_failed")
+			}
+			counter(path + ".reads")
+			fmt.Print(string(b))
+		} else {
+			fmt.Println(os.Getenv("FAKE_PANE_TEXT"))
+		}
 	case "agent read":
 		if s := os.Getenv("FAKE_AGENT_READ_TEXT"); s != "" {
 			fmt.Print(s)

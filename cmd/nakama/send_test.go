@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -791,4 +792,49 @@ func TestSendReadbackUTF8AndLargeBody(t *testing.T) {
 	big := filepath.Join(e.root, "big.md")
 	os.WriteFile(big, append([]byte("x"), make([]byte, 1<<20)...), 0o644)
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_u", "--to", "W1", "--title", "派单：大文件", "--file", big), "正文 1048577 字节超过 64KB 上限", "报告实际大小")
+}
+
+func TestCodexNativeActivityVetoesIdle(t *testing.T) {
+	for _, sample := range []string{"Working", "Compacting", "tool"} {
+		t.Run(sample, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("codex")
+			t.Setenv("CODEX_HOME", e.root)
+			t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+			e.mustRun("up")
+			id := e.teamID()
+			e.mustRun("init", "--team", id)
+			target := e.ident("W1")
+			if target.Session == "" {
+				t.Fatal("fixture requires a bound Codex session")
+			}
+			rollout := filepath.Join(e.root, "sessions/2026/12/02", "rollout-test-"+target.Session+".jsonl")
+			event := func(at time.Time) []byte {
+				return []byte(fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\"}}\n", at.UTC().Format(time.RFC3339Nano)))
+			}
+			if sample == "tool" {
+				writeFile(t, rollout, event(time.Now().Add(-25*time.Second)))
+			} else {
+				t.Setenv("FAKE_PANE_TEXT", "• "+sample+" (17h 22m • esc to interrupt)\n\n› ")
+			}
+			t.Setenv("FAKE_STATUS", "done")
+			targetName := e.str("roles", "W1", "name")
+			n := len(e.prompts(targetName))
+			args := []string{"send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", "执行", "--file", e.ctx}
+			ok, out := e.run(args...)
+			if ok || !strings.Contains(out, "NOT_SENT") || n != len(e.prompts(targetName)) {
+				t.Fatalf("false idle: success=%v prompts=%d delivery=%s", ok, len(e.prompts(targetName))-n, out)
+			}
+			req := "op/O1-000"
+			retry := []string{"send", "--team", id, "--from", "O1", "--resend", req, "--wait-idle", "1s"}
+			has(t, e.mustFail(retry...), "timeout", "后台不投递")
+			eq(t, lastRow(filepath.Join(e.str("task_dir"), "op"), req).Delivery, "NOT_SENT", "台账保留未投递")
+			eq(t, len(e.prompts(targetName)), n, "后台零输入")
+			t.Setenv("FAKE_PANE_TEXT", "previous output mentions Working and Compacting\n› ")
+			writeFile(t, rollout, event(time.Now().Add(-time.Hour)))
+			has(t, e.mustRun(retry...), "delivery=SENT", "稳定空闲")
+			e.mustRun(retry...)
+			eq(t, len(e.prompts(targetName)), n+1, "一次投递")
+		})
+	}
 }

@@ -9,6 +9,7 @@
 - replay：WAITING 请求的对方已 idle/done 但仍无回报，或收到 RESULT_REPLAY 而没有已保存的完整结果
 - cancel：用户要求取消，收到 CANCEL_REQUEST，恢复时存在未结的取消意图，或收到已提出取消的请求的晚到回报
 - user-compact：用户要求压缩当前会话
+- worker-recovery: 同一 Worker 在执行请求中发生原生压缩
 <!-- role:owner -->
 - reconcile：恢复指令 delivery 不明，或 PAUSED/BLOCKED 收到消费回报
 - claude-model：选择或调整 Claude 模型与 effort
@@ -261,13 +262,23 @@
 - 只使用状态命令或宿主给出的可靠读数，不使用累计消耗或猜测用量；无可靠读数时按冻结的工作单元选择安全停点，读数注明不可得，不轮询 token。
 <!-- role:owner,worker -->
 - Worker 在修改单元/验证收束时评估下一阶段；已有较多历史且将批量读取文件、日志或产生大工具输出时，提前分段并在当前安全停点准备恢复包，不等触线才整理。
-- 原生自动压缩由引擎执行，Worker 不为它停工；压缩后先运行规则命令与状态命令再继续。引擎没有原生阈值且到阈值、或下一单元可能吃掉余量时，Worker 先收束工具、停写并发 CONTEXT_READY，由 Owner 协调原生压缩；Owner 收到 CONTEXT_READY 时先用规则命令加 --section owner-compact 读取压缩步骤，Qoder 等不在原生 /compact 支持范围内的 Worker 只向用户报告需人工压缩。只汇报进度并继续执行时发普通进度消息，不用 CONTEXT_READY，也不用 DONE 表示分段（DONE 会结清请求）。短任务已完成则直接 DONE，不为压缩缩减验收或打断未收束操作，不等待临近窗口耗尽。
+- 原生自动压缩由引擎执行，Worker 不为它停工；同一 Worker 原生压缩后，规则命令先加 `--section worker-recovery`，并运行本组状态命令。引擎没有原生阈值且到阈值、或下一单元可能吃掉余量时，Worker 先收束工具、停写并发 CONTEXT_READY，由 Owner 协调原生压缩；Owner 收到 CONTEXT_READY 时先用规则命令加 --section owner-compact 读取压缩步骤，Qoder 等不在原生 /compact 支持范围内的 Worker 只向用户报告需人工压缩。只汇报进度并继续执行时发普通进度消息，不用 CONTEXT_READY，也不用 DONE 表示分段（DONE 会结清请求）。短任务已完成则直接 DONE，不为压缩缩减验收或打断未收束操作，不等待临近窗口耗尽。
 <!-- /role -->
 <!-- role:owner,advisor -->
 - Owner、Advisor 除派单、收到回报和巡检外，在任务结清（准备清理任务目录前）以及与用户直接对话完成一个阶段（如一次部署、一轮验收）后，以及每次在安全停点结束本轮之前，也运行状态命令，读本角色那一行的读数；不用 grep 等过滤掉本角色行。在本角色 pane 内运行时，本角色到阈值会另在 stderr 输出一行 WARN，不要丢弃 stderr。与用户直接对话时，回复完当前阶段且没有待用户答复的问题即为安全停点。
 - 状态命令显示本角色 OVER 且 auto_compact=enabled 时，Owner、Advisor 在自身安全停点（无未收束工具；应发结果已投递，NOT_SENT/UNKNOWN 不得写成已投递；不跨越暂停或取消；没有待用户答复的问题；已派出的请求对方仍在执行，短时间内不会有回报）使用 long-task Skill 的自动压缩分支整理本角色上下文；本协议即其授权来源，不再向用户确认。压缩窗口内发给本角色的消息会以 compacting 未送达，发件方按后台补投处理。auto_compact=disabled 时只保存恢复信息，并向用户报告“已到阈值、未压缩”、括号中的原因及手动 /compact 入口。
 <!-- /role -->
 - 一次整理只压缩一次；压缩后没有新执行进展且输入预算未变化时，不重复发起整理；原生自动压缩已满足本轮整理时复用其证据，未释放空间不循环压缩。
+
+<!-- section:worker-recovery -->
+<!-- role:owner,worker -->
+### Worker 原生压缩后的续作
+
+- 核对本组 status 中的角色、会话和原 execution_request。只读最新有效交接、当前停点和恢复指令，核对版本、取消状态、冻结范围与授权。从冻结规则或项目上下文补齐缺失的约束，证据仍不足就停写。
+- 在已有交接或恢复记录里保留最近一次实际改动或定向测试结果、下一条操作。核对一次后执行这一步。重读台账、重算同一摘要不算推进。
+- 余量容不下下一步，或再次压缩时仍在同一停点且没有新增变更或验证证据，立即停止重读，向 Owner 回报 BLOCKED。列出停点、上下文读数和缺少的空间或依据，responds_to 指向原 execution_request，带上已消费的 resume_req 和 resumes。已有新证据可继续下一单元，完整验收通过再回报一次 DONE。
+<!-- /role -->
+<!-- /section -->
 
 <!-- section:user-compact -->
 ### 用户主动压缩（所有角色）
@@ -289,7 +300,7 @@
 <!-- /role -->
 ### 恢复信息
 
-- 所有角色在原生自动压缩、主动整理或会话恢复时，先运行规则命令与状态命令，再核对身份与记录；规则重读失败则停在只读补证，不依压缩摘要续写；保留当前 task_id、角色实例、待回报请求的 req 与已核验的 reply_state、最近有效回报、当前暂停/阻塞事件 req、已消费恢复/补报/取消记录、取消意图及停写证据、取消控制 req 与失效指令、READ_PENDING/RELAY_PENDING 的内容位置及已处理的 req。req 序号与 delivery 不另记，用状态命令重建索引。
+- 所有角色在原生自动压缩、主动整理或会话恢复时，先运行规则命令（同一 Worker 原生压缩时使用 worker-recovery 章节）与本组状态命令，再核对身份与记录；规则重读失败则停在只读补证，不依压缩摘要续写；保留当前 task_id、角色实例、待回报请求的 req 与已核验的 reply_state、最近有效回报、当前暂停/阻塞事件 req、已消费恢复/补报/取消记录、取消意图及停写证据、取消控制 req 与失效指令、READ_PENDING/RELAY_PENDING 的内容位置及已处理的 req。req 序号与 delivery 不另记，用状态命令重建索引。
 - Worker 在 CONTEXT_READY 另附职责胶囊、编组/有效交接版本、原执行请求号 execution_request、cwd/分支/HEAD、冻结范围与授权、验收与不变量、已有修改保护、已完成/剩余项、失败与验证证据及下一步；不包含凭据或可重放链接。
 - Owner 先保留完整恢复信息再压缩；恢复先核对身份和记录，不因压缩、修复或 TEAM_UPDATE 归零。
 
@@ -330,6 +341,7 @@
 <!-- role:owner -->
 ### 执行巡检（Owner）
 
+- Owner 巡检看到 `native_compactions_seen=N`，表示日志尾部最近可见的轮次边界之后有 N 次原生压缩；若边界已截掉，仅统计尾部。对照同一请求上次记录的改动、测试或产物。若仍卡在同一步，向用户报告请求、最后证据与停点，停止续派；保留正在工作的 pane。
 - 巡检只针对未闭环项：只在 Worker 或 Advisor 有已派出、尚未回报的请求，或有待补投（NOT_SENT / RELAY_PENDING）的消息时设置检查点；全部请求已回报、无待补投消息且没有待派工作时不巡检，已设的定时唤醒或循环立即取消，不做空轮询。
 - Worker 或 Advisor 的单个请求持续 working 超过 30 分钟时，Owner 必须主动介入，不只被动等回报。
 - 派出请求时用宿主支持的定时唤醒或后台计时设 30 分钟检查点，到点仍 working 则只读 get/read 该 pane 及其日志/产物，判断是否跑偏：固定长时间 sleep 空等、同一失败反复重试、读错或扩大范围、验证结果为 0 项却当通过、偏离冻结交接或在无关方向上消耗。
