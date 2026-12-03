@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,15 +17,18 @@ import (
 // schema 2 增加 rebind 计划与审计；schema 3 增加任务目录、停用角色记录与 TEAM_UPDATE 待投递标记；
 // schema 4 把 roles 改为成员键（O1/W1/A1）到角色的 map，支持多 Worker 与多 Advisor。
 // schema 5 显式保存旧版本隐含的引擎默认值，使它们与本地默认值区分开。
+// schema 6 预览版记录各项目上下文及其工作树。
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
-const schemaVersion = 5
+const schemaVersion = schemaVersionV6
 
-// 旧 schema 仍可读取；由本版本保存时升级为 schemaVersion。
+// 旧角色布局保存时迁移到 schema 5，预览版编组仍可读取 schema 6。
 const (
 	schemaVersionV1 = 1
 	schemaVersionV2 = 2
 	schemaVersionV3 = 3
 	schemaVersionV4 = 4
+	schemaVersionV5 = 5
+	schemaVersionV6 = 6
 )
 
 // 每类在册人数上限；只限制同时在册的人数，不限制实例号的最大值。
@@ -82,9 +86,17 @@ type Anchor struct {
 }
 
 type Context struct {
-	File    string `json:"file"`
-	Trigger string `json:"trigger"`
-	Sha256  string `json:"sha256"`
+	Worktree string `json:"worktree,omitempty"`
+	File     string `json:"file"`
+	Trigger  string `json:"trigger"`
+	Sha256   string `json:"sha256"`
+}
+
+func (t *Team) contextFiles() []Context {
+	if t.Context == nil || t.Context.File == "" {
+		return t.ProjectContexts
+	}
+	return append([]Context{*t.Context}, t.ProjectContexts...)
 }
 
 // Pending：副作用前先落盘；delivery 非 SENT 即无法确认，不重发。
@@ -104,7 +116,9 @@ type Team struct {
 	Roles           map[string]*Role `json:"roles"` // 成员键 -> 角色，见 memberKey
 	TeamRev         int              `json:"team_rev"`
 	ProtocolVersion string           `json:"protocol_version"`
+	RulesSHA256     string           `json:"rules_sha256,omitempty"`
 	Context         *Context         `json:"context"`
+	ProjectContexts []Context        `json:"project_contexts,omitempty"`
 	Phase           string           `json:"phase"`
 	Pending         *Pending         `json:"pending"`
 	RebindPending   *RebindPlan      `json:"rebind_pending,omitempty"`
@@ -499,19 +513,24 @@ func (s store) save(t *Team) error {
 	if err := mkdirSecure(s.teamsDir()); err != nil {
 		return err
 	}
-	// 本版本写出的状态一律为当前 schema；旧版本读到更高 schema 即拒绝，不会丢字段地覆盖。
-	t.SchemaVersion = schemaVersion
+	// A snapshot uses the original context_file contract. Preserve format 6 only for teams already using it.
+	if t.SchemaVersion < schemaVersionV5 {
+		t.SchemaVersion = schemaVersionV5
+	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	dest := s.file(t.TeamID)
-	f, err := os.CreateTemp(s.teamsDir(), filepath.Base(dest)+".tmp.*")
+	return writeAtomic(s.file(t.TeamID), append(b, '\n'))
+}
+
+func writeAtomic(dest string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(dest), filepath.Base(dest)+".tmp.*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	_, werr := f.Write(append(b, '\n'))
+	_, werr := f.Write(b)
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr
@@ -620,7 +639,26 @@ func validateTeam(raw []byte) error {
 	if !ok || v != float64(int(v)) || v < schemaVersionV1 || v > schemaVersion {
 		return bad
 	}
+	if raw, exists := t["rules_sha256"]; exists {
+		digest, err := hex.DecodeString(asStr(raw))
+		if err != nil || len(digest) != 32 {
+			return bad
+		}
+	}
 	// 低版本 schema 不得携带更高版本才有的字段：出现即视为损坏，而不是静默忽略。
+	if raw, exists := t["project_contexts"]; exists {
+		list, ok := raw.([]any)
+		if v < schemaVersionV6 || !ok || len(list) == 0 {
+			return bad
+		}
+		for _, item := range list {
+			obj, _ := item.(map[string]any)
+			digest, err := hex.DecodeString(asStr(obj["sha256"]))
+			if !filepath.IsAbs(asStr(obj["worktree"])) || !nonEmptyStr(obj["file"]) || err != nil || len(digest) != 32 {
+				return bad
+			}
+		}
+	}
 	if v < schemaVersionV3 && (t["task_dir"] != nil || t["retired"] != nil) {
 		return bad
 	}

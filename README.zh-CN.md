@@ -121,9 +121,14 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 - 引擎写法是 `<launcher>/<model>[:effort]`，也可以在 `engine_map` 里定义简写。
 - `projects` 为指定仓库设置编组名前缀和项目背景文件，初始化时一并带给各成员。 若希望 Owner/Advisor 到阈值时自行原生压缩，请在项目上下文文件或需求中明确授权；否则它们只报告阈值与手动 /compact 入口。
+- 首次建组时，Nakama 会提示用 `nakama project init` 生成上下文、登记关联仓库。要解除一对仓库的关联，用 `nakama project unlink`。 [项目上下文与跨仓关联](docs/reference.zh-CN.md#项目上下文与跨仓关联)
 - `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。
 - 界面和提示词语言由 `NAKAMA_LANG=en|zh|ja` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
 - 各启动器的细节（`pi` 的 provider、`ccenv`、Claude 模型预设）见[参考文档](docs/reference.zh-CN.md)。
+
+项目上下文与跨仓编组 · 49 秒，中文配音与字幕
+
+https://github.com/user-attachments/assets/17e57c2f-5797-4bd9-993b-0c3ef1a781c2
 
 ## 命令
 
@@ -148,7 +153,7 @@ nakama update [--check] [--yes]
 
 用 `herdr plugin action invoke version --plugin forsakesoul.nakama` 查看当前版本和最新发布，用 `update` action（或在插件目录执行 `bin/nakama update`）升级。升级方式取决于安装方式：从 GitHub 安装的交给 `herdr plugin update`；link 的发布包会下载新包、按 `SHA256SUMS` 校验后原地替换；源码检出不会被改动，只提示你 `git pull` 后重新构建。升级后执行 `herdr server reload-config`。
 
-升级插件后，之前创建的编组可以继续对话。如果新版本修改了共享协议，对旧编组执行初始化、添加或替换成员会被拒绝，需要重新建组。旧编组成员重读规则（`rules`，含 `rules --section`）同样会被拒绝，并被提示停止写入；Worker 原生压缩后要重读规则，进行中的任务可能在恢复时停住。这类升级前先让运行中的编组收束。若只想让运行中的编组用上二进制里的修复，可只替换 `bin/nakama`，保留原来的 `prompts/`。
+用 0.0.16 新建的编组会保存共享协议和三个角色模板，升级后继续使用原规则。更早的编组遇到协议漂移时，可从建组时的可信版本恢复：`nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh`。恢复后，在受影响的成员 pane 重读原来的 `rules` 即可。
 
 ## 更多
 

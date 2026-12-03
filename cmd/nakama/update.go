@@ -290,7 +290,7 @@ func (a *app) cmdUpdate(args []string) error {
 	}
 	// 失败出口也要提示：协议可能已经换入，重跑时新旧摘要相同，就不会再提示了。
 	if newProto, _ := a.protocolSha(); newProto != oldProto {
-		a.outf("%s", L("共享协议有变化：升级前创建的编组在 init / add / swap 时会被拒绝，需要重建。\n"))
+		a.outf("%s", L("共享协议有变化：已有规则快照的编组会继续使用原规则。旧组若提示漂移，请按提示运行 restore-rules。\n"))
 	}
 	if err != nil {
 		return a.fail(L("升级失败：%v"), err)

@@ -23,7 +23,6 @@ type app struct {
 	stop           atomic.Bool   // 收到信号后置位
 	poll           time.Duration // 轮询间隔；测试置 0
 	in             *bufio.Reader // pick 的交互输入
-	createOnly     bool          // 内部：picker 只新建，锚点已有任何组都拒绝
 	beforeUnlock   func()        // 测试钩子：pick 在释放锁前调用
 
 	// 测试钩子（nil 时无作用）：rebind 在对应检查点调用，用于注入漂移、中断与 Bridge 竞争。
@@ -78,7 +77,8 @@ func pluginRoot() string {
 const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Advisor）
 
 用法：
-  nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+  ` + projectUsage + `
+  nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
   nakama init --team <id> [--pane P] [--cwd C]
   nakama status [--team <id>]
   nakama rebind --team <id> [--preflight | --discard-pending]
@@ -92,6 +92,7 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
   nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）
   nakama rules --team <id> [--from <成员键>] [--section <章节>]              # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节
+  ` + restoreRulesUsage + `
   nakama down --team <id> [--yes]                                            # 解散编组（状态归档，不关闭 pane）
   nakama resolve --team <id> --delivered | --not-delivered                   # 人工核对后处理结果不明的投递
   nakama version [--check]                                                   # 显示版本；--check 同时查询最新发布
@@ -107,8 +108,10 @@ func (a *app) dispatch(args []string) error {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
+	case "project":
+		return a.cmdProject(args)
 	case "up":
-		return a.cmdUp(args)
+		return a.cmdUp(args, nil)
 	case "init":
 		return a.cmdInit(args)
 	case "status":
@@ -129,6 +132,8 @@ func (a *app) dispatch(args []string) error {
 		return a.cmdClean(args)
 	case "send":
 		return a.cmdSend(args)
+	case "restore-rules":
+		return a.cmdRestoreRules(args)
 	case "rules":
 		return a.cmdRules(args)
 	case "down":

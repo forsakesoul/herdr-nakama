@@ -121,9 +121,14 @@ Copy [config.example.json](config.example.json) to `config.local.json` in that d
 
 - An engine is written as `<launcher>/<model>[:effort]`, or as a shorthand you define in `engine_map`.
 - `projects` gives a repository its team-name prefix and a project context file that every member receives at initialization. To let an Owner or Advisor compact natively at the threshold on its own, authorize that in this context file or in the request; otherwise it only reports the threshold and the manual /compact entry.
+- On first use, Nakama shows the `nakama project init` command to generate context and link repositories. Use `nakama project unlink` to remove a link. [Project context and related repositories](docs/reference.md#project-context-and-related-repositories)
 - `default_profile.auto_init: true` initializes the team right after it is created or a member is added or replaced. It is off by default so that you can check each pane's model and permissions first.
 - The language of the interface and prompts is set by `NAKAMA_LANG=en|zh|ja` and otherwise follows the system locale; set it in the environment that starts Herdr.
 - Launcher details (the `pi` provider, `ccenv`, the Claude model preset) are in the [reference](docs/reference.md).
+
+Project context and cross-repository teams · 49 seconds, Mandarin audio and Chinese captions
+
+https://github.com/user-attachments/assets/17e57c2f-5797-4bd9-993b-0c3ef1a781c2
 
 ## Commands
 
@@ -148,7 +153,7 @@ nakama update [--check] [--yes]
 
 Check what you have and what is available with `herdr plugin action invoke version --plugin forsakesoul.nakama`, and upgrade with the `update` action (or `bin/nakama update` in the plugin directory). How it upgrades depends on how you installed: a GitHub install is handed to `herdr plugin update`; a linked release package is downloaded, checked against `SHA256SUMS` and replaced in place; a source checkout is left alone and you are told to `git pull` and rebuild. Run `herdr server reload-config` afterwards.
 
-Teams created before an upgrade keep working as conversations. If the new version changes the shared protocol, initializing those teams or adding and replacing their members is refused; create a new team instead. Their members' `rules` re-reads (including `rules --section`) are refused as well and tell the member to stop writing; Workers re-read the rules after a native compaction, so a running task can stall on resume. Wind down running teams before such an upgrade. If you only need a fix in the binary for running teams, replace `bin/nakama` alone and keep the existing `prompts/`.
+Teams created with 0.0.16 keep their shared protocol and role templates across upgrades. An older team reporting drift can recover from the trusted templates used at creation. Run `nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en` with the team's original language, then reread `rules` in each affected member pane.
 
 ## More
 

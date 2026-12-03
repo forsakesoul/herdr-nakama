@@ -47,7 +47,7 @@ Maintainers: to release, change `version` in `herdr-plugin.toml` in a PR. After 
 Config directory: `$HERDR_PLUGIN_CONFIG_DIR` (injected by Herdr), otherwise `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`.
 Copy [config.example.json](../config.example.json) to `config.local.json` in that directory. Set role defaults, model aliases, provider and local paths there. If `config.local.json` is missing, Nakama reads the existing `config.json`.
 
-- **Language**: CLI output and agent prompts follow `NAKAMA_LANG=en|zh|ja`, otherwise `LC_ALL` / `LC_MESSAGES` / `LANG` (`zh*`, `ja*`), otherwise English. The variable is read by the plugin process, so set it in the environment Herdr is started from. Use the same language for `up` and `init`: prompts differ per language, so switching in between is refused as a protocol hash drift.
+- **Language**: CLI output and agent prompts follow `NAKAMA_LANG=en|zh|ja`, otherwise `LC_ALL` / `LC_MESSAGES` / `LANG` (`zh*`, `ja*`), otherwise English. The variable is read by the plugin process, so set it in the environment Herdr is started from. New teams keep the template language chosen by `up`. Legacy teams without a snapshot still require the original language.
 - Precedence: CLI > `default_profile` > built-in neutral defaults (missing config is an error; no personal provider is built in).
 - **`compact_pct`**: `default_profile.compact_pct` sets the consolidation threshold per role (a percentage of the effective window, an integer from 1 to 90), e.g. `{"owner": 20, "advisor": 30, "worker": 40}`; roles left out use the defaults, which are those three numbers. The Owner and Advisor defaults come from measured data of one 9-hour #160 team, trading cost against compaction frequency (about once an hour and once every half hour). `status` reads the config every time, so a change takes effect on `OVER` at once without recreating the team; the Worker's native threshold is injected at start, so a change applies to Workers started afterwards. `fallback` (default 50) is the native auto-compaction backstop injected when the Owner and Advisors start: normally they consolidate through long-task at a safe stop point using the thresholds above, and if they miss it (for example during a long direct conversation with the user, without looking at the reading) the engine compacts on its own at this percentage. It must be greater than `owner` and `advisor`, and also applies only to roles started afterwards. An invalid value (not an object, an unknown key, outside 1–90, not an integer, `fallback` not greater than `owner`/`advisor`) makes `up` fail; `status` falls back to the defaults. JSON has no comments; to record why a value was chosen, add a key the plugin does not read, such as `"_compact_pct_note": "…"`.
 - **`auto_init`**: with `default_profile.auto_init: true`, `up` (for a newly created team) and `add` / `swap` run `init` right after the launch succeeds, releasing their locks first. It is off by default: the two-step flow exists so that you can check each pane's model and permissions before any prompt is sent. A half-built team resumed with `up` is not initialized automatically.
@@ -57,8 +57,27 @@ Copy [config.example.json](../config.example.json) to `config.local.json` in tha
 - **`ccenv` launcher**: sources an env file in the pane (e.g. setting `ANTHROPIC_BASE_URL` to point at your own gateway), then starts `cc --model <model>`; `model` is required and effort is not accepted. `default_profile.cc_env_file` must point to a regular readable file on this machine; it is checked before `up` (`-f` and `-r`, content is never read or printed), and directories are rejected. If sourcing fails (including a non-zero `return`), the non-zero status is kept and `cc` is not started. The path appears in the **command text of the corresponding panes** (a path is not a secret); the env file's **content** is never put into commands / state / prompts / logs.
 - **Named `ccenv` environments**: `ccenv.<name>/<model>` loads a private env file from `default_profile.cc_env_files.<name>`. A missing entry fails before any pane is created.
 - **`agy` launcher**: `agy/<model>` starts the Google Antigravity CLI. `model` is required. nakama does not pass `--effort`; choose the level through the model id (list them with `agy models`), and the form `agy/<model>:<effort>` is rejected. Like cc and pi it starts in the pane with `pane run` and is renamed and bound at init (so a Worker can carry environment variables), with `--dangerously-skip-permissions`; the status bar showing `auto` is normal. A first start in a new directory shows a trust dialog: Herdr reports `blocked`, and startup evidence waits within the wait budget for you to confirm it in the pane.
-- The `projects` table only **references** context file paths and never copies their content; `init` stops if a file is missing or unreadable.
-- Before `init`, the current sha256 of `protocol.md` and the context file must equal the recorded values; on drift it refuses (asking you to `up` a new team) and never rewrites the hash.
+- A relative `context_file` resolves against its Git worktree root, or the team directory outside Git.
+- Teams in unregistered projects retain the original protocol and source-file digest checks at initialization and on rule rereads.
+
+### Project context and related repositories
+
+In the entry repository, pass `.` for a single repository or include the paths of its peers. In a regular shell, first select the same configuration directory as Herdr. If `nakama` is outside your PATH, use the executable path printed in the first-use hint.
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+The command prints the absolute path of each editable `projects/<id>/context.md` and the shared `projects/relations.json`. The ID uses the local Git common directory. Linked worktrees share a context and independent clones register separately. Registering again preserves edits and existing links and updates the supplied worktree paths. Any existing `projects.<repo>.context_file` is also included.
+
+In an unregistered Git repository, the picker and `up` show the setup command. You can exit to register first or continue creating the team. By default only the entry repository is included. For cross-repository work, confirm the listed peers in the picker or use `nakama up --related` to include directly linked repositories. The entry repository uses the current worktree and each peer uses its registered worktree.
+
+In a role pane, run `nakama rules --team <id>` to see worktrees, sources and contents. For registered projects, team creation writes the selected contexts to a team-specific file (0600) under `project-contexts/` in the state directory. It is retained with the team record. Editing or deleting global context files or registering peers again affects future teams. Separate references to worktree `AGENTS.md` files still follow repository rules.
+
+For repositories already listed in `projects`, register the pair once with `nakama project init . ../portal`. Their existing `context_file` entries are included. Use `nakama project unlink . ../portal` to remove that link. If the peer was deleted, use the worktree path printed at registration. Unlinking removes both directions of this one link and preserves edited context files and other links.
+
+`--related` selects the scope at team creation. Existing teams keep their snapshot. If the index is damaged, single-repository mode reports the problem and still loads the entry repository’s local context. Cross-repository mode rejects affected links. If the entire `relations.json` is unreadable as JSON, move the damaged file aside and restore a backup or register the desired links again. A link grants no write, commit, push or deployment permissions.
 
 ### Everyday Claude teams
 
@@ -70,12 +89,22 @@ This optional preset is selected by entering `claude` for a role. Check the actu
 
 Follow the [shared protocol's Claude rules](../prompts/en/protocol.md) for failure verification, model escalation and adjustment authorization. Instances on a team keep their frozen engines; when adjustment is needed, hand off at a safe stop and replace that role instance (see "Changing roles mid-task"), or create a team in a new pane under that protocol.
 
-Changing shared protocol content changes `protocol_version` for that language. This version changes `protocol.md`, so teams created before it are refused at init / add / swap and must be recreated; their `rules` and `rules --section` re-reads are refused too (the member is told to stop writing), and Workers re-read rules after a native compaction, so wind down running teams first, or replace only `bin/nakama` and keep the old `prompts/` when running teams just need the binary change. If an old team's hash does not match at initialization, create a new team rather than rewriting state to bypass the check. Existing role contexts are not refreshed automatically.
+### Upgrades and rule recovery
+
+New teams freeze `protocol.md`, `owner.md`, `worker.md` and `advisor.md` in `rule-snapshots/<team-id>.json` in the state directory. Initialization, `rules`, `rules --section` and membership changes use that verified snapshot. Later teams pick up the upgraded templates.
+
+For a legacy team, use the original language directory from a trusted checkout or backup. Use the same plugin state directory as the team (the error prints the command prefix). Nakama checks the full recorded protocol SHA-256 before binding the four files to the specified team. Legacy records lack role hashes, so the source of all four files matters. If the team already has a snapshot, the whole bundle must match. The command can be rerun. Each affected member can then repeat its original `rules` command.
+
+```sh
+nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en
+```
 
 ## Usage
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <member-key|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <member-key>]...
@@ -86,6 +115,7 @@ nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <member key>]
 nakama send --team <id> --resend <req> [--to <member key>] [--from <member key>]
 nakama rules --team <id> [--from <member key>] [--section <key>[,<key>]]
+nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -98,7 +128,7 @@ nakama update [--check] [--yes]
 - Every Herdr call goes through `HERDR_BIN_PATH` (default `herdr`) with argv passed per argument — no eval, no shell concatenation.
 - `split` always passes `--pane/--cwd/--no-focus` explicitly.
 - If a role stops at an authorization/trust dialog after launch, `up` waits for you to approve it in that pane; each role's capture has a single wait limit `NAKAMA_START_WAIT_SECONDS` (default 600 s), and no input is sent while waiting.
-- The `init` anchor may be any role pane of a team: when a role pane is focused, the team is found by pane, and the caller is first verified to still be that team's role instance (read-only, refused before any prompt/rename). If multiple teams match, it errors and requires `--team`. `up` still decides existing teams by the anchor pane only; `pick` opens the team's management menu from the anchor or any role pane.
+- The `init` anchor may be any role pane of a team: when a role pane is focused, the team is found by pane, and the caller is first verified to still be that team's role instance (read-only, refused before any prompt/rename). If multiple teams match, it errors and requires `--team`. `up` still decides existing teams by the anchor pane only; `pick` opens the team's management menu from the anchor or any role pane. An existing member pane cannot serve as the anchor for a new team.
 
 ## Changing roles mid-task
 
@@ -110,7 +140,7 @@ After a team is initialized you can add, remove or replace Workers / Advisors, i
 - **Only idle roles are notified**: `[TEAM_UPDATE]` goes only to roles whose identity verifies and that are idle/done. A busy or dialog-blocked role keeps a pending flag (`status` shows `team_update=pending`); press `prefix+i` again once it is idle.
 - **Old instances**: a replaced or removed instance is recorded under `retired` in the state. Its pane is not closed or renamed and receives no further input from the plugin. Before replacing a Worker, make sure the old one has stopped writing, then deal with that pane yourself.
 - **Instance numbers are never reused**: new instances are `W2`, `A2`…, named `<prefix>_execute2`, `<prefix>_advisor2`…; the first instance keeps the original name.
-- **Preconditions**: the team is `initialized`, has no unconfirmed side effect and no unfinished rebind, and the hashes of `protocol.md` and the context file are unchanged. A team created before a protocol change cannot be changed; create a new team.
+- **Preconditions**: the team is `initialized`, has no unconfirmed side effect and no unfinished rebind, and the hashes of `protocol.md` and the context file are unchanged.
 - **Recovery**: if a change fails midway the team stays at `phase=changing` and `init` refuses; check, then rerun the same command or `up` to finish it.
 
 ## Task directory and cleanup
@@ -208,14 +238,14 @@ Before execution and before commit the whole team is re-verified: stable-team co
 **Racing with Bridge.** Herdr's rename has no compare-and-swap semantics, so Bridge auto-naming between read and rename cannot be ruled out mathematically.
 On detected drift it stops and keeps the plan; the plugin does not chase or modify Bridge. Success does not mean the name never changes; later `init` / `prompt` still apply strict checks.
 
-**State compatibility.** Nakama reads older schemas 1–4 and writes `schema_version: 5` on the next save. Schema 2 added `rebind_pending` and `rebinds`, schema 3 added `task_dir`, `retired` and the per-role `team_update_pending`, and schema 4 introduced member keys such as `O1` and `W1`. On load, Nakama expands the previous implicit Claude and Sol defaults into explicit engine settings so a resumed launch keeps its intended parameters. Older binaries reject schema 5. Before downgrading, finish any pending plan and handle the upgraded state files separately.
+**State compatibility.** New teams for registered projects reference their snapshot through the schema 5 `context.file`, so a CLI supporting schema 5 can still read the shared state directory. Registering projects and creating other teams do not migrate existing teams. Schemas 1–4 retain their original upgrade to 5 on save. Schema 6 teams created by the preview keep their format and original source-file digest checks.
 
 **Never automatic.** `init` and `up` never rebind; when `init` detects a "candidate with only terminal, name or session changes" it only hints that `an explicit rebind --team <id> may be needed`,
 without marking stale or writing state. `status` is read-only, observes by recorded pane, prints `binding=bound|candidate|unverified`, and distinguishes the lifecycle `status` from whether the binding is valid. `bound` also requires the current task name to equal the recorded role name; a foreign or empty name gives at most `unverified`. `candidate` is only a candidate (same pane and kind, terminal, name or session changed; a runtime session drift counts as a candidate too) and does not guarantee `rebind` passes preflight — check with `--preflight` first.
 
 ## Protocol source
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` are the single source of truth for the shared protocol and role prompts and are read at runtime; `protocol_version` is the sha256 of the selected language's `protocol.md`. The Chinese text is the original; English and Japanese are translations that must keep the same `<!-- … -->` markers (checked by tests). Downstream projects reusing these templates should sync from this directory and verify the source version themselves. Authorization for manual Skills is written in the project context file or the request; the protocol itself ships no Skill allowlist.
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` are the single source of truth for the shared protocol and role prompts and are captured when a team is created; `protocol_version` is the sha256 of the selected language's `protocol.md`. The Chinese text is the original; English and Japanese are translations that must keep the same `<!-- … -->` markers (checked by tests). Downstream projects reusing these templates should sync from this directory and verify the source version themselves. Authorization for manual Skills is written in the project context file or the request; the protocol itself ships no Skill allowlist.
 
 In `protocol.md`, the lines between `<!-- role:owner,worker -->` and `<!-- /role -->` are sent only to the listed roles; everything else goes to every role. `protocol_version` remains the sha256 of the whole file. Lines between `<!-- section:<key> -->` and `<!-- /section -->` are on-demand sections: a default `rules` re-read omits them, `rules --section <key>` prints only the listed sections, and the init prompt includes them in full. Section markers are never printed.
 

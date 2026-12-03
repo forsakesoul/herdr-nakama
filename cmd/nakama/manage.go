@@ -286,6 +286,19 @@ func (a *app) cmdDrop(args []string) error {
 	if err != nil {
 		return err
 	}
+	// 停用成员前先核对留任成员会收到的规则，避免提交变更后才发现无法投递。
+	var roles []string
+	for _, member := range t.members() {
+		if member != key && t.role(member).Inited {
+			roles = append(roles, kindOf(member))
+		}
+	}
+	if len(roles) > 0 {
+		if _, err := a.rulesFor(t, roles...); err != nil {
+			return a.fail("%v", err)
+		}
+	}
+
 	old := t.role(key)
 	a.warnf(L("旧 %s（%s，pane %s）已停用但未关闭：请确认它已停止写入后自行处理该 pane。"), key, old.Name, old.Pane)
 	t.retire(key, "drop")

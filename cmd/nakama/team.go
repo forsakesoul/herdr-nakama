@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,13 @@ func (a *app) detectProject(cfg *config, cwd string) (project, error) {
 		repo = baseName(cwd)
 	}
 	p, _ := cfg.project(repo)
+	if p.contextFile != "" && !filepath.IsAbs(p.contextFile) {
+		_, root, err := gitProject(cwd)
+		if err != nil {
+			root = realPath(cwd)
+		}
+		p.contextFile = filepath.Join(root, p.contextFile)
+	}
 	if p.short != "" && !prefixValid(p.short) {
 		return p, a.fail(L("项目短名非法（须 ^[a-z][a-z0-9]{0,7}$）：%s"), p.short)
 	}
@@ -305,7 +313,8 @@ func (a *app) hint(raw string) string {
 }
 
 // ---- up ----
-func (a *app) cmdUp(args []string) error {
+func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
+	var related bool
 	var cliOwner, cliWorker, cliAdvisor, cliWorkers, cliAdvisors, cliPane, cliCwd string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -313,8 +322,10 @@ func (a *app) cmdUp(args []string) error {
 			"--workers": &cliWorkers, "--advisors": &cliAdvisors, "--pane": &cliPane, "--cwd": &cliCwd}[arg]
 		switch {
 		case arg == "-h" || arg == "--help":
-			a.outf("%s", L("用法：nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]\n"))
+			a.outf("%s", L("用法：nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]\n"))
 			return nil
+		case arg == "--related":
+			related = true
 		case dst == nil:
 			return a.fail(L("未知参数：%s"), arg)
 		case i+1 >= len(args):
@@ -334,20 +345,39 @@ func (a *app) cmdUp(args []string) error {
 	if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 		return err
 	}
+	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
+
+	reuse := func(existing string) error {
+		if pickedScope != nil {
+			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
+		}
+		if related {
+			a.outf("%s", L("--related 仅在新建编组时生效；已有组沿用建组时的范围。\n"))
+		}
+		return a.upExisting(existing)
+	}
+	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
+		return reuse(existing)
+	}
 	proj, err := a.detectProject(cfg, a.anchor.CWD)
 	if err != nil {
 		return err
 	}
-	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
-
-	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.createOnly {
-			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
+	scope := pickedScope
+	if scope == nil {
+		found, err := lookupProject(a.anchor.CWD)
+		if err != nil {
+			return a.fail("%v", err)
 		}
-		return a.upExisting(existing)
+		scope = &found
+		fmt.Fprint(a.stderr, scope.hint())
+	}
+	projectText, err := scope.contextText(a, cfg, proj, related)
+	if err != nil {
+		return err
 	}
 	// 声明了上下文文件却读不到：在任何 split/run 之前拒绝，不留下注定 init 失败的半成品组。
-	if proj.contextFile != "" && !readableFile(proj.contextFile) {
+	if projectText == nil && proj.contextFile != "" && !readableFile(proj.contextFile) {
 		return a.fail(L("声明的上下文文件不可读：%s；停止（未创建任何 pane）。"), proj.contextFile)
 	}
 	// 锁序统一 anchor → team：新建组也必须在发布可发现状态前持有 team 锁。
@@ -355,12 +385,12 @@ func (a *app) cmdUp(args []string) error {
 		return err
 	}
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
-		if a.createOnly {
-			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
-		}
-		return a.upExisting(existing)
+		return reuse(existing)
 	}
 
+	if ids := a.st.findByPane(a.anchor.PaneID); len(ids) > 0 {
+		return a.fail(L("该 pane 是编组 %s 的成员。请在空闲 pane 新建编组。"), strings.Join(ids, ", "))
+	}
 	ownerEng, err := cfg.pickEngine("owner", cliOwner)
 	if err != nil {
 		return a.fail("%v", err)
@@ -427,14 +457,14 @@ func (a *app) cmdUp(args []string) error {
 		return err
 	}
 
-	protoSha, err := a.protocolSha()
+	files, err := readRuleFiles(filepath.Dir(a.protocolPath()), ruleNames...)
 	if err != nil {
-		return a.fail(L("无法读取 protocol.md：%v"), err)
+		return a.fail("%v", err)
 	}
 	t := &Team{
-		SchemaVersion: schemaVersion, TeamID: prefix, Prefix: prefix,
+		TeamID: prefix, Prefix: prefix,
 		Anchor: Anchor{PaneID: a.anchor.PaneID, WorkspaceID: a.anchor.WorkspaceID, TabID: a.anchor.TabID, CWD: a.anchor.CWD},
-		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: protoSha, Phase: "starting",
+		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: files.protocolSHA(), RulesSHA256: files.digest(), Phase: "starting",
 	}
 	t.addRole(ownerKey, &Role{Name: roleName(prefix, "owner", 1), Engine: ownerEng, Instance: 1})
 	for i := 1; i <= nWorkers; i++ {
@@ -443,14 +473,29 @@ func (a *app) cmdUp(args []string) error {
 	for i := 1; i <= nAdvisors; i++ {
 		t.addRole(memberKey("advisor", i), &Role{Name: roleName(prefix, "advisor", i), Engine: advisorEng, Instance: i})
 	}
-	if proj.contextFile != "" {
+	if projectText != nil {
+		t.Context, err = a.st.projectSnapshot(prefix, projectText, proj.trigger)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+	} else if proj.contextFile != "" {
 		ctxSha := ""
 		if readableFile(proj.contextFile) {
 			ctxSha, _ = sha256File(proj.contextFile)
 		}
 		t.Context = &Context{File: proj.contextFile, Trigger: proj.trigger, Sha256: ctxSha}
 	}
+	if err := a.st.saveRules(prefix, files); err != nil {
+		if projectText != nil {
+			os.Remove(t.Context.File)
+		}
+		return a.fail("%v", err)
+	}
 	if err := a.save(t); err != nil {
+		os.Remove(a.st.ruleFile(prefix))
+		if projectText != nil {
+			os.Remove(t.Context.File)
+		}
 		return err
 	}
 	if err := a.captureAnchorIdentity(t); err != nil {
@@ -657,28 +702,20 @@ func (a *app) ensureRole(t *Team, key string) error {
 // ---- 版本核对（init 前）：protocol 与 context 的 sha256 必须等于记录值；不自动改 hash ----
 func (a *app) checkVersions(t *Team) error { return a.checkVersionsFor(t, false) }
 
-// rules 路径给出专用漂移文案（已安装插件与编组记录的规则不一致）；其余调用点文案不变。
+// rules 失败时提醒当前成员停写，保留具体原因与恢复命令。
 func (a *app) checkVersionsFor(t *Team, rules bool) error {
-	drift := func(format string, v ...any) error {
+	drift := func(err error) error {
 		if rules {
-			return a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户；用户需重建编组或恢复上下文文件。"))
+			return a.fail(L("编组的规则与已安装插件或上下文文件不一致或不可读：本会话应停止写入并报告用户。%v"), err)
 		}
-		return a.fail(format, v...)
+		return a.fail("%v", err)
 	}
-	cur, err := a.protocolSha()
-	if err != nil {
-		return a.fail(L("无法读取 protocol.md：%v"), err)
+	if _, err := a.rulesFor(t); err != nil {
+		return drift(err)
 	}
-	if cur != t.ProtocolVersion {
-		return drift(L("protocol.md 已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.ProtocolVersion, cur)
-	}
-	if t.Context != nil && t.Context.File != "" {
-		if !readableFile(t.Context.File) {
-			return drift(L("声明的上下文文件不可读：%s；停止初始化。"), t.Context.File)
-		}
-		cur, _ = sha256File(t.Context.File)
-		if cur != t.Context.Sha256 {
-			return drift(L("上下文文件已变化（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), t.Context.Sha256, cur)
+	for _, ctx := range t.contextFiles() {
+		if _, err := ctx.verifiedBody(); err != nil {
+			return drift(err)
 		}
 	}
 	return nil

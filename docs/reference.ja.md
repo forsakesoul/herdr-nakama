@@ -47,7 +47,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 設定ディレクトリ：`$HERDR_PLUGIN_CONFIG_DIR`（Herdr が注入）、なければ `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`。
 [config.example.json](../config.example.json) をこのディレクトリの `config.local.json` にコピーし、ロールの既定値、モデルの別名、provider、ローカルパスを設定します。`config.local.json` がなければ、同じディレクトリの既存の `config.json` を読み込みます。
 
-- **言語**：CLI の出力とエージェントのプロンプトは `NAKAMA_LANG=en|zh|ja` で選び、未設定なら `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`）の順に参照し、それ以外は英語です。この変数はプラグインのプロセスが読むため、Herdr を起動する環境で設定してください。`up` と `init` では同じ言語を使ってください。言語ごとにプロンプトが異なるため、途中で切り替えると protocol ハッシュのずれとして拒否されます。
+- **言語**：CLI の出力とエージェントのプロンプトは `NAKAMA_LANG=en|zh|ja` で選び、未設定なら `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`）の順に参照し、それ以外は英語です。この変数はプラグインのプロセスが読むため、Herdr を起動する環境で設定してください。新しいチームは `up` 時に選んだ言語のテンプレートを保持します。スナップショットのない旧チームでは元の言語を使用してください。
 - 優先順位：CLI > `default_profile` > 組み込みの中立な既定値（設定がなければエラー。個人の provider は組み込まない）。
 - **`compact_pct`**：`default_profile.compact_pct` でロールごとの整理の閾値（有効ウィンドウに対する割合、1–90 の整数）を設定します。例：`{"owner": 20, "advisor": 30, "worker": 40}`。書かなかったロールは既定値を使い、既定値はこの 3 つの数です。Owner と Advisor の既定値は 9 時間の #160 チームの実測データに基づき、コストと圧縮頻度の折り合い（およそ 1 時間に 1 回と 30 分に 1 回）で決めています。`status` は毎回設定を読むため、変更はチームを作り直さなくても `OVER` の判定にすぐ反映されます。Worker のネイティブ閾値は起動時に設定するので、変更はその後に起動する Worker から有効です。`fallback`（既定 50）は Owner と Advisor の起動時に設定するネイティブ自動圧縮のフォールバック割合です。通常は安全な停止点で上記の閾値に従い long-task で整理し、それが漏れたとき（ユーザーとの長い直接の対話で読み値を見なかった場合など）はエンジンがこの割合で自ら圧縮します。`owner` と `advisor` より大きくする必要があり、これもその後に起動するロールから有効です。不正な値（オブジェクトでない、未知のキー、1–90 の範囲外、整数でない、`fallback` が `owner`/`advisor` 以下）では `up` がエラーになり、`status` は既定値に戻します。JSON にはコメントがないため、値を選んだ理由を残したいときは、本プラグインが読まないキー（例：`"_compact_pct_note": "…"`）を追加してください。
 - **`auto_init`**：`default_profile.auto_init: true` の場合、`up`（新規作成したチーム）と `add` / `swap` は、起動に成功すると自分のロックを先に解放してから続けて `init` を実行します。既定ではオフです。2 段階に分けているのは、prompt を送る前に各 pane のモデルと権限を確認できるようにするためです。`up` で再開した半端なチームは自動では初期化されません。
@@ -57,8 +57,27 @@ herdr plugin action list --plugin forsakesoul.nakama
 - **`ccenv` ランチャー**：pane 内で env ファイルを `source`（例：`ANTHROPIC_BASE_URL` などで自前のゲートウェイを指定）してから `cc --model <model>` を起動します。`model` は必須で effort は受け付けません。`default_profile.cc_env_file` はこのマシン上の通常の読み取り可能なファイルを指す必要があり、`up` の前に検査されます（`-f` かつ `-r`。内容は読まず表示もしない）。ディレクトリは拒否します。source に失敗した場合（非ゼロの `return` を含む）は非ゼロのまま `cc` を起動しません。パスは**該当 pane のコマンド文字列**に現れます（パスは秘密情報ではありません）が、env ファイルの**内容**がコマンド / 状態 / プロンプト / ログに入ることはありません。
 - **名前付き `ccenv` 環境**：`ccenv.<名前>/<model>` は `default_profile.cc_env_files.<名前>` の非公開 env ファイルを読み込みます。設定がない場合は pane 作成前にエラーになります。
 - **`agy` ランチャー**：`agy/<model>`（Google Antigravity CLI）で起動します。`model` は必須です。nakama は `--effort` を渡さず、段階はモデル ID で選びます（`agy models` で確認）。`agy/<model>:<effort>` の形式は拒否されます。cc、pi と同じく `pane run` で pane 内に起動し、初期化時に名前を付けて紐付けます（Worker が環境変数を持てるようにするため）。`--dangerously-skip-permissions` 付きで起動し、ステータスバーに `auto` と表示されるのは正常です。新しいディレクトリで初めて起動すると信頼ダイアログが出て、Herdr は `blocked` と報告します。起動時の確認は待機予算内で、pane 上でユーザーが確認するのを待ちます。
-- `projects` テーブルはコンテキストファイルのパスを**参照**するだけで、本文はコピーしません。ファイルが存在しない / 読めない場合 `init` は停止します。
-- `init` の前に `protocol.md` とコンテキストファイルの現在の sha256 が記録値と一致することを確認します。ずれていれば拒否し（新しいチームを `up` するよう案内）、ハッシュを自動更新することはありません。
+- 相対パスの `context_file` は対象の Git worktree のルートを基準にします。Git 管理外では編組ディレクトリが基準です。
+- 未登録プロジェクトの編組では、初期化時とルールの再読込時に従来どおりプロトコルと出典ファイルのハッシュを確認します。
+
+### プロジェクトコンテキストと関連リポジトリ
+
+開始リポジトリで、単一の場合は `.` を、複数の場合は関連リポジトリのパスも渡します。通常のシェルでは先に Herdr と同じ設定ディレクトリを指定します。 PATH に `nakama` がない場合は、初回に表示された実行ファイルの絶対パスを使ってください。
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+各リポジトリの編集可能な `projects/<id>/context.md` の絶対パスと、双方向の関連を保存する `projects/relations.json` が表示されます。ID はローカル Git の共通ディレクトリから生成されます。複数の worktree は設定を共有し、別のクローンは個別に登録できます。再登録時には追記内容と既存の関連を保持し、指定した worktree のパスを更新します。既存の `projects.<repo>.context_file` も読み込みます。
+
+未登録の Git リポジトリでは選択画面と `up` に登録コマンドが表示されます。先に終了して登録するか、そのまま編組できます。既定では開始リポジトリだけを読み込みます。複数リポジトリで作業する場合は選択画面で関連先を確認するか、`nakama up --related` で直接関連付けたリポジトリを読み込みます。開始側では現在の worktree、関連先では登録済みの worktree を使います。
+
+ロールの pane で `nakama rules --team <id>` を実行すると、worktree、出典と本文を確認できます。登録済みのプロジェクトでは、編組時に対象の本文を状態ディレクトリの `project-contexts/` にチーム専用ファイル（0600）として保存し、編組記録とともに保持します。グローバル設定の編集・削除や再登録は今後の新規チームに反映されます。別途参照される各 worktree の `AGENTS.md` はリポジトリのルールに従って読みます。
+
+既存の `projects` にあるリポジトリは `nakama project init . ../portal` で一度関連付けると、それぞれの `context_file` も読み込まれます。関連を解除するには `nakama project unlink . ../portal` を実行します。相手側が削除済みでも登録時に表示された worktree のパスを指定できます。この一組の双方向リンクだけが解除され、追記したコンテキストと他のリンクは保持されます。
+
+`--related` は新規編組時の範囲指定です。既存チームは元のスナップショットを使います。索引が破損した場合、単一リポジトリでは原因を表示してローカルのコンテキストを読み込み、複数リポジトリでは不正な関連の読み込みを拒否します。`relations.json` 全体が JSON として読めない場合は元ファイルを退避し、バックアップを復元するか必要な関連を再登録してください。関連付けによって書き込み、コミット、プッシュ、デプロイの権限は付与されません。
 
 ### Claude の日常編組
 
@@ -70,12 +89,22 @@ herdr plugin action list --plugin forsakesoul.nakama
 
 失敗時の検証、モデル昇格と調整の承認は[共有プロトコルの Claude ルール](../prompts/ja/protocol.md)に従います。在籍インスタンスのエンジンは固定したままとし、調整が必要なら安全な停止点で引き継いでそのロールのインスタンスを交代させるか（「途中でのロールの追加・削除・交代」参照）、プロトコルに従って新しい pane に編組を作成します。
 
-共有プロトコルの内容を変えると、その言語の `protocol_version` が変わります。このバージョンは `protocol.md` を変更したため、それ以前に作成された編組は init / add / swap で拒否されます。作り直してください。そのメンバーの `rules` と `rules --section` による再読み込みも拒否され、書き込みを止めるよう指示されます。Worker はネイティブ圧縮の後にルールを読み直すため、実行中の編組を先に収束させてからアップグレードしてください。実行中の編組にバイナリの変更だけが必要なときは、`bin/nakama` だけを置き換え、既存の `prompts/` は残します。旧編組の初期化時に hash が一致しなければ、新しい編組を作成し、状態を書き換えて回避しません。既存ロールのコンテキストは自動更新されません。
+### アップグレードとルールの復元
+
+新しいチームは `protocol.md`、`owner.md`、`worker.md`、`advisor.md` を状態ディレクトリの `rule-snapshots/<team-id>.json` に保存します。初期化、`rules`、`rules --section`、メンバー変更はそのチームの検証済みスナップショットを使用します。更新後に作成するチームは新しいテンプレートを使用します。
+
+旧チームを復元するには、編組時の信頼できるチェックアウトまたはバックアップから 4 ファイルがそろった元の言語ディレクトリを指定してください。元のチームと同じ状態ディレクトリで以下のコマンドを実行します（エラーに接頭辞が表示されます）。元のプロトコルの SHA-256 を検証し、指定チームにだけ保存します。旧記録にはロール別のハッシュがないため、4 ファイルすべての出所を確認してください。既存の完全なスナップショットでは全体のハッシュも照合します。再実行でき、復元後に各メンバーの pane で元の `rules` を再読できます。
+
+```sh
+nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/ja
+```
 
 ## 使い方
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <メンバーキー|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <メンバーキー>]...
@@ -86,6 +115,7 @@ nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <メンバーキー> --title <タイトル> --file <本文ファイル> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <メンバーキー>]
 nakama send --team <id> --resend <req> [--to <メンバーキー>] [--from <メンバーキー>]
 nakama rules --team <id> [--from <メンバーキー>] [--section <章>[,<章>]]
+nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -98,7 +128,7 @@ nakama update [--check] [--yes]
 - すべての Herdr 呼び出しは `HERDR_BIN_PATH`（既定 `herdr`）を経由し、argv は引数ごとに渡します。eval やシェル文字列の連結はしません。
 - `split` は常に `--pane/--cwd/--no-focus` を明示します。
 - 起動後にロールが認可 / 信頼ダイアログで止まった場合、`up` はその pane で認可されるのを待ちます。各ロールの 1 回の取得には待機上限 `NAKAMA_START_WAIT_SECONDS`（既定 600 秒）が 1 つだけあり、待機中は入力を送りません。
-- `init` のアンカーはチームの任意のロール pane で構いません。ロール pane にフォーカスがある場合は pane から所属チームを探し、呼び出し元がまだそのチームの該当ロールインスタンスであることを先に検証します（読み取り専用。prompt/rename の前に拒否）。複数のチームに一致した場合はエラーとなり `--team` の指定が必要です。`up` は引き続きアンカー pane のみで既存チームを判定します。`pick` はアンカーでもロール pane でもそのチームの管理メニューを開きます。
+- `init` のアンカーはチームの任意のロール pane で構いません。ロール pane にフォーカスがある場合は pane から所属チームを探し、呼び出し元がまだそのチームの該当ロールインスタンスであることを先に検証します（読み取り専用。prompt/rename の前に拒否）。複数のチームに一致した場合はエラーとなり `--team` の指定が必要です。`up` は引き続きアンカー pane のみで既存チームを判定します。`pick` はアンカーでもロール pane でもそのチームの管理メニューを開きます。 既存メンバーの pane を新しい編組のアンカーにはできません。
 
 ## 途中でのロールの追加・削除・交代
 
@@ -110,7 +140,7 @@ nakama update [--check] [--yes]
 - **アイドルのロールにだけ通知**：`[TEAM_UPDATE]` は識別の検証に通り、idle/done のロールにだけ送ります。作業中やダイアログで止まっているロールには未通知の印が残り（`status` に `team_update=pending` と表示）、アイドルになってからもう一度 `prefix+i` を押します。
 - **旧インスタンス**：交代または削除されたインスタンスは状態の `retired` に記録されます。その pane は閉じず、名前も変えず、プラグインからの入力も送りません。Worker を交代させる前に旧 Worker が書き込みを止めたことを確認し、その pane はご自身で処理してください。
 - **インスタンス番号は再利用しません**：新しいインスタンスは `W2`、`A2`…、名前は `<prefix>_execute2`、`<prefix>_advisor2`… です。最初のインスタンスは元の名前のままです。
-- **前提条件**：チームが `initialized` で、未確認の副作用や未完了の rebind がなく、`protocol.md` とコンテキストファイルの hash が変わっていないこと。プロトコル変更前に作成したチームは変更できないため、新しいチームを作成してください。
+- **前提条件**：チームが `initialized` で、未確認の副作用や未完了の rebind がなく、`protocol.md` とコンテキストファイルの hash が変わっていないこと。
 - **中断からの復旧**：変更が途中で失敗するとチームは `phase=changing` のままになり、`init` は拒否します。確認のうえ、同じコマンドまたは `up` を再実行して完了させます。
 
 ## タスクディレクトリと削除
@@ -208,14 +238,14 @@ CLI では Herdr サーバーの名前空間を証明できません。アンカ
 **Bridge との競合。** Herdr の rename には compare-and-swap の意味論がないため、読み取りと改名の間に Bridge が自動命名する可能性を数学的に排除できません。
 ずれを検出したら停止して計画を保持します。プラグインは Bridge を追いかけたり変更したりしません。成功しても名前が永久に変わらないとは限らず、その後の `init` / `prompt` は引き続き厳格なルールで検査します。
 
-**状態の互換性。** Nakama は旧 schema 1〜4 を読み込み、次回の保存時に `schema_version: 5` を書き込みます。schema 2 で `rebind_pending` と `rebinds`、schema 3 で `task_dir`、`retired`、ロールごとの `team_update_pending`、schema 4 で `O1` や `W1` などのメンバーキーを導入しました。旧状態の読み込み時は、当時の暗黙の Claude と Sol の既定値を明示して、再開後も元の起動パラメータを使います。旧バイナリは schema 5 を拒否します。ダウングレード前に保留中の計画を完了し、更新済みの状態ファイルは個別に扱ってください。
+**状態の互換性。** 登録済みプロジェクトの新しい編組は schema 5 の `context.file` で専用スナップショットを参照します。schema 5 対応 CLI も同じ状態ディレクトリを読み込めます。プロジェクト登録や新規編組で既存チームの状態が移行されることはありません。schema 1〜4 は従来どおり保存時に 5 へ更新されます。プレビュー版で作成した schema 6 のチームは既存の形式と出典ハッシュの確認を維持します。
 
 **自動では行われないこと。** `init` と `up` は再バインドを行いません。`init` は「terminal、名前または session だけが変わった候補」を検出すると `明示的な rebind --team <id> が必要な可能性` を案内するだけで、
 stale にせず状態も書き込みません。`status` は読み取り専用で、記録された pane に基づいて観測し、`binding=bound|candidate|unverified` を出力して、ライフサイクルの `status` とバインドの有効性を区別します。`bound` は現在のタスク名が記録されたロール名と一致することも要求し、他者の名前や空の場合は最大でも `unverified` です。`candidate` は候補（同じ pane と kind で terminal、名前または session が変化。実行中の session 漂移も候補です）にすぎず、`rebind` がプリフライトを通過する保証はないため、まず `--preflight` で確認してください。
 
 ## プロトコルの出典
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` は共有プロトコルとロール本文の唯一の正本で、実行時に直接読み込まれます。`protocol_version` は選択した言語の `protocol.md` の sha256 です。中国語が原文で、英語と日本語は翻訳です。同じ `<!-- … -->` マーカーを保つ必要があります（テストで検査）。下流でこれらのテンプレートを再利用する場合は、このディレクトリから同期し、出典バージョンを各自で検証してください。手動 Skill の許可はプロジェクトのコンテキストファイルまたは依頼内容に記述し、プロトコル自体は Skill の許可リストを持ちません。
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` は共有プロトコルとロール本文の唯一の正本で、編組時にチームのスナップショットに保存されます。`protocol_version` は選択した言語の `protocol.md` の sha256 です。中国語が原文で、英語と日本語は翻訳です。同じ `<!-- … -->` マーカーを保つ必要があります（テストで検査）。下流でこれらのテンプレートを再利用する場合は、このディレクトリから同期し、出典バージョンを各自で検証してください。手動 Skill の許可はプロジェクトのコンテキストファイルまたは依頼内容に記述し、プロトコル自体は Skill の許可リストを持ちません。
 
 `protocol.md` では、`<!-- role:owner,worker -->` と `<!-- /role -->` の間の行は列挙されたロールにだけ送られ、それ以外はすべてのロールに送られます。`protocol_version` はこれまでどおりファイル全体の sha256 です。`<!-- section:<key> -->` と `<!-- /section -->` の間はオンデマンドの章です。既定の `rules` では出力されず、`rules --section <key>` で指定した章だけを出力します。初期化プロンプトは全文を含みます。章の標記行は出力されません。
 

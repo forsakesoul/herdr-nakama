@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,8 +10,7 @@ import (
 )
 
 // 提示词组装：编组映射 + 项目上下文（若有）+ protocol.md + 角色模板（含团队规则块）。
-// prompts/*.md 保持原文，protocol_version 是其 sha256，所以运行时读取而不 embed。
-// prompts/<lang>/ 按当前语言选模板；up 与 init 须用同一语言，否则 protocol hash 不同会被当作漂移拒绝。
+// 新组冻结所选语言的四份模板；没有快照的旧组仍检查安装目录的协议摘要。
 func (a *app) promptPath(name string) string {
 	return filepath.Join(a.root, "prompts", lang(), name+".md")
 }
@@ -223,11 +223,11 @@ func (a *app) teamUpdatePrompt(t *Team, key string) (string, error) {
 	if t.hasAdvisor() {
 		variant = "advisor"
 	}
-	tpl, err := os.ReadFile(a.promptPath(kindOf(key)))
+	files, err := a.rulesFor(t, kindOf(key))
 	if err != nil {
 		return "", a.fail(L("无法读取角色模板 %s：%v"), key, err)
 	}
-	return fmt.Sprintf("[TEAM_UPDATE] team_rev=%d\n%s\n%s%s%s", t.TeamRev, t.mapping(), a.mappingExtras(t), selfLine(t, key), teamRule(string(tpl), variant)) +
+	return fmt.Sprintf("[TEAM_UPDATE] team_rev=%d\n%s\n%s%s%s", t.TeamRev, t.mapping(), a.mappingExtras(t), selfLine(t, key), teamRule(files[kindOf(key)], variant)) +
 		L("这是编组控制消息：以本条为准更新编组映射与分工，不回 ACK，不改变当前交接版本、冻结范围和授权。Owner 向新实例派单前，先核对被替换的旧执行者已停止写入。"), nil
 }
 
@@ -241,6 +241,22 @@ func (a *app) rulesPrompt(t *Team, key string) (string, error) {
 	return a.buildPrompt(t, key, false)
 }
 
+// 交付给角色的字节必须与建组时冻结的摘要相符，包含预检后源文件被替换的情况。
+func (ctx Context) verifiedBody() ([]byte, error) {
+	if !readableFile(ctx.File) {
+		return nil, fmt.Errorf(L("声明的上下文文件不可读：%s；停止初始化。"), ctx.File)
+	}
+	body, err := os.ReadFile(ctx.File)
+	if err != nil {
+		return nil, err
+	}
+	actual := fmt.Sprintf("%x", sha256.Sum256(body))
+	if actual != ctx.Sha256 {
+		return nil, fmt.Errorf(L("上下文文件已变化：%s（记录 %s，当前 %s）；请重新 up 新组或人工确认，不自动改 hash。"), ctx.File, ctx.Sha256, actual)
+	}
+	return body, nil
+}
+
 func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 	variant := "none"
 	if t.hasAdvisor() {
@@ -248,27 +264,25 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(t.mapping() + "\n" + a.mappingExtras(t) + selfLine(t, key) + "\n")
-	if t.Context != nil && t.Context.File != "" {
-		body, err := os.ReadFile(t.Context.File)
-		if err != nil {
-			return "", a.fail(L("声明的上下文文件不可读：%s；停止初始化。"), t.Context.File)
+	for _, ctx := range t.contextFiles() {
+		if ctx.Worktree != "" {
+			fmt.Fprintf(&b, L("项目工作树：%s\n"), ctx.Worktree)
 		}
-		fmt.Fprintf(&b, L("项目上下文（来源：%s）：\n%s\n"), t.Context.File, body)
-	}
-	proto, err := os.ReadFile(a.protocolPath())
-	if err != nil {
-		return "", a.fail(L("无法读取 protocol.md：%v"), err)
+		body, err := ctx.verifiedBody()
+		if err != nil {
+			return "", a.fail("%v", err)
+		}
+		fmt.Fprintf(&b, L("项目上下文（来源：%s）：\n%s\n"), ctx.File, body)
 	}
 	kind := kindOf(key)
-	b.WriteString(renderProtocol(string(proto), kind, protoView{full: initial}))
-	b.WriteString("\n\n")
-
-	incMid := initial && kind != "owner" && t.owner().Inited
-	tpl, err := os.ReadFile(a.promptPath(kind))
+	files, err := a.rulesFor(t, kind)
 	if err != nil {
-		return "", a.fail(L("无法读取角色模板 %s：%v"), key, err)
+		return "", a.fail("%v", err)
 	}
-	role := renderRole(string(tpl), variant, incMid, initial)
+	b.WriteString(renderProtocol(files["protocol"], kind, protoView{full: initial}))
+	b.WriteString("\n\n")
+	incMid := initial && kind != "owner" && t.owner().Inited
+	role := renderRole(files[kind], variant, incMid, initial)
 	b.WriteString(role)
 	return strings.TrimRight(b.String(), "\n"), nil
 }
@@ -303,7 +317,7 @@ func (a *app) cmdRules(args []string) error {
 		return err
 	}
 	if len(v["--section"]) > 0 {
-		return a.sectionRules(from, v["--section"])
+		return a.sectionRules(t, from, v["--section"])
 	}
 	prompt, err := a.rulesPrompt(t, from)
 	if err != nil {
@@ -315,12 +329,13 @@ func (a *app) cmdRules(args []string) error {
 
 // rules --section：只输出所列按需章节的正文，不含映射、上下文与角色模板。未知 key 整体拒绝且 stdout 为空；
 // 本角色没有内容的 key 以提示说明并仍以 0 退出。
-func (a *app) sectionRules(from string, values []string) error {
-	proto, err := os.ReadFile(a.protocolPath())
+func (a *app) sectionRules(t *Team, from string, values []string) error {
+	files, err := a.rulesFor(t)
 	if err != nil {
 		return a.fail(L("无法读取 protocol.md：%v"), err)
 	}
-	known := protocolSections(string(proto))
+	proto := files["protocol"]
+	known := protocolSections(proto)
 	var keys []string
 	seen := map[string]bool{}
 	var bad []string
@@ -344,7 +359,7 @@ func (a *app) sectionRules(from string, values []string) error {
 	kind := kindOf(from)
 	var out strings.Builder
 	for _, k := range keys {
-		text := strings.TrimRight(renderProtocol(string(proto), kind, protoView{keys: map[string]bool{k: true}}), "\n")
+		text := strings.TrimRight(renderProtocol(proto, kind, protoView{keys: map[string]bool{k: true}}), "\n")
 		if strings.TrimSpace(text) == "" {
 			fmt.Fprintf(a.stderr, "%s\n", fmt.Sprintf(L("本角色无该章节内容：%s"), k))
 			continue

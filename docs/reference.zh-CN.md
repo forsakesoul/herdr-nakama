@@ -47,7 +47,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 配置目录：`$HERDR_PLUGIN_CONFIG_DIR`（Herdr 注入），否则 `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`。
 将 [config.example.json](../config.example.json) 复制到该目录下的 `config.local.json`，在本地填写角色默认值、模型别名、provider 和路径。缺少 `config.local.json` 时，Nakama 会读取同目录下已有的 `config.json`。
 
-- **语言**：CLI 输出与 agent 提示词按 `NAKAMA_LANG=en|zh|ja` 选择，未设置时依次看 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`），否则为英文。该变量由插件进程读取，需设置在启动 Herdr 的环境里。`up` 与 `init` 须使用同一语言：各语言提示词不同，中途切换会被当作 protocol hash 漂移而拒绝。
+- **语言**：CLI 输出与 agent 提示词按 `NAKAMA_LANG=en|zh|ja` 选择，未设置时依次看 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`），否则为英文。该变量由插件进程读取，需设置在启动 Herdr 的环境里。新组保存 `up` 时所选语言的模板。还没有快照的旧组仍需使用原语言。
 - 参数优先级：CLI > `default_profile` > 内置中立默认（缺配置则报错，不内置个人 provider）。
 - **`compact_pct`**：`default_profile.compact_pct` 按角色设置整理阈值（占有效窗口的百分比，1–90 的整数），如 `{"owner": 20, "advisor": 30, "worker": 40}`；未写的角色用缺省值，缺省即这三个数。Owner、Advisor 的缺省值按一次 9 小时 #160 编组的实测数据，取成本与压缩频率的折中（约每小时、每半小时压缩一次）。`status` 每次读取配置，改了立即作用于 `OVER` 判定，不必重新建组；Worker 的原生阈值在启动时注入，改了要对新启动的 Worker 才生效。`fallback`（缺省 50）是 Owner、Advisor 启动时注入的原生自动压缩兜底比例：平时由它们在安全停点经 long-task 按上面的阈值整理，漏了整理（如长时间与用户直接对话、没去看读数）时由引擎在该比例自行压缩；须大于 `owner` 与 `advisor`，同样只对新启动的角色生效。不合法的值（非对象、未知键、超出 1–90、非整数、`fallback` 不大于 `owner`/`advisor`）会让 `up` 直接报错；`status` 遇到时回落缺省值。JSON 不支持注释，需要记下取值原因时可加一个本插件不读取的键，例如 `"_compact_pct_note": "…"`。
 - **`auto_init`**：`default_profile.auto_init: true` 时，`up`（新建编组）与 `add` / `swap` 在启动成功后先释放自己的锁，再接着执行 `init`。默认关闭：分两步是为了让你在任何 prompt 发出前先核对各 pane 的模型和权限。用 `up` 恢复的半组不会自动初始化。
@@ -57,8 +57,27 @@ herdr plugin action list --plugin forsakesoul.nakama
 - **`ccenv` 启动器**：先在 pane 里 `source` 一个 env 文件（例如设置 `ANTHROPIC_BASE_URL` 等指向自建网关），再启动 `cc --model <model>`；`model` 必填、不接受 effort。`default_profile.cc_env_file` 指向本机普通可读文件；`up` 前校验（`-f` 且 `-r`，不读内容、不打印值），目录路径即拒绝。source 失败（含 `return` 非零）时保留非零、不启动 `cc`。启动时该路径会出现在**对应 panes 的命令文本**里（路径不是密钥），env 文件**内容**绝不会被拼入命令/状态/prompt/日志。
 - **命名的 `ccenv` 环境**：`ccenv.<名称>/<model>` 从 `default_profile.cc_env_files.<名称>` 加载独立的私有 env 文件。缺少该配置会在创建 pane 前报错。
 - **`agy` 启动器**：`agy/<model>`，即 Google Antigravity CLI。`model` 必填。nakama 不传 `--effort`，档位通过模型 id 选择（用 `agy models` 查看）；`agy/<model>:<effort>` 写法会被拒绝。与 cc、pi 一样用 `pane run` 在 pane 中启动、初始化时再改名绑定（这样 Worker 才能带上环境变量），带 `--dangerously-skip-permissions`，状态栏显示 `auto` 属正常。首次在新目录启动会弹信任对话框，Herdr 报 `blocked`，启动取证在等待预算内等用户在 pane 中确认。
-- `projects` 表只**引用**上下文文件路径，不复制正文；文件缺失/不可读时 `init` 停止。
-- `init` 前核对 `protocol.md` 与上下文文件的当前 sha256 等于记录值；漂移则拒绝（提示重新 `up` 新组），不自动改 hash。
+- 直接配置的相对 `context_file` 以所属 Git 工作树根目录为基准，非 Git 目录以建组目录为基准。
+- 未登记项目的编组沿用原有校验：`init` 和 `rules` 检查源文件与协议摘要。
+
+### 项目上下文与跨仓关联
+
+在入口仓执行以下命令。单仓只传 `.`，跨仓再加其他仓库路径。普通终端先指定与 Herdr 相同的配置目录。 若 PATH 中找不到 `nakama`，可直接使用首次提示中的可执行文件绝对路径。
+
+```sh
+export HERDR_PLUGIN_CONFIG_DIR="$(herdr plugin config-dir forsakesoul.nakama)"
+nakama project init . ../portal
+```
+
+命令输出各仓可编辑的 `projects/<标识>/context.md` 的绝对路径和双向关联表 `projects/relations.json`。标识来自本地 Git 公共目录，同一仓库的 worktree 共享约束，独立克隆分别登记。再次登记保留人工补充的正文和已有关系，并更新所传仓库的工作树路径。既有的 `projects.<仓名>.context_file` 也会加载。
+
+首次在尚未登记的 Git 仓库建组时，选择界面和 `up` 会显示生成命令，可以先退出登记，也可直接建组。默认只加载入口仓。跨仓任务在选择界面确认列出的关联仓，或用 `nakama up --related` 加载直接关联的仓库。入口仓使用当前 worktree，关联仓使用登记的 worktree。
+
+在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。已登记的项目在建组时将选定的上下文写入状态目录 `project-contexts/` 下的组专属文件（0600），随编组记录保留。修改或删除全局上下文、重新登记仓库，只影响之后新建的组。各目标工作树内另外引用的 `AGENTS.md` 仍按项目规则读取。
+
+已有 `projects` 配置的仓库可一次执行 `nakama project init . ../portal` 登记关联，原有 `context_file` 会一并加载。要解除这两个仓库的关联，运行 `nakama project unlink . ../portal`。对端已经删除时可用登记时显示的工作树路径。该命令只移除这一对仓库的双向关联，保留各自手写的上下文和其他关联。
+
+`--related` 只在新建编组时选择范围；已有组继续使用原快照。索引损坏时，单仓模式会提示原因并读取本仓已有的上下文，跨仓模式会拒绝加载有问题的关系。若整个 `relations.json` 已无法解析，先将损坏文件移到其他路径保留，再从备份恢复或按需要重新登记。关联仓库不授予写入、提交、推送或部署权限。
 
 ### Claude 日常编组
 
@@ -70,12 +89,22 @@ herdr plugin action list --plugin forsakesoul.nakama
 
 失败验证、模型升级及调整授权遵循[共享协议中的 Claude 规则](../prompts/zh/protocol.md)。在册实例的引擎保持冻结；需要调整时，在安全停点交接后替换该角色实例（见「中途增减与替换角色」），或按协议在新 pane 建组。
 
-共享协议内容变更会改变对应语言的 `protocol_version`；本版本修改了 `protocol.md`，升级前创建的组在 init / add / swap 时会被拒绝，需重建；其成员的 `rules` 与 `rules --section` 重读也会被拒绝并被提示停止写入，而 Worker 原生压缩后要重读规则，所以先让运行中的编组收束再升级；运行中的编组只需要二进制里的改动时，可只替换 `bin/nakama`，保留原 `prompts/`。旧组初始化时若 hash 不匹配，需新建组，不能改写状态绕过。已有角色上下文不会自动刷新。
+### 升级与规则恢复
+
+新组将 `protocol.md`、`owner.md`、`worker.md`、`advisor.md` 保存到状态目录的 `rule-snapshots/<team-id>.json`。初始化、`rules`、`rules --section` 和成员变更都读取本组校验过的快照。升级后的模板用于之后创建的组。
+
+旧组遇到协议漂移时，找到建组时的可信源码或安装备份，选取含上述四个文件的原语言目录。使用与原组一致的插件状态目录执行下方命令（报错会打印实际命令前缀）。Nakama 核对原协议的完整 SHA-256，只为指定组保存快照。旧记录没有角色模板摘要，四个文件都须来自可信的原版本。已有完整快照的组还须匹配整包摘要。命令可重复执行，恢复后各成员重读原来的 `rules` 即可。
+
+```sh
+nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh
+```
 
 ## 用法
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+nakama project init [REPO ...]
+nakama project unlink REPO PEER
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
 nakama init --team <id>
 nakama status [--team <id>]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <成员键|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <成员键>]...
@@ -86,6 +115,7 @@ nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]
 nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]
 nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]
+nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
@@ -98,7 +128,7 @@ nakama update [--check] [--yes]
 - 所有 Herdr 调用走 `HERDR_BIN_PATH`（缺省 `herdr`），argv 逐参数，不 eval、不拼 shell。
 - `split` 一律显式 `--pane/--cwd/--no-focus`。
 - 角色启动后若停在授权/信任对话框，`up` 会等待你在该 pane 完成授权；每个角色的一次取证只有一个等待上限 `NAKAMA_START_WAIT_SECONDS`（缺省 600 秒），等待期间不发送任何输入。
-- `init` 的锚点可以是任一编组角色 pane：焦点在角色 pane 时按 pane 找所属编组，并先核验调用者仍是该组的对应角色实例（只读，任何 prompt/rename 前拒绝）；同时命中多个编组时报错，须用 `--team` 指定。`up` 仍只按锚点 pane 判断已有编组；`pick` 在锚点或角色 pane 上都会进入该编组的管理菜单。
+- `init` 的锚点可以是任一编组角色 pane：焦点在角色 pane 时按 pane 找所属编组，并先核验调用者仍是该组的对应角色实例（只读，任何 prompt/rename 前拒绝）；同时命中多个编组时报错，须用 `--team` 指定。`up` 仍只按锚点 pane 判断已有编组；`pick` 在锚点或角色 pane 上都会进入该编组的管理菜单。 已有成员 pane 不能作为新组的锚点。
 
 ## 中途增减与替换角色
 
@@ -110,7 +140,7 @@ nakama update [--check] [--yes]
 - **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。
 - **旧实例**：被替换或移除的实例记入状态的 `retired`，其 pane 不关闭、不改名、不再收到插件输入。替换 Worker 前请确认旧 Worker 已停止写入，之后自行处理该 pane。
 - **实例号不复用**：新实例为 `W2`、`A2`…，任务名为 `<prefix>_execute2`、`<prefix>_advisor2`…；首个实例沿用原名。
-- **前置条件**：编组处于 `initialized`、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。升级插件后协议已变化的旧组不能变更，需新建组。
+- **前置条件**：编组处于 `initialized`、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
 - **中断恢复**：变更中途失败时编组停在 `phase=changing`，`init` 会拒绝；核对后重跑同一命令或 `up` 补齐。
 
 ## 任务目录与清理
@@ -208,14 +238,14 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 **与 Bridge 的竞争。** Herdr 的 rename 没有比较并交换语义，读取与改名之间无法从数学上排除 Bridge 的自动命名。
 检测到漂移时停止，计划保留；插件不追逐、不修改 Bridge。成功不代表名称永久不变，之后的 `init` / `prompt` 仍按严格规则检查。
 
-**状态兼容。** Nakama 可读旧 schema 1–4，下次保存时写为 `schema_version: 5`。schema 2 新增 `rebind_pending` 和 `rebinds`，schema 3 新增 `task_dir`、`retired` 和角色的 `team_update_pending`，schema 4 引入 `O1`、`W1` 等成员键。读取旧状态时，Nakama 会把当时隐含的 Claude 和 Sol 默认值展开为显式引擎配置，恢复启动时沿用原参数。旧二进制拒绝 schema 5。降级前先完成未结计划，并单独处理已升级的状态文件。
+**状态兼容。** 已登记项目的新组在 schema 5 的 `context.file` 中引用自己的快照，使用 schema 5 的 CLI 可以继续读取同一状态目录。已有编组不会因登记项目或创建其他组而迁移；原有 schema 1–4 沿用保存时升级到 5 的行为。曾运行本功能预览版的 schema 6 编组仍按原路径和摘要校验，并保留其格式。
 
 **不会自动发生。** `init` 与 `up` 不执行重绑；`init` 在检测到“仅 terminal、名称或 session 变化的候选”时只提示 `可能需要显式 rebind --team <id>`，
 不标 stale、不写状态。`status` 只读，按记录 pane 观测，输出 `binding=bound|candidate|unverified`，并区分生命周期 `status` 与绑定是否有效。`bound` 还要求当前任务名等于记录的角色名；名称为他人名或为空时至多 `unverified`。`candidate` 只是候选（同 pane 与 kind，terminal、名称或 session 已变；运行期 session 漂移也属于候选），不保证 `rebind` 能通过预检，需先 `--preflight` 核对。
 
 ## 协议来源
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，运行时直接读取；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，建组时保存到本组快照；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
 
 `protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。`<!-- section:<key> -->` 与 `<!-- /section -->` 之间的是按需章节：`rules` 默认输出不含它们，`rules --section <key>` 只输出所列章节，初始化 prompt 仍含全文；章节标记行从不输出。
 
