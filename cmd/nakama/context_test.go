@@ -69,8 +69,11 @@ func TestEngineWindowAndString(t *testing.T) {
 	eq(t, engineWindow("cc", "claude-fable-5-2"), 0, "未实测的型号窗口未知")
 
 	eq(t, ctxReading{used: 400_000, window: 1_000_000}.String("worker"), "ctx=400k/1M(40%) OVER", "Worker 到 40% 标 OVER")
-	eq(t, ctxReading{used: 190_000, window: 1_000_000}.String("owner"), "ctx=190k/1M(19%)", "Owner 未到缺省 20%")
-	eq(t, ctxReading{used: 200_000, window: 1_000_000}.String("owner"), "ctx=200k/1M(20%) OVER", "Owner 到 20%")
+	eq(t, ctxReading{used: 340_000, window: 1_000_000}.String("owner"), "ctx=340k/1M(34%)", "Owner 未到缺省 35%")
+	eq(t, ctxReading{used: 350_000, window: 1_000_000}.String("owner"), "ctx=350k/1M(35%) OVER", "Owner 到 35%")
+	eq(t, ctxReading{used: 120_000, window: 258_400}.String(thresholdKey("worker", "codex/gpt-6-luna:max")), "ctx=120k/258k(46%)", "Codex Worker 按 worker_codex 60%")
+	eq(t, ctxReading{used: 120_000, window: 258_400}.String(thresholdKey("worker", "cc/haiku")), "ctx=120k/258k(46%) OVER", "其他 Worker 仍按 40%")
+	eq(t, thresholdKey("advisor", "codex/gpt-6.2-sol:high"), "advisor", "只有 Worker 按引擎区分")
 	eq(t, ctxReading{used: 290_000, window: 1_000_000}.String("advisor"), "ctx=290k/1M(29%)", "Advisor 未到缺省 30%")
 	eq(t, ctxReading{used: 300_000, window: 1_000_000}.String("advisor"), "ctx=300k/1M(30%) OVER", "Advisor 到 30%")
 	eq(t, ctxReading{used: 136_000, window: 258_400}.String("advisor"), "ctx=136k/258k(52%) OVER", "codex 窗口")

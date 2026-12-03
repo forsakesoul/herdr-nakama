@@ -71,7 +71,7 @@ func TestScenarioThreeRolesWithWorkerCompaction(t *testing.T) {
 	appendLines(rollout, `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":130000,"total_tokens":136000},"model_context_window":475000}}}`)
 	st := e.mustRun("status", "--team", id)
 	has(t, roleLine(st, "O1"), "ctx=150k/1M(15%)", "Owner 读数")
-	hasNot(t, roleLine(st, "O1"), "OVER", "Owner 未到缺省 20%")
+	hasNot(t, roleLine(st, "O1"), "OVER", "Owner 未到缺省 35%")
 	has(t, roleLine(st, "W1"), "ctx=420k/1M(42%) OVER", "Worker 超过 40%")
 	has(t, roleLine(st, "A1"), "ctx=136k/475k(28%)", "Advisor 读数取 codex 自报窗口")
 

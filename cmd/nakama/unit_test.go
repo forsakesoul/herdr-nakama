@@ -311,4 +311,15 @@ func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-9-unknown:high" }, "projects": {} }`)
 	e.mustRun("up")
 	eq(t, e.str("roles", "A1", "native_compact_pct"), "<nil>", "未注入时不记录")
+
+	// Codex Worker 按 worker_codex 注入：luna 258.4k × 60%。
+	e = newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "codex/gpt-6-luna:max", "advisor": "none" }, "projects": {} }`)
+	e.mustRun("up")
+	var all []string
+	for _, a := range e.argvs() {
+		all = append(all, strings.Join(a, " "))
+	}
+	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=155040", "Codex Worker 按 worker_codex 60% 注入")
+	eq(t, e.str("roles", "W1", "native_compact_pct"), "60", "Codex Worker 记录 60%")
 }

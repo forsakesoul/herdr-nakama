@@ -17,10 +17,11 @@ import (
 // 压缩边界之后尚无新 usage 时报 unknown，避免沿用压缩前的高读数再次触发整理。
 
 // 角色触发整理的比例（占窗口）缺省值，可用 default_profile.compact_pct 覆盖。Worker 由引擎原生自动压缩执行，
-// Owner/Advisor 经 long-task。Owner、Advisor 按 #160 的实测数据取成本与压缩频率的折中（约每小时、每半小时一次）。
+// Owner/Advisor 经 long-task。Owner 原为 20%，#44 实测 Claude Owner 很少在 20% 触发、多由 50% 兜底压缩，改为 35%。
+// worker_codex：Codex 压缩后基线约占窗口 15%（Claude 约 2%），40% 下 Codex Worker 每 5–8 分钟压缩一次（#44），单独取 60%。
 // fallback 是 Owner/Advisor 的原生自动压缩兜底：long-task 依赖模型在安全停点自查读数，漏查时（如长时间与用户直接对话）
 // 由引擎在该比例自行压缩，避免一路涨到窗口上限。
-var defaultCompactPct = map[string]int{"worker": 40, "owner": 20, "advisor": 30, "fallback": 50}
+var defaultCompactPct = map[string]int{"worker": 40, "worker_codex": 60, "owner": 35, "advisor": 30, "fallback": 50}
 
 // 取配置中的比例：每次读取，改配置立即作用于 status 的 OVER 判定，不必重新建组；Worker 的原生阈值在启动时注入。
 // 配置不可读或不合法时回落缺省值（up 会先校验并拒绝不合法的配置）。
@@ -31,6 +32,14 @@ func compactThreshold(kind string) int {
 		}
 	}
 	return defaultCompactPct[kind]
+}
+
+// 角色在 compact_pct 中对应的键：只有 Codex Worker 单独取 worker_codex。
+func thresholdKey(kind, engineRaw string) string {
+	if g, _ := parseEngine(engineRaw); kind == "worker" && g.launcher == "codex" {
+		return "worker_codex"
+	}
+	return kind
 }
 
 type ctxReading struct {

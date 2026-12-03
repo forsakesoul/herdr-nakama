@@ -230,7 +230,7 @@ func startWait() time.Duration {
 // 返回实际注入的原生自动压缩比例（0 表示未注入）。
 func (a *app) launch(raw, name, pane, kind string) (int, error) {
 	eng, _ := parseEngine(raw)
-	pct := launchCompactPct(kind)
+	pct := launchCompactPct(thresholdKey(kind, raw))
 	if !eng.needsRename() {
 		return eng.injectedPct(pct), a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
@@ -1089,7 +1089,7 @@ func (a *app) statusTeam(t *Team) {
 			upd = " team_update=pending"
 		}
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
-		over := reading.over(kind) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
+		over := reading.over(thresholdKey(kind, r.Engine)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		ctx, ac := reading.format(over), autoCompactState(r, kind)
 		if kind == "worker" && reading.nativeCompactions >= 2 {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)

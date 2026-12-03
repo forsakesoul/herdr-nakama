@@ -74,7 +74,7 @@ func (c *config) compactPct() (map[string]int, error) {
 	for k, v := range obj {
 		n, isNum := v.(float64)
 		if _, known := defaultCompactPct[k]; !known || !isNum || n != float64(int(n)) || n < 1 || n > 90 {
-			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、advisor、fallback，值为 1–90 的整数"), k)
+			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、worker_codex、advisor、fallback，值为 1–90 的整数"), k)
 		}
 		m[k] = int(n)
 	}
