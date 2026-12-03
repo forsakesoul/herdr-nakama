@@ -1,0 +1,31 @@
+name: Local Herdr acceptance
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    steps:
+      - name: Check local acceptance declaration for the reviewed commit
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+          body = re.sub(r"<!--.*?-->", "", pr["body"] or "", flags=re.S)
+          sha = pr["head"]["sha"]
+          if not re.search(rf"^Herdr acceptance SHA: {sha}\s*$", body, re.M):
+              raise SystemExit("Record the tested PR HEAD after running the local Herdr cases.")
+          for engine in ("Claude Code", "Codex", "Pi", "agy", "Qoder"):
+              row = rf"^\|[ \t]*{engine} / [^|\r\n]+\|[ \t]*PASS [^|\r\n]+\|[ \t]*PASS [^|\r\n]+\|[ \t]*$"
+              if not re.search(row, body, re.M):
+                  raise SystemExit(f"Missing gain and tight PASS evidence for {engine}.")
+          PY

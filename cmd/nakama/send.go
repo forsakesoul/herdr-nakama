@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -259,6 +260,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	// 本次发送的身份基准：空 session 首次补全后固定下来，之后的观测都与它比较。
 	base := *r.Identity
+	if m.Target != nil {
+		if filled, ok := fillSession(base, *m.Target); ok {
+			base = filled
+		}
+	}
 	check := func() (string, string) {
 		obj, msg := a.verifyIdentity(t, m.To, &base, false)
 		if filled, ok := fillSession(base, obj.ident()); ok {
@@ -269,6 +275,9 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		// 冻结目标的 session 为空（codex/agy 首条 prompt 前）时，把首次观察到的值记入台账；之后的补投据此比对。
 		if m.Target != nil && m.Target.Session == "" && base.Session != "" {
 			m.Target.Session = base.Session
+		}
+		if msg == "" {
+			msg = a.nativeInputVeto(obj, base)
 		}
 		return obj.AgentStatus, msg
 	}
@@ -306,6 +315,13 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		mark()
 		return "NOT_SENT", "context_full"
 	}
+	// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
+	hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
+	if kindOf(m.To) == "worker" && m.Fields["status"] == "" && m.Fields["execution_request"] != "" && m.Fields["resumes"] != "" {
+		if files, err := a.rulesFor(t); err == nil && slices.Contains(protocolSections(files["protocol"]), "worker-recovery") {
+			hint += " --section worker-recovery"
+		}
+	}
 	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
 	mark()
 	delivery, note := "NOT_SENT", ""
@@ -323,8 +339,6 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = "ledger"
 			return
 		}
-		// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
-		hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
 		args := []string{"agent", "prompt", r.Name, m.header() + "\nfile=" + m.File + "\n" + hint}
 		if sync {
 			args = append(args, "--wait", "--timeout", "120000")
@@ -509,8 +523,12 @@ func (a *app) cmdSend(args []string) error {
 		fields["reply"], fields["reply_to"] = s, from
 	}
 	if s := first(v["--responds-to"]); s != "" {
-		if tk, inst, _ := strings.Cut(s, "/"); !taskNameRe.MatchString(tk) || !msgIDRe.MatchString(inst) {
+		linkedTask, inst, _ := strings.Cut(s, "/")
+		if !taskNameRe.MatchString(linkedTask) || !msgIDRe.MatchString(inst) {
 			return a.fail(L("--responds-to 须为完整请求号（如 op_x/O1-001）：%s"), s)
+		}
+		if linkedTask != task {
+			return a.fail(L("回报须使用原请求的任务：请设置 --task %s。"), linkedTask)
 		}
 		fields["responds_to"] = s
 	}
@@ -545,6 +563,11 @@ func (a *app) cmdSend(args []string) error {
 	sub, created, err := a.taskSubdir(t, task, true)
 	if err != nil {
 		return err
+	}
+	if control := fields["resume_req"]; control != "" && fields["status"] != "" {
+		if row := lastRow(sub, control); row != nil && (row.Delivery == "NOT_SENT" || row.Delivery == "SYNC") {
+			return a.fail(L("恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。"), control)
+		}
 	}
 	if len(body) > 16384 {
 		a.warnf(L("正文 %d 字节超过 16KB：正文偏长，证据类内容改传路径，结论类内容按本角色输出格式压缩。"), len(body))
@@ -619,17 +642,65 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	return a.finishSend(t, sub, m, m.Via == "" && m.Fields["reply"] == "sync")
 }
 
+// Rows in one ledger can share a timestamp. Use append order to distinguish a
+// fast reply during a successful prompt from one preceding a later retry.
+type ledgerMessage struct {
+	message
+	registered, lastRow, deliveredFrom int
+}
+
+func indexLedger(rows []message) (map[string]ledgerMessage, []string, []ledgerMessage) {
+	last := make(map[string]ledgerMessage)
+	var order []string
+	for i, m := range rows {
+		row := i + 1
+		entry := last[m.Req]
+		if entry.registered == 0 {
+			entry.registered = row
+			order = append(order, m.Req)
+		}
+		if entry.To != m.To {
+			entry.deliveredFrom = 0
+		}
+		// A synchronous answer is already returned to its requester when recorded.
+		// Replaying it later must not move that answer to another recovery cycle.
+		syncAnswer := m.Delivery == "SYNC" && m.Fields["status"] != "" && last[m.Fields["responds_to"]].Fields["reply"] == "sync"
+		if (m.Delivery == "SENT" || syncAnswer) && entry.deliveredFrom == 0 {
+			entry.deliveredFrom = row
+			if entry.To == m.To && entry.Delivery == "UNKNOWN" && entry.Note == "in-flight" {
+				entry.deliveredFrom = entry.lastRow
+			}
+		}
+		entry.message, entry.lastRow = m, row
+		last[m.Req] = entry
+	}
+	// Keep the display in registration order, but apply transitions where the
+	// successful attempt began. Retrying an old report cannot backdate its effect.
+	var delivered []ledgerMessage
+	for i, m := range rows {
+		entry := last[m.Req]
+		if (entry.Delivery == "SENT" && entry.deliveredFrom == i+1) ||
+			(entry.Delivery == "SYNC" && entry.registered == i+1) {
+			delivered = append(delivered, entry)
+		}
+	}
+	return last, order, delivered
+}
+
+func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool {
+	version := report.Fields["handoff"]
+	// Direct legacy DONEs can omit the version. A report consuming a resume must match it.
+	versionOK := version == request.Fields["handoff"] || (allowLegacyDone && version == "" && report.Fields["status"] == "DONE")
+	return report.From == request.To && report.To == request.From &&
+		versionOK &&
+		(report.Delivery == "SENT" || (report.Delivery == "SYNC" && request.Fields["reply"] == "sync"))
+}
+
 // status 的任务视图：按台账推导未答复请求与未送达消息。只读，是给人和压缩后的角色看的线索；
 // 请求是否结清仍由各角色按协议裁决。
 func (a *app) statusTasks(t *Team) {
 	for _, k := range a.listTasks(t) {
-		last, order := map[string]message{}, []string{}
-		for _, e := range readLedger(filepath.Join(t.TaskDir, k.name)) {
-			if _, ok := last[e.Req]; !ok {
-				order = append(order, e.Req)
-			}
-			last[e.Req] = e
-		}
+		last, order, delivered := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
 		if len(order) == 0 {
 			continue
 		}
@@ -637,20 +708,27 @@ func (a *app) statusTasks(t *Team) {
 		var lines []string
 		hints := map[int]string{}
 		for _, req := range order {
-			m := last[req]
+			m := last[req].message
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", m.Delivery, req, m.From, m.To, m.Title))
 				hints[len(lines)-1] = a.resendHint(t, req, m)
 			}
 			// 确证没送出去的请求只列为未送达，不再同时算作等待答复。
-			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" {
+			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || (m.Fields["status"] == "" && m.Fields["resumes"] != "") {
 				continue
 			}
 			state, event, cancel := "WAITING", "", ""
-			for _, other := range order {
-				x := last[other].Fields
-				if d := last[other].Delivery; d == "NOT_SENT" || d == "UNKNOWN" {
-					continue
+			var resume ledgerMessage
+			for _, row := range delivered {
+				other, x := row.Req, row.Fields
+				if x["responds_to"] == req && x["status"] != "" {
+					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
+					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
+					if !row.answers(m, resume.Req == "") || state != "WAITING" ||
+						row.registered < max(last[req].deliveredFrom, resume.deliveredFrom) ||
+						(linked && (resume.Req == "" || x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
+						continue
+					}
 				}
 				switch {
 				case state == "REPLIED" || state == "SUPERSEDED" || state == "CANCELLED":
@@ -658,7 +736,7 @@ func (a *app) statusTasks(t *Team) {
 					state = "SUPERSEDED"
 				case x["cancels"] == req:
 					cancel = other
-				case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE":
+				case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE" && row.answers(last[cancel].message, true):
 					state = "CANCELLED"
 				case x["responds_to"] == req && x["status"] == "DONE":
 					state = "REPLIED"
@@ -666,8 +744,10 @@ func (a *app) statusTasks(t *Team) {
 					state, event = "BLOCKED", other
 				case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
 					state, event = "PAUSED", other
-				case event != "" && x["resumes"] == event:
-					state, event = "WAITING", ""
+				case event != "" && x["status"] == "" && x["resumes"] == event &&
+					row.registered >= last[event].deliveredFrom && row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
+					x["handoff"] == m.Fields["handoff"] && (x["execution_request"] == "" || x["execution_request"] == req):
+					state, event, resume = "WAITING", "", row
 				}
 			}
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {
@@ -816,7 +896,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && a.recipientBusy(r, *m.Target) {
+		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && (m.Note == "codex_active" || a.recipientBusy(r, *m.Target)) {
 			continue // 取锁与提交之间收件人又忙了或进入压缩：仍在期限内就继续等
 		}
 		return a.reportSend(t, m, false)
@@ -846,7 +926,12 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			// 压缩窗口内角色多半是 idle，agent wait 会立即返回，只能轮询锁。
 			sleepFor(2 * a.poll)
 		case o.AgentStatus == "idle" || o.AgentStatus == "done":
-			return ""
+			switch reason := a.nativeInputVeto(o, o.ident()); reason {
+			case "codex_active":
+				sleepFor(min(time.Until(deadline), max(2*a.poll, 100*time.Millisecond)))
+			default:
+				return reason
+			}
 		case o.AgentStatus == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			a.herdr("agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10))

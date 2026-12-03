@@ -262,7 +262,8 @@ func TestAutoResendChecksFrozenIdentityAndLiveness(t *testing.T) {
 	e.rowSet(worker, pane, term, e.str("roles", "W1", "identity", "kind"), "S2")
 	n := len(e.prompts(worker))
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-000", "--wait-idle", "5s"), "identity_changed", "S1→S2 拒绝")
-	eq(t, len(e.prompts(worker)), n, "不提交")
+	e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-000")
+	eq(t, len(e.prompts(worker)), n, "自动与手动补投都保留首次补全的会话")
 	e.rowSet(worker, pane, term, e.str("roles", "W1", "identity", "kind"), "S1")
 
 	// ⑦ 恢复指令 R 关联执行请求 E；取消写 cancels=E、invalidates=R，且取消本身尚未送达：不补发 R。
@@ -449,4 +450,42 @@ func TestProbeLongTask(t *testing.T) {
 	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1}')\n"))
 	t.Setenv("NAKAMA_LONG_TASK_DIR", custom)
 	eq(t, probeLongTask(), 1, "自定义位置的新版优先取最高版本")
+}
+
+func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	target := e.ident("W1")
+	eq(t, target.Session, "", "门内仅有画面可用于识别活动")
+	paneText := filepath.Join(e.root, "pane")
+	writeFile(t, paneText, nil)
+	t.Setenv("FAKE_PANE_TEXT_FILE", paneText)
+	t.Setenv("FAKE_STATUS", "idle")
+	n := e.count("agent", "prompt")
+	readCount := func() string {
+		b, _ := os.ReadFile(paneText + ".reads")
+		return string(b)
+	}
+	var c *exec.Cmd
+	var out *bytes.Buffer
+	reason := withInputGate(target, func() {
+		c, out = e.proc("send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", "test", "--file", e.ctx)
+		deadline := time.Now().Add(6 * time.Second)
+		for readCount() != "2" && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		eq(t, readCount(), "2", "锁外已读取两次空闲画面")
+		writeFile(t, paneText, []byte("• Compacting conversation (1m 2s • esc to interrupt) · 2 background terminals running\r\n"))
+	})
+	eq(t, reason, "", "持有目标输入锁")
+	if c.Wait() == nil {
+		t.Fatal("锁内必须拒绝新活动")
+	}
+	has(t, out.String(), "codex_active", "门内重验")
+	eq(t, e.count("agent", "prompt"), n, "门内零输入")
+	writeFile(t, paneText, nil)
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000", "--wait-idle", "2s"), "delivery=SENT", "空闲后补投")
 }

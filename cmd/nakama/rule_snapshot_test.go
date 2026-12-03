@@ -46,6 +46,8 @@ func TestTeamRuleSnapshotsAcrossUpgrade(t *testing.T) {
 		has(t, e.mustRun("rules", "--team", first, "--from", role, "--section", "replay"), "original replay", "按需章节")
 	}
 	t.Setenv("HERDR_PANE_ID", "")
+	e.mustRun("send", "--team", first, "--from", "O1", "--to", "W1", "--file", e.ctx, "--task", "op", "--title", "resume", "--set", "execution_request=op/O1-000", "--set", "resumes=op/W1-000")
+	hasNot(t, e.lastPrompt(e.str("roles", "W1", "name")), "--section worker-recovery", "旧快照继续用原规则入口")
 	e.mustRun("add", "--team", first, "--role", "worker", "--engine", "cc")
 	e.mustRun("init", "--team", first)
 	has(t, strings.Join(e.prompts(e.str("roles", "W2", "name")), "\n"), "original worker", "新增成员")

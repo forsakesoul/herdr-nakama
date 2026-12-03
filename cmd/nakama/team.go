@@ -973,6 +973,9 @@ func (a *app) initRole(t *Team, rn string) int {
 	if err != nil {
 		return 2
 	}
+	if eng.launcher == "qoder" {
+		prompt = fmt.Sprintf(L("运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial"), a.cliPrefix(), t.TeamID)
+	}
 	if a.interrupted() {
 		return 2
 	}
@@ -1088,6 +1091,9 @@ func (a *app) statusTeam(t *Team) {
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
 		over := reading.over(kind) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		ctx, ac := reading.format(over), autoCompactState(r, kind)
+		if kind == "worker" && reading.nativeCompactions >= 2 {
+			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)
+		}
 		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, compactionMark(r), ac)
 		// 调用方自己的 OVER 另写到 stderr：Owner/Advisor 常用 grep 过滤 stdout，会把本角色行一起滤掉（#42）。
 		if over && kind != "worker" && r.Pane != "" && string(r.Pane) == os.Getenv("HERDR_PANE_ID") {

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 样本行取自本机真实记录的字段结构（内容已删减）。
@@ -247,4 +249,28 @@ func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
 		}
 	}
 	eq(t, warn, "", "Worker 由引擎原生压缩，不提示")
+}
+
+func TestCodexCompactionAndActivityBoundaries(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CODEX_HOME", root)
+	path := filepath.Join(root, "sessions/2026/12/02/rollout-test-session.jsonl")
+	now := time.Now()
+	event := func(kind, sub string) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":{"type":%q}}`, now.UTC().Format(time.RFC3339Nano), kind, sub)
+	}
+	compaction := event("compacted", "")
+	tool := event("response_item", "function_call_output")
+	for _, end := range []string{"task_complete", "turn_aborted", "task_started"} {
+		b := lines(compaction, compaction, tool)
+		eq(t, parseCodexCtx(b).nativeCompactions, 2, "当前轮的原生压缩")
+		b = append(b, lines(event("event_msg", end))...)
+		writeFile(t, path, b)
+		eq(t, parseCodexCtx(b).nativeCompactions, 0, "跨轮清零")
+		eq(t, codexTranscriptVeto("session", now) == "codex_active", end == "task_started", "最近的生命周期事件优先")
+		eq(t, codexTranscriptVeto("another-session", now), "", "其他会话隔离")
+	}
+	writeFile(t, filepath.Join(root, "sessions/2026/12/03/rollout-other-session.jsonl"), nil)
+	eq(t, codexTranscriptVeto("session", now), "transcript_unreadable", "重复会话文件不能确认空闲")
+
 }

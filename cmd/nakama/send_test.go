@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -791,4 +793,298 @@ func TestSendReadbackUTF8AndLargeBody(t *testing.T) {
 	big := filepath.Join(e.root, "big.md")
 	os.WriteFile(big, append([]byte("x"), make([]byte, 1<<20)...), 0o644)
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_u", "--to", "W1", "--title", "派单：大文件", "--file", big), "正文 1048577 字节超过 64KB 上限", "报告实际大小")
+}
+
+func TestCodexNativeActivityVetoesIdle(t *testing.T) {
+	for _, sample := range []string{"Working", "Compacting", "Checking runner source", "no-spinner", "tool", "no-session"} {
+		t.Run(sample, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("codex")
+			t.Setenv("CODEX_HOME", e.root)
+			if sample != "no-session" {
+				t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+			}
+			e.mustRun("up")
+			id := e.teamID()
+			e.mustRun("init", "--team", id)
+			target := e.ident("W1")
+			eq(t, target.Session == "", sample == "no-session", "fixture session binding")
+			rollout := filepath.Join(e.root, "sessions/2026/12/02", "rollout-test-"+target.Session+".jsonl")
+			event := func(at time.Time) []byte {
+				return []byte(fmt.Sprintf("{\"timestamp\":%q,\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\"}}\n", at.UTC().Format(time.RFC3339Nano)))
+			}
+			if sample == "tool" {
+				writeFile(t, rollout, event(time.Now().Add(-25*time.Second)))
+			} else if sample == "no-spinner" {
+				t.Setenv("FAKE_PANE_TEXT", "• Previous response\n  quoted text\n\n`go test` flaky (5s • esc to interrupt)\n\n› ")
+			} else if sample == "no-session" {
+				t.Setenv("FAKE_PANE_TEXT", "  Thinking (2m 22s • esc to interrupt) · 1 background terminal running · /ps to view\r\n"+strings.Repeat("draft line\r\n", 15))
+			} else {
+				t.Setenv("FAKE_PANE_TEXT", "• "+sample+" (17h 22m • esc to interrupt)\n\n› ")
+			}
+			t.Setenv("FAKE_STATUS", "done")
+			targetName := e.str("roles", "W1", "name")
+			n := len(e.prompts(targetName))
+			args := []string{"send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", "执行", "--file", e.ctx}
+			before := len(e.argvs())
+			ok, out := e.run(args...)
+			if ok || !strings.Contains(out, "NOT_SENT") || n != len(e.prompts(targetName)) {
+				t.Fatalf("false idle: success=%v prompts=%d delivery=%s", ok, len(e.prompts(targetName))-n, out)
+			}
+			req := "op/O1-000"
+			if sample == "no-session" {
+				// 真 Herdr 的 --raw 保留 ANSI；限制行数会裁掉多行输入上方的状态行。
+				want := []string{"pane", "read", target.PaneID, "--source", "visible", "--format", "text"}
+				eq(t, slices.ContainsFunc(e.argvs()[before:], func(argv []string) bool {
+					return slices.Equal(argv, want)
+				}), true, "读取完整可见纯文本")
+				has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", req), "codex_active", "人工补投重验画面")
+				eq(t, len(e.prompts(targetName)), n, "人工补投零输入")
+			}
+			retry := []string{"send", "--team", id, "--from", "O1", "--resend", req, "--wait-idle", "1s"}
+			has(t, e.mustFail(retry...), "timeout", "后台不投递")
+			eq(t, lastRow(filepath.Join(e.str("task_dir"), "op"), req).Delivery, "NOT_SENT", "台账保留未投递")
+			eq(t, len(e.prompts(targetName)), n, "后台零输入")
+			t.Setenv("FAKE_PANE_TEXT", "previous output mentions Working and Compacting\n│ Thinking (2s • esc to interrupt)\n› Checking runner source (2s • esc to interrupt)")
+			if sample == "tool" {
+				writeFile(t, rollout, event(time.Now().Add(-time.Hour)))
+			}
+			has(t, e.mustRun(retry...), "delivery=SENT", "稳定空闲")
+			e.mustRun(retry...)
+			eq(t, len(e.prompts(targetName)), n+1, "一次投递")
+		})
+	}
+}
+
+func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	t.Setenv("CODEX_HOME", e.root)
+	t.Setenv("NAKAMA_FAKE_SESSION_ON_PROMPT", "1")
+	e.mustRun("up", "--advisor", "cc")
+	id, body := e.teamID(), e.ctx
+	e.mustRun("init", "--team", id)
+	send := func(from, to string, flags ...string) {
+		t.Helper()
+		e.mustRun(append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", body, "--title", "test"}, flags...)...)
+	}
+	view := func() string { return e.mustRun("status", "--team", id) }
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
+	send("O1", "W1", "--reply", "async")
+	has(t, e.mustFail("send", "--team", id, "--from", "W1", "--to", "O1", "--task", id,
+		"--file", body, "--title", "test", "--responds-to", req, "--status", "BLOCKED"), "--task op", "回报不能落到其他任务")
+	send("W1", "O1", "--responds-to", req, "--status", "BLOCKED")
+	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+stop)
+	has(t, e.lastPrompt(e.str("roles", "W1", "name")), "--section worker-recovery", "恢复控制给出本组冻结的短规则入口")
+	// 静默 Worker 的压缩次数供 Owner 巡检，不替 Worker 结算业务请求。
+	transcript := filepath.Join(e.root, "sessions/2026/12/02", "rollout-test-"+e.ident("W1").Session+".jsonl")
+	writeFile(t, transcript, lines(`{"type":"compacted"}`, `{"type":"compacted"}`))
+	stalled := view()
+	has(t, stalled, "native_compactions_seen=2", "Owner 可见重复压缩")
+	has(t, stalled, "WAITING  "+req, "静默的 Worker 保留待回报")
+	report := func(from, status, control, stopped string) {
+		send(from, "O1", "--responds-to", req, "--status", status, "--set", "resume_req="+control, "--set", "resumes="+stopped)
+	}
+	report("W1", "DONE", "op/O1-999", stop)
+	report("W1", "DONE", resume, "op/W1-999")
+	report("A1", "DONE", resume, stop)
+	send("W1", "O1", "--responds-to", req, "--status", "DONE")
+	has(t, view(), "WAITING  "+req, "错误来源、缺失或错误关联都不能结清原请求")
+	report("W1", "BLOCKED", resume, stop)
+	has(t, view(), "BLOCKED  "+req, "正确关联的再次停点")
+	report("W1", "DONE", resume, stop)
+	has(t, view(), "BLOCKED  "+req, "旧控制不能越过新停点")
+	nextStop := "op/W1-004"
+	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+nextStop)
+	report("W1", "DONE", "op/O1-002", nextStop)
+	has(t, view(), "open=0", "当前控制及停点均匹配后结清")
+}
+
+func TestReportCannotConsumeAnUndeliveredResume(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", e.ctx, "--title", "test"}, flags...)
+	}
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req)...)
+	sub := filepath.Join(e.str("task_dir"), "op")
+	appendRow := func(m message) {
+		t.Helper()
+		f, err := os.OpenFile(filepath.Join(sub, ledgerName), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := json.NewEncoder(f).Encode(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	control := message{Req: resume, From: "O1", To: "W1", Delivery: "NOT_SENT", Fields: map[string]string{"resumes": stop, "execution_request": req}}
+	appendRow(control)
+	has(t, e.mustFail(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "resumes="+stop, "--set", "resume_req="+resume)...), "尚未送达", "不给未送达的控制发消费回报")
+	appendRow(message{Req: "op/W1-001", From: "W1", To: "O1", Delivery: "SENT", Fields: map[string]string{"responds_to": req, "status": "DONE", "resumes": stop, "resume_req": resume}})
+	control.Delivery = "SENT"
+	appendRow(control)
+	has(t, e.mustRun("status", "--team", id), "WAITING  "+req, "历史回报不能因后来的送达变为有效")
+}
+
+func TestStatusRecoveryBoundaries(t *testing.T) {
+	e, id, _ := sendSetup(t, false)
+	const r, b, c, d = "op/O1-000", "op/W1-000", "op/O1-001", "op/W1-001"
+	msg := func(req, from, to string, fields map[string]string) message {
+		fields["handoff"] = "h1"
+		return message{Req: req, From: from, To: to, Delivery: "SENT", Fields: fields}
+	}
+	sent := func() []message {
+		return []message{
+			msg(r, "O1", "W1", map[string]string{"reply": "async"}),
+			msg(b, "W1", "O1", map[string]string{"responds_to": r, "status": "BLOCKED"}),
+			msg(c, "O1", "W1", map[string]string{"resumes": b, "execution_request": r, "reply": "async"}),
+			msg(d, "W1", "O1", map[string]string{"responds_to": r, "status": "DONE", "resumes": b, "resume_req": c}),
+		}
+	}
+	for _, tc := range []struct {
+		name, state string
+		alter       func([]message) []message
+	}{
+		{"report version", "WAITING", func(m []message) []message { m[3].Fields["handoff"] = "h2"; return m }},
+		{"missing resumed version", "WAITING", func(m []message) []message { delete(m[3].Fields, "handoff"); return m }},
+		{"report recipient", "WAITING", func(m []message) []message { m[3].To = "A1"; return m }},
+		{"control version", "BLOCKED", func(m []message) []message { m[2].Fields["handoff"] = "h2"; return m }},
+		{"wrong legacy ruler", "BLOCKED", func(m []message) []message {
+			m[2].From = "A1"
+			delete(m[2].Fields, "execution_request")
+			delete(m[3].Fields, "resume_req")
+			delete(m[3].Fields, "resumes")
+			return m
+		}},
+		{"control recorded only", "BLOCKED", func(m []message) []message { m[2].Delivery = "SYNC"; return m }},
+		{"late retry", "WAITING", func(m []message) []message {
+			control := m[2]
+			m[2].Delivery = "UNKNOWN"
+			m[2].Note = "in-flight"
+			failed := control
+			failed.Delivery = "NOT_SENT"
+			return append(m, failed, m[2], control)
+		}},
+		{"concurrent success", "", func(m []message) []message {
+			control := m[2]
+			m[2].Delivery = "UNKNOWN"
+			m[2].Note = "in-flight"
+			return append(m, control)
+		}},
+		{"report prepared before dispatch", "WAITING", func(m []message) []message {
+			pending := m[0]
+			pending.Delivery = "NOT_SENT"
+			direct := msg(d, "W1", "O1", map[string]string{"responds_to": r, "status": "DONE"})
+			early := direct
+			early.Delivery = "NOT_SENT"
+			return []message{pending, early, m[0], direct}
+		}},
+		{"control prepared before stop", "BLOCKED", func(m []message) []message {
+			early := m[2]
+			early.Delivery = "NOT_SENT"
+			return []message{m[0], early, m[1], m[2], m[3]}
+		}},
+		{"sync reply later replayed", "", func(m []message) []message {
+			m[0].Fields["reply"] = "sync"
+			direct := msg("op/W1-002", "W1", "O1", map[string]string{"responds_to": r, "status": "DONE"})
+			replay := direct
+			direct.Delivery = "SYNC"
+			return []message{m[0], direct, m[1], m[2], replay}
+		}},
+		{"sync control later delivered", "WAITING", func(m []message) []message {
+			delivered := m[2]
+			m[2].Delivery = "SYNC"
+			return append(m, delivered)
+		}},
+		{"stale async control", "BLOCKED", func(m []message) []message {
+			m[3].Fields["status"] = "BLOCKED"
+			stale := m[2]
+			stale.Req = "op/O1-002"
+			return append(m, stale)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var data []byte
+			for _, row := range tc.alter(sent()) {
+				line, err := json.Marshal(row)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = append(append(data, line...), '\n')
+			}
+			writeFile(t, filepath.Join(e.str("task_dir"), "op", ledgerName), data)
+			got := e.mustRun("status", "--team", id)
+			if tc.state == "" {
+				has(t, got, "open=0", "已生效的回报结清原请求")
+				return
+			}
+			has(t, got, "open=1", "只有一个业务请求")
+			has(t, got, fmt.Sprintf("%-8s %s", tc.state, r), "保留原请求")
+		})
+	}
+}
+
+func TestStatusLateReportResendAfterResume(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	const req, stale, stop, resume = "op/O1-000", "op/W1-000", "op/W1-001", "op/O1-001"
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", body, "--title", "test"}, flags...)
+	}
+	view := func() string { return e.mustRun("status", "--team", id) }
+
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "handoff=h1")...)
+	t.Setenv("FAKE_WORKING_SUFFIX", "_design")
+	has(t, e.mustFail(send("W1", "O1", "--status", "DONE", "--responds-to", req)...), "NOT_SENT", "原始 DONE 待补投")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req, "--set", "handoff=h1")...)
+	e.mustRun(send("O1", "W1", "--set", "execution_request="+req, "--set", "resumes="+stop, "--set", "handoff=h1")...)
+	has(t, view(), "messages=4 open=2", "原请求和待投消息")
+	e.mustRun("send", "--team", id, "--from", "W1", "--resend", stale)
+	got := view()
+	has(t, got, "messages=4 open=1", "补投只移除待投项")
+	has(t, got, "WAITING  "+req, "等待本次恢复的回报")
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "handoff=h1", "--set", "resume_req="+resume, "--set", "resumes="+stop)...)
+	has(t, view(), "messages=5 open=0", "合法新回报结单")
+}
+
+func TestCodexQuotedActivityInIdlePane(t *testing.T) {
+	const busy = "• Planning (3s • esc to interrupt)"
+	for _, tc := range []struct{ name, screen string }{
+		{"draft", "› Review this screen:\r\n  " + busy + "\r\n  Thinking (3s • esc to interrupt)"},
+		{"assistant", "• The pane showed:\n  " + busy + "\n\n─ Worked for 9s ─\n\n› "},
+		{"command", "• Ran cat capture.txt\n  └ Status:\n    " + busy + "\n\n› "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("codex")
+			e.mustRun("up")
+			id := e.teamID()
+			e.mustRun("init", "--team", id)
+			t.Setenv("FAKE_STATUS", "done")
+			target := e.str("roles", "W1", "name")
+			n := len(e.prompts(target))
+			const req = "op/O1-000"
+			t.Setenv("FAKE_PANE_TEXT", busy+"\n\n"+tc.screen)
+			args := []string{"send", "--team", id, "--from", "O1", "--to", "W1", "--task", "op", "--title", "test", "--file", e.ctx}
+			has(t, e.mustFail(args...), "NOT_SENT", "真实活动与引用同屏时拦截")
+			eq(t, len(e.prompts(target)), n, "忙时零输入")
+			t.Setenv("FAKE_PANE_TEXT", tc.screen)
+			retry := []string{"send", "--team", id, "--from", "O1", "--resend", req, "--wait-idle", "1s"}
+			has(t, e.mustRun(retry...), "delivery=SENT", "保留引用也能投递")
+			e.mustRun(retry...)
+			eq(t, len(e.prompts(target)), n+1, "同一请求只投一次")
+			has(t, e.mustRun(args...), "delivery=SENT", "引用留在屏幕时可正常首次投递")
+			t.Setenv("FAKE_PANE_TEXT", busy)
+			has(t, e.mustFail(args...), "NOT_SENT", "新的真实活动仍然拦截")
+			t.Setenv("FAKE_PANE_TEXT", tc.screen)
+			has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-002"), "delivery=SENT", "引用留在屏幕时可手动补投")
+		})
+	}
 }
