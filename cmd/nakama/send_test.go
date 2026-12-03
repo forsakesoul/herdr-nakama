@@ -951,6 +951,7 @@ func TestStatusRecoveryBoundaries(t *testing.T) {
 		alter       func([]message) []message
 	}{
 		{"report version", "WAITING", func(m []message) []message { m[3].Fields["handoff"] = "h2"; return m }},
+		{"missing resumed version", "WAITING", func(m []message) []message { delete(m[3].Fields, "handoff"); return m }},
 		{"report recipient", "WAITING", func(m []message) []message { m[3].To = "A1"; return m }},
 		{"control version", "BLOCKED", func(m []message) []message { m[2].Fields["handoff"] = "h2"; return m }},
 		{"wrong legacy ruler", "BLOCKED", func(m []message) []message {
