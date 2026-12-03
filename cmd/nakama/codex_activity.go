@@ -5,11 +5,41 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
 // Codex may replace "Working" with a reasoning title; identify the timed interrupt hint.
-var codexWorkingRow = regexp.MustCompile(`(?im)^[ \t]*(?:[•◦◌∙●○⠁-⣿][ \t]*|[\p{L}\p{N}])[^\r\n]*[ \t]+\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)(?:[ \t]+·[^\r\n]*)?[ \t]*\r?$`)
+var codexWorkingRow = regexp.MustCompile(`(?i)^[^\s›│└─][^\r\n]*[ \t]+\((?:\d+[dhms][ \t]*)+[•·][ \t]*esc to interrupt\)(?:[ \t]+·[^\r\n]*)?[ \t]*\r?$`)
+
+func codexPaneWorking(screen []byte) bool {
+	// The status widget starts at the pane margin. Codex indents wrapped messages,
+	// command output and composer continuations under their leading marker.
+	inText := false
+	for line := range strings.Lines(string(screen)) {
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			continue
+		}
+		title := strings.TrimLeft(line, " \t")
+		if title != line {
+			if strings.HasPrefix(title, "└") || strings.HasPrefix(title, "│") {
+				inText = true
+			}
+			// Retain a standalone, padded title in a clipped view. A spinner in
+			// this column belongs to indented content, not to the status widget.
+			if inText || len(line)-len(title) > 2 || strings.HasPrefix(title, "•") || strings.HasPrefix(title, "◦") {
+				continue
+			}
+		} else {
+			inText = strings.HasPrefix(line, "›") || strings.HasPrefix(line, "•") || strings.HasPrefix(line, "◦")
+		}
+		if codexWorkingRow.MatchString(title) {
+			return true
+		}
+	}
+	return false
+}
 
 // Native activity can veto Herdr's idle observation even inside the input gate.
 func (a *app) nativeInputVeto(o agentObj, id Ident) string {
@@ -20,7 +50,7 @@ func (a *app) nativeInputVeto(o agentObj, id Ident) string {
 	if !pane.ok() {
 		return "pane_unreadable"
 	}
-	if codexWorkingRow.Match(pane.stdout) {
+	if codexPaneWorking(pane.stdout) {
 		return "codex_active"
 	}
 	return codexTranscriptVeto(id.Session, time.Now())
