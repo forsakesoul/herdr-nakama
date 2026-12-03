@@ -121,10 +121,14 @@ Worker または Advisor を取り戻せない場合（pane が閉じられた�
 
 - エンジンは `<launcher>/<model>[:effort]` の形式か、`engine_map` に定義した短縮名で指定します。
 - `projects` では、リポジトリごとにチーム名の接頭辞と、初期化時に全メンバーへ渡すプロジェクト背景ファイルを設定します。 Owner/Advisor が閾値に達したときに自分でネイティブ圧縮するには、プロジェクトのコンテキストファイルまたは依頼でその許可を明示してください。明示がない場合は、閾値に達したことと手動の /compact の入口を報告するだけです。
-- 初回の編組時に、コンテキストを生成して関連リポジトリを登録する `nakama project init` コマンドが表示されます。関連を解除するには `nakama project unlink` を使います。 [プロジェクトコンテキストと関連リポジトリ](docs/reference.ja.md#プロジェクトコンテキストと関連リポジトリ) · [49 秒の操作デモを見る（中国語音声・字幕）](docs/media/nakama-project-context-zh.mp4)
+- 初回の編組時に、コンテキストを生成して関連リポジトリを登録する `nakama project init` コマンドが表示されます。関連を解除するには `nakama project unlink` を使います。 [プロジェクトコンテキストと関連リポジトリ](docs/reference.ja.md#プロジェクトコンテキストと関連リポジトリ)
 - `default_profile.auto_init: true` にすると、チームの作成やメンバーの追加・交代の直後に続けて初期化します。既定ではオフで、先に各 pane のモデルと権限を確認できます。
 - 画面とプロンプトの言語は `NAKAMA_LANG=en|zh|ja` で決まり、未設定の場合はシステムのロケールに従います。Herdr を起動する環境で設定してください。
 - ランチャーごとの詳細（`pi` の provider、`ccenv`、Claude モデルのプリセット）は[リファレンス](docs/reference.ja.md)にあります。
+
+プロジェクトコンテキストとリポジトリをまたぐ編組 · 49 秒、中国語音声・字幕
+
+https://github.com/user-attachments/assets/17e57c2f-5797-4bd9-993b-0c3ef1a781c2
 
 ## コマンド
 
