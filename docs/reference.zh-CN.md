@@ -209,7 +209,8 @@ nakama update [--check] [--yes]
 **怎么做。**
 1. 先只读预检（零写入）：`nakama rebind --team <id> --preflight`。它逐角色、逐锚点输出 `terminal 旧 → 新`、session 与任务名的差异。
 2. 按输出补充确认参数后执行：`nakama rebind --team <id> [--confirm-session <成员键|anchor>=<session>]...`；仅当预检列出时才加 `--confirm-anchor <新 terminal>`（无 identity 的 shell 锚点）。成员键形如 O1、W1、W2、A1…（例如 `--confirm-session W2=<session>` 确认第二个 Worker 的 session）。
-   - `--confirm-session` 只用于两种情况：记录 session 为空的补全（例如 codex、agy 首次 prompt 前冻结的，含重启后 terminal 与名称同时变化的情形）；或原 terminal 不变且任务名仍为原角色名时的 session 漂移（如压缩后换了 id，确认前须人工核对仍是同一会话的延续）。带 identity 的锚点替换已记录的非空 session 时，另需原 terminal 不变。值必须等于本次观测到的非空 session。
+   - `--confirm-session` 只用于两种情况：记录 session 为空的补全（例如 codex、agy 首次 prompt 前冻结的，含重启后 terminal 与名称同时变化的情形）；或原 terminal 不变且任务名仍为原角色名时的 session 漂移（确认前须与引擎的前台会话 ID 核对）。带 identity 的锚点替换已记录的非空 session 时，另需原 terminal 不变。值必须等于本次观测到的非空 session。
+   - Codex 原生压缩会保留会话 ID。对同一 terminal 上的会话漂移，预检查询候选和冻结 ID 的本地原生记录，并在一个采样间隔内检查冻结文件是否增长。若采样时没有增长，可将显示的最后修改时间与首次发现漂移的时间对照。对于 Codex 和 Claude，只要能定位冻结记录，而候选没有可核实的唯一记录，即使冻结记录暂时没有增长，手动确认和中断后的重试也会被拒绝。请在对应引擎使用的记录目录核对前台会话。核实前台会话确实使用冻结 ID 后，可按预检提示在同一 Herdr 实例纠正上报。用 `herdr pane get <pane>` 核对 `agent_session.value`，再运行预检。Herdr 0.9.5 支持 `--session-start-source resume`；纠正命令同时传入新的纳秒序号，以匹配集成钩子的上报顺序。省略来源或序号时，命令可能返回成功但没有更新记录。
    - `--confirm-anchor` 只用于没有 identity 的 shell 锚点，值必须等于本次观测到的新 terminal。
    - 已记录的非空 session 被不同的非空值替换时，若 terminal 或任务名也变化，证据不足，即使给出确认值也拒绝：请用 `swap` / `up` 重建该成员。记录为空的补全不受此限。
    - `--retire <成员键>`（可重复）用于已无法找回的 Worker/Advisor（pane 已关闭，或会话已换）：同一次重绑中把它移入 `retired`（与 `drop` 相同，pane 保留、不关闭），不观测它，其余成员照常重绑。不能停用 Owner，停用后至少保留一个 Worker。提交后 `team_rev` 只加一，在册成员待收 `[TEAM_UPDATE]`，运行 `init` 投递。重启后锚点 terminal 已变，`drop` 会因锚点不一致而拒绝，所以停用并入 `rebind`。

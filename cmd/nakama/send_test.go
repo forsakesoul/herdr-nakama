@@ -113,6 +113,23 @@ func TestSendRelayNoDeliverAndSync(t *testing.T) {
 	hasNot(t, st, "在 W1 的 pane 中运行", "末行转交后不指向原作者")
 }
 
+func TestSendFromOtherTeamReportsMember(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	t.Setenv("FAKE_ANCHOR_PANE", "w0:p99")
+	e.mustRun("up")
+	st := newStore()
+	other, err := st.load(st.findByAnchor("w0:p99"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_PANE_ID", string(other.role("W1").Pane))
+	prompts := e.count("agent", "prompt")
+	out := e.mustFail("send", "--team", id, "--from", "O1", "--to", "W1", "--task", "op_wrong", "--title", "x", "--file", body)
+	has(t, out, other.TeamID+"/W1", "指出实际登记的编组与成员")
+	hasNot(t, out, "delivery=", "不能冒用成员或自动转投")
+	eq(t, e.count("agent", "prompt"), prompts, "未投递")
+}
+
 func TestSendGuards(t *testing.T) {
 	e, id, body := sendSetup(t, false)
 	base := []string{"send", "--team", id, "--task", "op_x", "--title", "派单：x", "--file", body}
