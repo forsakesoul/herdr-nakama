@@ -42,6 +42,9 @@ jobs:
         env:
           GO_TEST_ARGS: ${{ inputs.go_test }}
         run: go test $GO_TEST_ARGS
+      - name: standard library only
+        if: inputs.go_test == '' && matrix.go == 'stable'
+        run: test ! -e go.sum && ! grep -q '^require' go.mod
       - name: gofmt
         if: inputs.go_test == '' && matrix.go == 'stable'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
