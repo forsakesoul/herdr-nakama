@@ -484,7 +484,7 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 			return false
 		}
 		var res result
-		if why := withInputGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt) }); why != "" {
+		if why := a.withComposerGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt) }); why != "" {
 			// 门内未提交：清 pending、保留标记，下次 init 补发。
 			t.Pending = nil
 			if a.save(t) != nil {

@@ -116,6 +116,20 @@ func withInputGate(id Ident, fn func()) string {
 	return ""
 }
 
+func (a *app) withComposerGate(id Ident, submit func()) string {
+	var veto string
+	reason := withInputGate(id, func() {
+		veto = a.composerVeto(id)
+		if veto == "" {
+			submit()
+		}
+	})
+	if reason != "" {
+		return reason
+	}
+	return veto
+}
+
 func flockWithin(f *os.File, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {

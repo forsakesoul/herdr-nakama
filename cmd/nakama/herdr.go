@@ -108,6 +108,9 @@ func parseAgent(b []byte) (agentObj, bool) {
 }
 
 type paneObj struct {
+	Scroll struct {
+		Offset *int `json:"offset_from_bottom"`
+	} `json:"scroll"`
 	PaneID      string `json:"pane_id"`
 	CWD         string `json:"cwd"`
 	WorkspaceID string `json:"workspace_id"`

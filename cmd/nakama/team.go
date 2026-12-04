@@ -985,7 +985,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	}
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
 	var res result
-	if why := withInputGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt, "--wait", "--timeout", "60000") }); why != "" {
+	if why := a.withComposerGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt, "--wait", "--timeout", "60000") }); why != "" {
 		t.Pending = nil
 		_ = a.save(t)
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)

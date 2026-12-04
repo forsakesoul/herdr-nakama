@@ -349,6 +349,9 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 			return
 		}
+		if note = a.composerVeto(base); note != "" {
+			return
+		}
 		m.Delivery, m.Note = "UNKNOWN", "in-flight"
 		if a.appendLedger(sub, *m) != nil {
 			note = "ledger"
@@ -911,7 +914,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && (m.Note == "codex_active" || a.recipientBusy(r, *m.Target)) {
+		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && (m.Note == "codex_active" || m.Note == "input_draft_or_unknown" || a.recipientBusy(r, *m.Target)) {
 			continue // 取锁与提交之间收件人又忙了或进入压缩：仍在期限内就继续等
 		}
 		return a.reportSend(t, m, false)
@@ -941,8 +944,12 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			// 压缩窗口内角色多半是 idle，agent wait 会立即返回，只能轮询锁。
 			sleepFor(2 * a.poll)
 		case o.AgentStatus == "idle" || o.AgentStatus == "done":
-			switch reason := a.nativeInputVeto(o, o.ident()); reason {
-			case "codex_active":
+			reason := a.nativeInputVeto(o, o.ident())
+			if reason == "" {
+				reason = a.composerVeto(o.ident())
+			}
+			switch reason {
+			case "codex_active", "input_draft_or_unknown":
 				sleepFor(min(time.Until(deadline), max(2*a.poll, 100*time.Millisecond)))
 			default:
 				return reason

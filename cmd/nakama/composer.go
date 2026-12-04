@@ -1,0 +1,85 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+)
+
+var (
+	composerSGR             = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	dimPlaceholder          = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
+	defaultCodexPlaceholder = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›\x1b\\[0m \x1b\\[0m\x1b\\[2m[^\x1b]+\x1b\\[0m$")
+	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
+	editorBorder            = regexp.MustCompile("^─{3,}$")
+)
+
+// Keep these screen cases in sync with awesome-skills/long-task/scripts/compact.py.
+func emptyComposer(kind, screen string) bool {
+	rows := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	plain := func(i int) string { return composerSGR.ReplaceAllString(rows[i], "") }
+	statusFooter := func(start int) bool {
+		for j := start; j < len(rows); j++ {
+			line := plain(j)
+			if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "  ") {
+				return false
+			}
+		}
+		return true
+	}
+	for i := len(rows) - 1; i >= 1; i-- {
+		if kind == "codex" {
+			if !strings.HasPrefix(plain(i), "›") {
+				continue
+			}
+			if i+1 >= len(rows) || strings.TrimSpace(plain(i-1)) != "" || strings.TrimSpace(plain(i+1)) != "" {
+				return false
+			}
+			// The default theme leaves padding unstyled; the placeholder still has a distinct dim span.
+			if defaultCodexPlaceholder.MatchString(rows[i]) {
+				return statusFooter(i + 2)
+			}
+			return statusFooter(i+2) && strings.Contains(rows[i], "\x1b[1m") && dimPlaceholder.MatchString(rows[i]) &&
+				strings.Contains(rows[i+1], "\x1b[48;") &&
+				strings.TrimSpace(composerSGR.ReplaceAllString(dimPlaceholder.ReplaceAllString(rows[i], ""), "")) == "›"
+		}
+		if !editorBorder.MatchString(plain(i)) {
+			continue
+		}
+		if i < 2 || rows[i-2] != rows[i] {
+			return false
+		}
+		row := strings.TrimSpace(plain(i - 1))
+		switch kind {
+		case "pi":
+			return strings.HasPrefix(rows[i-1], "\x1b[0m\x1b[7m ") && row == ""
+		case "claude":
+			return statusFooter(i+1) && (rows[i-1] == "❯\u00a0" || rows[i-1] == "❯\u00a0\x1b[0m\x1b[7m \x1b[0m")
+		case "agy":
+			return plain(i-1) == ">" || (row == "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)" && strings.Contains(rows[i-1], "\x1b[0m \x1b[0m\x1b[38;2;95;99;104m"))
+		case "qodercli":
+			return (row == ">   Type your message or @path/to/file" || row == "*   Type your message or @path/to/file") && qoderCursor.MatchString(rows[i-1])
+		}
+		return false
+	}
+	return false
+}
+
+// Herdr 0.9.5 has no atomic empty-input submit. Inspect immediately before the gated operation.
+func (a *app) composerVeto(id Ident) string {
+	info := a.herdr("pane", "get", id.PaneID)
+	pane := parsePane(info.stdout)
+	if !info.ok() || pane.TerminalID != id.TerminalID || pane.Scroll.Offset == nil {
+		return "pane_unreadable"
+	}
+	if *pane.Scroll.Offset != 0 {
+		return "input_draft_or_unknown"
+	}
+	screen := a.herdr("pane", "read", id.PaneID, "--source", "visible", "--format", "ansi")
+	if !screen.ok() {
+		return "pane_unreadable"
+	}
+	if !emptyComposer(id.Kind, string(screen.stdout)) {
+		return "input_draft_or_unknown"
+	}
+	return ""
+}

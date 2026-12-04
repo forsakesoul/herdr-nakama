@@ -127,7 +127,7 @@ func fakeHerdr(args []string) {
 			// 模拟重启后 shell 锚点的 terminal 变化（锚点无 agent 行，无法经 agent get 观测）。
 			term = at
 		}
-		fmt.Printf(`{"id":"cli:pane:%s","result":{"pane":{"pane_id":"%s","cwd":"%s","workspace_id":"w0","tab_id":"%s","terminal_id":"%s","agent_status":"unknown"}}}`+"\n", get(1), pane, cwd, tab, term)
+		fmt.Printf(`{"id":"cli:pane:%s","result":{"pane":{"pane_id":"%s","cwd":"%s","workspace_id":"w0","scroll":{"offset_from_bottom":0},"tab_id":"%s","terminal_id":"%s","agent_status":"unknown"}}}`+"\n", get(1), pane, cwd, tab, term)
 	case "pane split":
 		if dir := os.Getenv("NAKAMA_FAKE_SPLIT_BARRIER"); dir != "" {
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err != nil {
@@ -346,7 +346,19 @@ func fakeHerdr(args []string) {
 		if os.Getenv("FAKE_PANE_READ_FAIL") != "" {
 			errOut("server_unavailable")
 		}
-		if path := os.Getenv("FAKE_PANE_TEXT_FILE"); path != "" {
+		if get(6) == "ansi" {
+			if screen := os.Getenv("FAKE_COMPOSER"); screen != "" {
+				fmt.Println(screen)
+				break
+			}
+			r, _ := lookupPane(get(2))
+			marker := map[string]string{"claude": "❯\u00a0", "pi": "\x1b[0m\x1b[7m \x1b[0m", "agy": ">", "qodercli": " > \x1b[48;2;1;2;3m \x1b[0m\x1b[38;2;3;2;1m Type your message or @path/to/file"}[r.kind]
+			if r.kind == "codex" {
+				fmt.Print("\n\x1b[48;5;8m       \x1b[0m\n\x1b[1m›\x1b[0m \x1b[2mAsk anything\x1b[0m\n\x1b[48;5;8m       \x1b[0m\n")
+			} else {
+				fmt.Printf("────────\n%s\n────────\n", marker)
+			}
+		} else if path := os.Getenv("FAKE_PANE_TEXT_FILE"); path != "" {
 			b, err := os.ReadFile(path)
 			if err != nil {
 				errOut("read_failed")

@@ -149,7 +149,8 @@ func (g engine) startArgs(pct int) []string {
 		}
 		return append(args, "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen")
 	}
-	return []string{"--model", g.model, "--permission-mode", "bypass_permissions"}
+	// Suggested next prompts can look identical to a user draft in the terminal snapshot.
+	return []string{"--model", g.model, "--permission-mode", "bypass_permissions", "--settings", `{"promptSuggestionEnabled":false}`}
 }
 
 // 角色在启动时注入的原生自动压缩比例：Worker 用自身阈值；Owner/Advisor 平时经 long-task 在安全停点整理，
