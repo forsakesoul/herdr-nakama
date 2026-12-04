@@ -6,10 +6,11 @@ import (
 )
 
 var (
-	composerSGR    = regexp.MustCompile("\x1b\\[[0-9;]*m")
-	dimPlaceholder = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
-	qoderCursor    = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
-	editorBorder   = regexp.MustCompile("^─{3,}$")
+	composerSGR             = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	dimPlaceholder          = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
+	defaultCodexPlaceholder = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›\x1b\\[0m \x1b\\[0m\x1b\\[2m[^\x1b]+\x1b\\[0m$")
+	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
+	editorBorder            = regexp.MustCompile("^─{3,}$")
 )
 
 // Keep these screen cases in sync with awesome-skills/long-task/scripts/compact.py.
@@ -33,7 +34,10 @@ func emptyComposer(kind, screen string) bool {
 			if i+1 >= len(rows) || strings.TrimSpace(plain(i-1)) != "" || strings.TrimSpace(plain(i+1)) != "" {
 				return false
 			}
-			// The active styled composer has a dim placeholder and a padded bottom row.
+			// The default theme leaves padding unstyled; the placeholder still has a distinct dim span.
+			if defaultCodexPlaceholder.MatchString(rows[i]) {
+				return statusFooter(i + 2)
+			}
 			return statusFooter(i+2) && strings.Contains(rows[i], "\x1b[1m") && dimPlaceholder.MatchString(rows[i]) &&
 				strings.Contains(rows[i+1], "\x1b[48;") &&
 				strings.TrimSpace(composerSGR.ReplaceAllString(dimPlaceholder.ReplaceAllString(rows[i], ""), "")) == "›"

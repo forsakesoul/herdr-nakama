@@ -1128,7 +1128,7 @@ func TestNativeComposerSnapshots(t *testing.T) {
 	}
 	for kind, screens := range cases {
 		for name, screen := range screens {
-			eq(t, emptyComposer(kind, screen), name == "empty" || name == "empty_bypass", kind+"/"+name)
+			eq(t, emptyComposer(kind, screen), name == "empty" || strings.HasPrefix(name, "empty_"), kind+"/"+name)
 		}
 	}
 }
