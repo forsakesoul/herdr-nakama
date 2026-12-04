@@ -1105,3 +1105,30 @@ func TestCodexQuotedActivityInIdlePane(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftPreventsDelivery(t *testing.T) {
+	e, id, body := sendSetup(t, true)
+	t.Setenv("FAKE_COMPOSER", "────────\n❯ 会议草稿\n第二行\n────────")
+	n := e.count("agent", "prompt")
+	out := e.mustFail("send", "--team", id, "--from", "O1", "--to", "A1", "--task", "op", "--title", "test", "--file", body)
+	has(t, out, "NOT_SENT", "草稿留在编辑器")
+	eq(t, e.count("agent", "prompt"), n, "零输入")
+	t.Setenv("FAKE_COMPOSER", "")
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000"), "delivery=SENT", "草稿处理后可补投")
+}
+
+func TestNativeComposerSnapshots(t *testing.T) {
+	b, err := os.ReadFile("testdata/composer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]map[string]string
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for kind, screens := range cases {
+		for name, screen := range screens {
+			eq(t, emptyComposer(kind, screen), name == "empty", kind+"/"+name)
+		}
+	}
+}
