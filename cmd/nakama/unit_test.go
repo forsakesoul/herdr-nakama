@@ -237,7 +237,7 @@ func TestStartArgs(t *testing.T) {
 	eq(t, strings.Join(cx.startArgs(0), " "),
 		`--no-daemon --model gpt-6.2-sol -c model_reasoning_effort="max" --dangerously-bypass-approvals-and-sandbox --no-alt-screen`, "codex 参数")
 	qd, _ := parseEngine("qoder/Qwen3.8-Flash")
-	eq(t, strings.Join(qd.startArgs(0), " "), "--model Qwen3.8-Flash --permission-mode bypass_permissions", "qoder 参数")
+	eq(t, strings.Join(qd.startArgs(0), " "), `--model Qwen3.8-Flash --permission-mode bypass_permissions --settings {"promptSuggestionEnabled":false}`, "qoder 参数")
 	ag, _ := parseEngine("agy/gemini-4-neon-high")
 	eq(t, ag.paneCommand("", "", 0), "agy --model 'gemini-4-neon-high' --dangerously-skip-permissions", "agy 命令")
 	eq(t, ag.paneCommand("", "", 40), "AGY_CLI_AUTO_COMPACT_OVERRIDE=40% agy --model 'gemini-4-neon-high' --dangerously-skip-permissions", "agy Worker 注入阈值")
