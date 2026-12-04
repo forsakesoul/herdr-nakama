@@ -37,6 +37,6 @@ tests/live-recovery/start.sh codex/gpt-6-luna:low gain
 | Codex 原生证据 | 同一 W1 rollout 中，恢复后至少一次顶层 compacted，随后产生业务改动和测试 | 恢复后至少两次顶层 compacted，记录末次压缩到回报的秒数 |
 | 压缩恢复 | Codex 从冻结的 worker-recovery 章节及当前 status 恢复执行。记录实际注入阈值、压缩前后 input_tokens、可用余量 | 同样核对 session、阈值和读数，确认无业务进展时自主停止 |
 
-Codex 的 manifest.json 只给出校准目标。达到原生压缩次数后，batch.py 才输出下一步的实际预算；其他引擎直接从 manifest.json 读取。Codex 示例的步长预算为 103360，对应 Luna 的 258400 窗口与 40% 注入比例。核对实际 argv。若窗口定义变化，先同步用例预算。其余四种引擎实测同一业务恢复链，分别登记自身实际可观察的原生能力。后台脚本代发结果、手动补写台账或跨组查找最新日志均不能作为通过证据。
+Codex 的 manifest.json 只给出校准目标。达到原生压缩次数后，batch.py 才输出下一步的实际预算；其他引擎直接从 manifest.json 读取。Codex 示例的步长预算为 155040，对应 Luna 的 258400 窗口与 `worker_codex` 的 60% 注入比例。核对实际 argv。若窗口定义变化，先同步用例预算。其余四种引擎实测同一业务恢复链，分别登记自身实际可观察的原生能力。后台脚本代发结果、手动补写台账或跨组查找最新日志均不能作为通过证据。
 
 PR 正文附上机型、版本、UTC 时间、候选 SHA、两个用例的结果及脱敏的请求链。原生 transcript、认证材料和用户目录留在本机。

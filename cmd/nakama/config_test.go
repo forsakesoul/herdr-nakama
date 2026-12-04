@@ -151,7 +151,8 @@ func TestStateDirFallbackToPluginDir(t *testing.T) {
 // default_profile.compact_pct：按角色覆盖整理比例；status 每次读取配置，up 拒绝不合法的值。
 func TestCompactPctConfig(t *testing.T) {
 	e, _, _ := ccSetup(t)
-	eq(t, compactThreshold("owner"), 20, "缺省 Owner 20%")
+	eq(t, compactThreshold("owner"), 35, "缺省 Owner 35%")
+	eq(t, compactThreshold("worker_codex"), 60, "缺省 Codex Worker 60%")
 	eq(t, compactThreshold("advisor"), 30, "缺省 Advisor 30%")
 	eq(t, compactThreshold("worker"), 40, "缺省 Worker 40%")
 	eq(t, compactThreshold("fallback"), 50, "缺省兜底 50%")
@@ -167,7 +168,7 @@ func TestCompactPctConfig(t *testing.T) {
 		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
 		has(t, e2.mustFail("up"), "compact_pct", "up 拒绝不合法配置："+bad)
 		eq(t, e2.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
-		eq(t, compactThreshold("owner"), 20, "不合法时回落缺省："+bad)
+		eq(t, compactThreshold("owner"), 35, "不合法时回落缺省："+bad)
 	}
 
 	e3 := newEnv(t)

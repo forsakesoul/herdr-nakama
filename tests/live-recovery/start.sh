@@ -26,11 +26,11 @@ python3 - "$engine" "$case_name" "$run" <<'PY'
 import json, os, pathlib, sys
 engine, case, directory = sys.argv[1:]
 run = pathlib.Path(directory)
-profile = dict(owner="cc/haiku:low", worker=engine, advisor="none", compact_pct={"worker": 40})
+profile = dict(owner="cc/haiku:low", worker=engine, advisor="none", compact_pct={"worker": 40, "worker_codex": 60})
 if engine.startswith("pi/"):
     profile["pi_provider"] = os.environ["NAKAMA_TEST_PI_PROVIDER"]
 (run / "config/config.local.json").write_text(json.dumps({"default_profile": profile}))
-step = {"required_input": 128 if case == "gain" else 142000, "step_budget": 103360}
+step = {"required_input": 128 if case == "gain" else 170000, "step_budget": 155040}
 if engine.startswith("codex/"):
     # The Worker must encounter the native boundary before it can decide the business outcome.
     (run / "next-step.json").write_text(json.dumps(step))

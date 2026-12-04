@@ -157,8 +157,8 @@ func (g engine) startArgs(pct int) []string {
 // 启动时只注入更高的兜底比例。
 func launchCompactPct(kind string) int {
 	switch kind {
-	case "worker":
-		return compactThreshold("worker")
+	case "worker", "worker_codex":
+		return compactThreshold(kind)
 	case "owner", "advisor":
 		return compactThreshold("fallback")
 	}
