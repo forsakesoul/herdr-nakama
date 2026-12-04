@@ -53,7 +53,7 @@ func emptyComposer(kind, screen string) bool {
 		case "agy":
 			return plain(i-1) == ">" || (row == "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)" && strings.Contains(rows[i-1], "\x1b[0m \x1b[0m\x1b[38;2;95;99;104m"))
 		case "qodercli":
-			return row == ">   Type your message or @path/to/file" && qoderCursor.MatchString(rows[i-1])
+			return (row == ">   Type your message or @path/to/file" || row == "*   Type your message or @path/to/file") && qoderCursor.MatchString(rows[i-1])
 		}
 		return false
 	}
