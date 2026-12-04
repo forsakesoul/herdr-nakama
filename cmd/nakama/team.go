@@ -1089,7 +1089,7 @@ func (a *app) statusTeam(t *Team) {
 			upd = " team_update=pending"
 		}
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
-		over := reading.over(thresholdKey(kind, r.Engine)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
+		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		ctx, ac := reading.format(over), autoCompactState(r, kind)
 		if kind == "worker" && reading.nativeCompactions >= 2 {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)

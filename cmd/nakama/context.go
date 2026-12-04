@@ -42,6 +42,14 @@ func thresholdKey(kind, engineRaw string) string {
 	return kind
 }
 
+// status 判定 OVER 用的比例：Worker 由引擎按启动时注入的比例压缩，改配置不影响已在运行的实例，故优先取实际注入值。
+func roleThreshold(r *Role, kind string) int {
+	if kind == "worker" && r.NativeCompactPct > 0 {
+		return r.NativeCompactPct
+	}
+	return compactThreshold(thresholdKey(kind, r.Engine))
+}
+
 type ctxReading struct {
 	used, window      int // used<0 表示没有可用读数
 	model, why        string
@@ -331,7 +339,10 @@ func (c ctxReading) format(over bool) string {
 }
 
 func (c ctxReading) over(kind string) bool {
-	p := compactThreshold(kind)
+	return c.overAt(compactThreshold(kind))
+}
+
+func (c ctxReading) overAt(p int) bool {
 	return c.used >= 0 && c.window > 0 && p > 0 && c.used*100/c.window >= p
 }
 
