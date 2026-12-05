@@ -204,7 +204,7 @@ func (g engine) caps() engineCaps {
 	case "pi":
 		return engineCaps{read: true, longTask: true, ownerCompact: true}
 	case "agy":
-		return engineCaps{read: true, native: true, idle: true, ownerCompact: true}
+		return engineCaps{read: true, native: true, longTask: true, idle: true, ownerCompact: true}
 	}
 	return engineCaps{} // qoder：工作中也可能报 idle，且不在 /compact 支持范围
 }

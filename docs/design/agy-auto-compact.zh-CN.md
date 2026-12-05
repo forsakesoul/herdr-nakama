@@ -1,6 +1,6 @@
 # agy 引擎的 Owner / Advisor / Worker 自动压缩设计
 
-状态：P0 实测完成（2026-12-05）｜适用：nakama 当前 main、agy 1.5.25、Herdr 0.9.5、long-task `input_lock=1`
+状态：P0–P4 已实现并完成纯 agy 真机实测（2026-12-05）｜适用：nakama 当前 main、agy 1.5.25、Herdr 0.9.5、long-task `input_lock=1` + `agents`
 
 ## 1. 现状
 
