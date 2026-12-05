@@ -302,17 +302,17 @@ func TestAutoResendChecksFrozenIdentityAndLiveness(t *testing.T) {
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-004", "--to", "A1", "--wait-idle", "5s"), "不能改收件人", "不能转交")
 }
 
-// 空闲状态不可靠的引擎（pi、qoder、agy）拒绝后台自动补投。
+// 空闲状态不可靠的引擎（pi、qoder）拒绝后台自动补投；cc、codex、agy 空闲可靠。
 func TestAutoResendRequiresReliableIdle(t *testing.T) {
 	e, id, body := sendSetup(t, false) // normal 配置的 Worker 是 pi
 	t.Setenv("FAKE_WORKING_SUFFIX", "_execute")
 	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_p", "--to", "W1", "--title", "派单：pi", "--file", body)
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_p/O1-000", "--wait-idle", "5s"), "空闲状态不可靠", "pi 拒绝")
-	for _, g := range []string{"pi/m:low", "qoder/m", "agy/m"} {
+	for _, g := range []string{"pi/m:low", "qoder/m"} {
 		eng, _ := parseEngine(g)
 		eq(t, eng.caps().idle, false, g+" 空闲不可靠")
 	}
-	for _, g := range []string{"cc", "ccenv/m", "codex/m:high"} {
+	for _, g := range []string{"cc", "ccenv/m", "codex/m:high", "agy/m"} {
 		eng, _ := parseEngine(g)
 		eq(t, eng.caps().idle, true, g+" 空闲可靠")
 	}

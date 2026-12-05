@@ -23,8 +23,12 @@
     "empty_bypass": "\u001b[0m\u001b[38;2;149;148;144m─────\u001b[0m\r\n \u001b[0m\u001b[38;2;239;68;68m* \u001b[0m\u001b[38;2;0;0;0m\u001b[48;2;149;149;143m \u001b[0m\u001b[38;2;149;149;143m Type your message or @path/to/file\u001b[0m\r\n\u001b[0m\u001b[38;2;149;148;144m─────\u001b[0m"
   },
   "agy": {
-    "empty": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m \u001b[0m\u001b[38;2;95;99;104mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
+    "empty": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;197;134;192m4 Hydrogen·Low\u001b[0m",
+    "empty_placeholder": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m \u001b[0m\u001b[38;2;95;99;104mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
     "draft": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m local-draft-53\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
-    "spaces": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m \r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m"
+    "spaces": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m \r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
+    "queued": "\u001b[0m\u001b[38;2;95;99;104m▸ queued message (alt+m to send immediately)\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
+    "bg_tray": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n  \u001b[0m\u001b[38;2;227;116;0m●\u001b[0m [07:59:16] sleep 10 running\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m",
+    "modal": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\r\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n└ Context Usage\r\n  esc Close"
   }
 }
