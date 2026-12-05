@@ -263,7 +263,7 @@ stale にせず状態も書き込みません。`status` は読み取り専用�
 | cc / ccenv | ✅ | ✅（発動を確認） | ✅ | ✅ | ✅ |
 | codex | ✅ | ✅（0.172.0 で発動を確認） | ✅ | ✅ | ✅ |
 | pi | ✅ | ❌（全体またはプロジェクト設定のみ） | ✅ | 未確認 | ✅ |
-| agy | ✅ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`、発動は未確認） | ❌ | 未確認 | ✅ |
+| agy | ✅ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`、発動を確認） | ❌ | 未確認 | ✅ |
 | qoder | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ## テスト
@@ -287,7 +287,7 @@ go build -trimpath -o bin/nakama ./cmd/nakama
 - `send` と `down` は、Claude Code、Codex、Pi、Qoder のメンバーを使って実際の Herdr 0.9.5 上でエンドツーエンドに実行しました。どのエンジンも引き継ぎを受け取り、作業を行い、自分で `send` を実行して報告しました。ほかに、working の受信者に対する有限の待機とその後の `NOT_SENT`、`--resend`、`--no-deliver` で回答する同期リクエスト、30 件の並行送信も確認しています。実際の Herdr で採取していないもの：メニューからの再バインドと、起動直後の `auto_init` のタイミング。
 - プラグインがメンバーの状態について知っていることは、すべて Herdr の状態検出に基づきます。Qoder CLI 1.1.89 は Herdr の検出マニフェストのどのルールにも一致せず、常に `idle` と報告されます。そのため作業中の Qoder にも prompt が届き、`--reply sync` や `init` は prompt が届いていても `agent_prompt_stalled` で終わることがあります（`resolve` で処理します）。Codex はターンの途中で一時的に idle と報告されたことがあるため、`send` は idle を 2 回続けて観測してから配信します。これは窓を狭めるだけで、なくすことはできません。
 - Herdr が idle と報告する起動時のダイアログは入力を飲み込みます。pane の画面に `enter … · esc …` 形式のダイアログのフッターがあると `init` は拒否します（Codex でフォルダー信頼、フック確認など 3 種類を確認）。これは画面の文字との照合なので、ほかのダイアログは検出できません。Qoder のフォルダー信頼ダイアログには区別できるフッターがありません。また、起動途中の Codex が初期化 prompt を受け取ったのに返信しなかった例もあります。
-- agy 1.5.25 は Herdr 0.9.5 上で transcript 読み取り（`gemini-4-*` ウィンドウ `1,048,576`、`/context` との誤差 ±2% 以内）と `/compact` の `CHECKPOINT` 境界を検証済みです。`idle`、`long-task` 自動圧縮、ネイティブ閾値の発動、rebind は後続フェーズで検証します。
+- agy 1.5.25 は Herdr 0.9.5 上で transcript 読み取り（`gemini-4-*` ウィンドウ `1,048,576`、`/context` との誤差 ±2% 以内）、Worker のネイティブ閾値発動（`AGY_CLI_AUTO_COMPACT_OVERRIDE=40%` で `CHECKPOINT` 発動を確認、圧縮後ベースライン約 1.9%–2.5% のため `worker` 閾値を継続）、および Owner `/compact` + `worker-recovery` 再開を検証済みです。`idle`、`long-task` 自動圧縮、rebind は後続フェーズで検証します。
 - `send` は受信者の状態を確認してから配信します。2 つの送信者が同じ受信者を同時に idle と観測すると両方が配信し、2 つ目の prompt は受信者がすでに working のときに届きます。Herdr には「比較してから送信」の仕組みがないため、受信側は引き続き「同じ req は一度だけ進める」というプロトコルの規則に依存します。
 - 手動ランチャー（pi/cc/ccenv）の初回固定には「split 時に記録した terminal_id == 最初の agent get の terminal_id」+「kind が期待する種類と一致」+「インスタンスが他者に命名されていない」が必要で、いずれかを満たさなければ UNKNOWN で停止します。唯一の名前互換は外部 Bridge の正確な自動名（プロジェクトディレクトリの slug + terminal_id の SHA-256 先頭 4 桁）で、完全な起動フィンガープリントが一致している間はロール名に置き換えられます。それ以外の名前、起動フィンガープリントの欠落、フィンガープリントのずれは引き続き拒否します。タイムスタンプは作成バッチの区別に使い、この互換は自動命名が init を妨げないためのものです。
 - 作りかけのチームの補完は、pane の占有状態が `idle`（`agent_not_found` を確認済み）の場合にのみ起動します。`occupied` と `unknown`（get 失敗 / オブジェクト不完全）はいずれも起動前に非ゼロで終了します。

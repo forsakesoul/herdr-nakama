@@ -88,8 +88,8 @@ case "agy":
 
 Worker 继续用原生阈值，不走 long-task。
 
-1. **实测阈值生效**（P0）：用一个注入了 `AGY_CLI_AUTO_COMPACT_OVERRIDE=40%` 的 Worker 跑满上下文，确认三件事：`/context` 显示 override、在 40% 附近出现 CHECKPOINT、压缩后的基线占窗口多少。
-2. **阈值键**：如果 agy 压缩后基线较高（参照 codex 约 15% 导致 5–8 分钟压缩一次的教训），新增 `compact_pct.worker_agy`，由 `thresholdKey` 选用；基线低于 5% 时沿用 `worker`。`config.go` 的合法键列表、i18n 文案和 3 份 reference 同步更新。
+1. **实测阈值生效**（P2 已证）：在注入 `AGY_CLI_AUTO_COMPACT_OVERRIDE=40%` 的 `agy/gemini-4-hydrogen-low` Worker 上跑满上下文，实测确认：`/context` 显示 `Auto-compact at 419.4k tokens (overridden by AGY_CLI_AUTO_COMPACT_OVERRIDE=40%)`；跨过阈值后自动触发 `CHECKPOINT`（step 30，压缩前 507k）；压缩后下一条 `PLANNER_RESPONSE` 基线仅 `19.5k`（`1.9%`，`/context` 为 `26.2k` = `2.5%`）。
+2. **阈值键**（P2 结论）：实测压缩后基线 1.9%–2.5%（远低于 5%），**不新增 `compact_pct.worker_agy`**，沿用 `compact_pct.worker`（40%）。
 3. **Owner `/compact` 核验**：`ownerCompact` 保留。协议里“get/read 核对本次原生完成输出或压缩事件”对 agy 有两种具体证据，取任一即可：
    - transcript 出现投递之后才有的新 CHECKPOINT（主要证据）；
    - pane 可见区出现 F2 的完成报告（辅助证据，屏幕匹配易碎，只作补充）。

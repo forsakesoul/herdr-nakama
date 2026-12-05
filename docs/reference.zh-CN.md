@@ -263,7 +263,7 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 | cc / ccenv | ✅ | ✅（实测触发） | ✅ | ✅ | ✅ |
 | codex | ✅ | ✅（0.172.0 实测触发） | ✅ | ✅ | ✅ |
 | pi | ✅ | ❌（只能全局或项目级设置） | ✅ | 未核实 | ✅ |
-| agy | ✅ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`，未实测触发） | ❌ | 未核实 | ✅ |
+| agy | ✅ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`，实测触发） | ❌ | 未核实 | ✅ |
 | qoder | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ## 测试
@@ -287,7 +287,7 @@ go build -trimpath -o bin/nakama ./cmd/nakama
 - `send` 与 `down` 已在真实 Herdr 0.9.5 上用 Claude Code、Codex、Pi、Qoder 成员端到端跑过：每种引擎都收到交接、完成任务并自己执行 `send` 回报；另外覆盖了收件人忙碌时的有界等待及随后的 `NOT_SENT`、`--resend`、用 `--no-deliver` 答复的同步请求，以及 30 个并发发送。未在真实 Herdr 上取样的有：菜单内重绑，以及 `auto_init` 紧接启动后的时序。
 - 插件对成员状态的全部了解都来自 Herdr 的状态识别。Qoder CLI 1.1.89 匹配不到 Herdr 识别清单里的任何规则，始终被报告为 `idle`：正在工作的 Qoder 照样会收到 prompt，`--reply sync` 或 `init` 可能在 prompt 已送达的情况下以 `agent_prompt_stalled` 结束（用 `resolve` 处理）。Codex 出现过一轮进行中被短暂报成空闲的情况，所以 `send` 要求连续两次观测到空闲才投递，这只能缩小窗口，不能消除。
 - 被 Herdr 报成空闲的启动对话框会吞掉输入。pane 屏幕上出现 `enter … · esc …` 形式的对话框页脚时 `init` 会拒绝（在 Codex 上见过目录信任、钩子审查等三种）；这是对屏幕文字的匹配，其他对话框抓不到，Qoder 的目录信任对话框就没有可区分的页脚。另外见过仍在启动的 Codex 接收了初始化 prompt 却没有回复。
-- agy 1.5.25 已在 Herdr 0.9.5 上完成 transcript 读数校准（`gemini-4-*` 窗口 `1,048,576`，读数与 `/context` 偏差在 ±2% 内）及 `/compact` 的 `CHECKPOINT` 边界验证；尚未启用 `idle` 与 `long-task` 自动压缩，原生自动压缩阈值触发与 rebind 仍待后续阶段验证。
+- agy 1.5.25 已在 Herdr 0.9.5 上完成 transcript 读数校准（`gemini-4-*` 窗口 `1,048,576`，读数与 `/context` 偏差在 ±2% 内）、Worker 原生阈值实测（`AGY_CLI_AUTO_COMPACT_OVERRIDE=40%` 实测触发 `CHECKPOINT`，压缩后基线约 1.9%–2.5%，沿用 `worker` 阈值无需新增 `worker_agy`）及 Owner `/compact` + `worker-recovery` 续作验证；`idle`、`long-task` 自动压缩与 rebind 仍待后续阶段验证。
 - `send` 先查收件人状态再投递；两个发件人同时看到同一收件人空闲时都会投递，第二条 prompt 到达时收件人已在 working。Herdr 没有“比较后发送”的语义，接收方仍依赖协议里“同一 req 只推进一次”的规则。
 - 手动启动器（pi/cc/ccenv）首次冻结要求「split 时记录的 terminal_id == 首次 agent get 的 terminal_id」+「kind 等于期望种类」+「实例未被他人具名」；任一不满足即 UNKNOWN 停止。唯一名称兼容项是外部 Bridge 的精确自动名（项目目录 slug + terminal_id 的 SHA-256 前 4 位）：完整启动指纹仍一致时允许替换为角色名；其他名字、缺少启动指纹或指纹漂移仍拒绝。时间戳用于区分创建批次，这项兼容用于避免自动命名阻断 init。
 - 半组补建只在 pane 占用状态为 `idle`（确证 `agent_not_found`）时启动；`occupied` 与 `unknown`（get 失败/对象不完整）都在启动前非零终止。
