@@ -182,7 +182,7 @@ long-task 一侧做双保险：`observe()` 要求连续 2 次观测到 idle（�
 - `parseAgyCtx`：用量求和、跳过 ERROR/CANCELED 步骤、CHECKPOINT 边界、压缩重写后同一 CHECKPOINT 不重复计数。
 - `autoCompactState`：把 `agy/m` 的期望从 `no_reading` 依次改为 `idle_unreliable` → `long_task_no_engine` → `enabled`（[compactgate_test.go](../../cmd/nakama/compactgate_test.go) 中的表驱动用例）。
 - `probeLongTask`：没有 `agents` 字段时按旧版处理，只对 `claude/codex/pi` 启用。
-- `thresholdKey("worker","agy/…")`：配置了 `worker_agy` 时选用它。
+- `thresholdKey("worker","agy/…")`：返回 `worker`（40%），不读取 `worker_agy`。
 - `parseEngine("agy/m[1M]")` 拒绝。
 
 真机（`tests/live-recovery` 增加 agy 档）

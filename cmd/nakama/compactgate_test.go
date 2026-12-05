@@ -395,9 +395,15 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 	os.Chtimes(lock, past, past)
 	has(t, line(e.mustRun("status", "--team", id), "W1"), " compaction-stuck", "超过时限标卡住")
 
+	probed := false
+	longTaskContract = func() ltContract {
+		probed = true
+		return ltContract{inputLock: 1, agents: map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}}
+	}
 	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading"} {
 		eq(t, autoCompactState(&Role{Engine: g}, "owner"), " auto_compact=disabled("+want+")", g)
 	}
+	eq(t, probed, false, "引擎能力不满足时不探测 long-task")
 }
 
 // context_full：收件人用量 ≥90% 且没有已生效的原生压缩时，新请求不投递；回报与控制类消息照常；读数未知照常。

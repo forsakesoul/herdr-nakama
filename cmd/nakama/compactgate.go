@@ -223,24 +223,22 @@ func autoCompactState(r *Role, kind string) string {
 	}
 	g, ok := parseEngine(r.Engine)
 	c := g.caps()
-	lt := longTaskContract()
-	why := ""
 	switch {
 	case !ok || !c.read:
-		why = "no_reading"
+		return " auto_compact=disabled(no_reading)"
 	case !c.longTask:
-		why = "no_long_task"
+		return " auto_compact=disabled(no_long_task)"
 	case !c.idle:
-		why = "idle_unreliable"
-	case lt.inputLock < 0:
-		why = "long_task_missing"
-	case lt.inputLock < 1:
-		why = "long_task_outdated"
-	case !lt.agents[g.kind()]:
-		why = "long_task_no_engine"
+		return " auto_compact=disabled(idle_unreliable)"
 	}
-	if why != "" {
-		return " auto_compact=disabled(" + why + ")"
+	lt := longTaskContract()
+	switch {
+	case lt.inputLock < 0:
+		return " auto_compact=disabled(long_task_missing)"
+	case lt.inputLock < 1:
+		return " auto_compact=disabled(long_task_outdated)"
+	case !lt.agents[g.kind()]:
+		return " auto_compact=disabled(long_task_no_engine)"
 	}
 	return " auto_compact=enabled"
 }
