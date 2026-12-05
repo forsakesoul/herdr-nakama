@@ -9,6 +9,7 @@ var (
 	composerSGR             = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	dimPlaceholder          = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
 	defaultCodexPlaceholder = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›\x1b\\[0m \x1b\\[0m\x1b\\[2m[^\x1b]+\x1b\\[0m$")
+	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>\x1b\\[0m \x1b\\[0m\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
 	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
 	editorBorder            = regexp.MustCompile("^─{3,}$")
 )
@@ -69,7 +70,7 @@ func emptyComposer(kind, screen string) bool {
 					return false
 				}
 			}
-			return plain(i-1) == ">" || (row == "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)" && strings.Contains(rows[i-1], "\x1b[0m \x1b[0m\x1b[38;2;95;99;104m"))
+			return plain(i-1) == ">" || agyPlaceholder.MatchString(rows[i-1])
 		case "qodercli":
 			return (row == ">   Type your message or @path/to/file" || row == "*   Type your message or @path/to/file") && qoderCursor.MatchString(rows[i-1])
 		}
