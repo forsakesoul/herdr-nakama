@@ -56,7 +56,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 - **provider**：`pi` 角色的 provider 由 `default_profile.pi_provider` 提供（私有，勿入库）；缺则 `up` 在任何 split 之前拒绝。
 - **`ccenv` 启动器**：先在 pane 里 `source` 一个 env 文件（例如设置 `ANTHROPIC_BASE_URL` 等指向自建网关），再启动 `cc --model <model>`；`model` 必填、不接受 effort。`default_profile.cc_env_file` 指向本机普通可读文件；`up` 前校验（`-f` 且 `-r`，不读内容、不打印值），目录路径即拒绝。source 失败（含 `return` 非零）时保留非零、不启动 `cc`。启动时该路径会出现在**对应 panes 的命令文本**里（路径不是密钥），env 文件**内容**绝不会被拼入命令/状态/prompt/日志。
 - **命名的 `ccenv` 环境**：`ccenv.<名称>/<model>` 从 `default_profile.cc_env_files.<名称>` 加载独立的私有 env 文件。缺少该配置会在创建 pane 前报错。
-- **`agy` 启动器**：`agy/<model>`，即 Google Antigravity CLI。`model` 必填。nakama 不传 `--effort`，档位通过模型 id 选择（用 `agy models` 查看）；`agy/<model>:<effort>` 写法会被拒绝。与 cc、pi 一样用 `pane run` 在 pane 中启动、初始化时再改名绑定（这样 Worker 才能带上环境变量），带 `--dangerously-skip-permissions`，状态栏显示 `auto` 属正常。首次在新目录启动会弹信任对话框，Herdr 报 `blocked`，启动取证在等待预算内等用户在 pane 中确认。
+- **`agy` 启动器**：`agy/<model>`，即 Google Antigravity CLI。`model` 必填。nakama 不传 `--effort`，档位通过模型 id 选择（用 `agy models` 查看）；`agy/<model>:<effort>` 与带窗口后缀的 `agy/<model>[1M]` 写法都会被拒绝。与 cc、pi 一样用 `pane run` 在 pane 中启动、初始化时再改名绑定（这样 Worker 才能带上环境变量），带 `--dangerously-skip-permissions`，状态栏显示 `auto` 属正常。首次在新目录启动会弹信任对话框，Herdr 报 `blocked`，启动取证在等待预算内等用户在 pane 中确认。
 - 直接配置的相对 `context_file` 以所属 Git 工作树根目录为基准，非 Git 目录以建组目录为基准。
 - 未登记项目的编组沿用原有校验：`init` 和 `rules` 检查源文件与协议摘要。
 
@@ -254,16 +254,16 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 
 用户主动要求任一角色压缩时，使用已安装 [`long-task`](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill（用户自定义的压缩 Skill，插件不内置）的自动压缩分支；本插件只保留与既有职责、暂停/恢复授权及请求状态的衔接规则。后台控制只针对调用者自己的会话，未安装或控制面不支持时保留恢复信息并报告缺口。 Owner 与 Advisor 只有在项目上下文文件或需求中明确授权自动压缩时才在阈值处自行原生压缩；否则报告“已到阈值、未压缩”及手动 /compact 入口。
 
-`status` 在每个角色行末输出上下文读数，如 `ctx=412k/1M(41%)`。读数只来自该角色冻结 session 对应的原生记录（Claude Code 的 transcript、Codex 的 rollout、Pi 的会话文件），不按最新文件猜；用量含该轮输出（Codex 取 `total_tokens`，Pi 与其原生算法一致）。窗口依次取会话自报值（Codex）、引擎写法的 `[1M]` 后缀、本机实测表（优先按记录中的实际模型，缺失时按配置模型），都没有时只显示用量（`/?`）。压缩边界之后尚无新用量、记录无法唯一定位时输出 `ctx=unknown(<原因>)`；观测到的身份与冻结身份不一致（换了会话、终端或名称）时输出 `ctx=unknown(identity_drift)`，不展示旧会话读数。到本角色阈值时标 `OVER`（阈值见下方配置项 `compact_pct`）；在 Owner 或 Advisor 自己的 pane 内运行时，本角色到阈值还会在 stderr 另输出一行 `WARN`，用 grep 过滤 stdout 也看得到。Worker 启动时注入原生自动压缩阈值（Worker 阈值）：Claude Code 用 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`，Codex 用按窗口折算的 `model_auto_compact_token_limit`（窗口未知或折算不足 6 万时不注入），agy 用 `AGY_CLI_AUTO_COMPACT_OVERRIDE=40%`；Pi、Qoder 不注入。Owner 与 Advisor 在支持的引擎上以同样方式（同样的跳过条件）注入兜底比例 `compact_pct.fallback`（缺省 50%），平时由协议在 `OVER` 且到达安全停点时经 long-task 自动压缩。实际注入的比例记在该实例的 `native_compact_pct`：投递时只对有该记录的实例豁免 90% 的 `context_full` 保护，旧记录、未注入或重绑后的实例仍受保护。Owner、Advisor 行末的 `auto_compact=enabled` 表示条件齐备（引擎可读用量、long-task 支持该引擎、空闲状态可靠，且已安装的 long-task 的 `compact.py contract` 报告 `input_lock≥1`），否则输出 `auto_compact=disabled(<原因>)`；long-task 是可选的，没装时原因为 `long_task_missing`，版本太旧（不支持输入锁）时为 `long_task_outdated`，其余功能不受影响。角色处于压缩窗口时行末标 `compacting`，超过 10 分钟仍未结束标 `compaction-stuck`（不自动删锁，需人工核对）。long-task 依次在 `NAKAMA_LONG_TASK_DIR`、`~/.claude/skills/long-task`、`~/.codex/skills/long-task`、`~/.agents/skills/long-task`、`~/.pi/agent/skills/long-task` 查找。
+`status` 在每个角色行末输出上下文读数，如 `ctx=412k/1M(41%)`。读数只来自该角色冻结 session 对应的原生记录（Claude Code 的 transcript、Codex 的 rollout、Pi 的会话文件、agy 的 transcript），不按最新文件猜；用量含该轮输出（Codex 取 `total_tokens`，Pi 与其原生算法一致，agy 取 `input_tokens + cache_read_tokens + output_tokens`）。窗口依次取会话自报值（Codex）、引擎写法的 `[1M]` 后缀、本机实测表（优先按记录中的实际模型，缺失时按配置模型），都没有时只显示用量（`/?`）。压缩边界之后尚无新用量、记录无法唯一定位时输出 `ctx=unknown(<原因>)`；观测到的身份与冻结身份不一致（换了会话、终端或名称）时输出 `ctx=unknown(identity_drift)`，不展示旧会话读数。到本角色阈值时标 `OVER`（阈值见下方配置项 `compact_pct`）；在 Owner 或 Advisor 自己的 pane 内运行时，本角色到阈值还会在 stderr 另输出一行 `WARN`，用 grep 过滤 stdout 也看得到。Worker 启动时注入原生自动压缩阈值（Worker 阈值）：Claude Code 用 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`，Codex 用按窗口折算的 `model_auto_compact_token_limit`（窗口未知或折算不足 6 万时不注入），agy 用 `AGY_CLI_AUTO_COMPACT_OVERRIDE=40%`；Pi、Qoder 不注入。Owner 与 Advisor 在支持的引擎上以同样方式（同样的跳过条件）注入兜底比例 `compact_pct.fallback`（缺省 50%），平时由协议在 `OVER` 且到达安全停点时经 long-task 自动压缩。实际注入的比例记在该实例的 `native_compact_pct`：投递时只对有该记录的实例豁免 90% 的 `context_full` 保护，旧记录、未注入或重绑后的实例仍受保护。Owner、Advisor 行末的 `auto_compact=enabled` 表示条件齐备（引擎可读用量、long-task 支持该引擎、空闲状态可靠，且已安装的 long-task 的 `compact.py contract` 报告 `input_lock≥1`），否则输出 `auto_compact=disabled(<原因>)`；long-task 是可选的，没装时原因为 `long_task_missing`，版本太旧（不支持输入锁）时为 `long_task_outdated`，其余功能不受影响。角色处于压缩窗口时行末标 `compacting`，超过 10 分钟仍未结束标 `compaction-stuck`（不自动删锁，需人工核对）。long-task 依次在 `NAKAMA_LONG_TASK_DIR`、`~/.claude/skills/long-task`、`~/.codex/skills/long-task`、`~/.agents/skills/long-task`、`~/.pi/agent/skills/long-task` 查找。
 
-各引擎能力（本机 2026-11-29 核实；功能只按此表启用）：
+各引擎能力（本机 2026-12-05 核实；功能只按此表启用）：
 
 | 引擎 | 读用量 | 原生阈值 | long-task | 空闲可靠 | Owner 可发 `/compact` |
 |---|---|---|---|---|---|
 | cc / ccenv | ✅ | ✅（实测触发） | ✅ | ✅ | ✅ |
 | codex | ✅ | ✅（0.172.0 实测触发） | ✅ | ✅ | ✅ |
 | pi | ✅ | ❌（只能全局或项目级设置） | ✅ | 未核实 | ✅ |
-| agy | ❌ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`，未实测触发） | ❌ | 未核实 | ✅ |
+| agy | ✅ | ✅（`AGY_CLI_AUTO_COMPACT_OVERRIDE`，未实测触发） | ❌ | 未核实 | ✅ |
 | qoder | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ## 测试
@@ -287,7 +287,7 @@ go build -trimpath -o bin/nakama ./cmd/nakama
 - `send` 与 `down` 已在真实 Herdr 0.9.5 上用 Claude Code、Codex、Pi、Qoder 成员端到端跑过：每种引擎都收到交接、完成任务并自己执行 `send` 回报；另外覆盖了收件人忙碌时的有界等待及随后的 `NOT_SENT`、`--resend`、用 `--no-deliver` 答复的同步请求，以及 30 个并发发送。未在真实 Herdr 上取样的有：菜单内重绑，以及 `auto_init` 紧接启动后的时序。
 - 插件对成员状态的全部了解都来自 Herdr 的状态识别。Qoder CLI 1.1.89 匹配不到 Herdr 识别清单里的任何规则，始终被报告为 `idle`：正在工作的 Qoder 照样会收到 prompt，`--reply sync` 或 `init` 可能在 prompt 已送达的情况下以 `agent_prompt_stalled` 结束（用 `resolve` 处理）。Codex 出现过一轮进行中被短暂报成空闲的情况，所以 `send` 要求连续两次观测到空闲才投递，这只能缩小窗口，不能消除。
 - 被 Herdr 报成空闲的启动对话框会吞掉输入。pane 屏幕上出现 `enter … · esc …` 形式的对话框页脚时 `init` 会拒绝（在 Codex 上见过目录信任、钩子审查等三种）；这是对屏幕文字的匹配，其他对话框抓不到，Qoder 的目录信任对话框就没有可区分的页脚。另外见过仍在启动的 Codex 接收了初始化 prompt 却没有回复。
-- agy 1.5.16 已在 Herdr 0.9.5 上作为 nakama 成员跑过 `up`（含信任对话框等待）、`init`（首条 prompt 后固定 session）、`status` 与 `down`；尚未实测成员间 `send` 往返、经 nakama 流程的 `/compact` 与 rebind。直接在 Herdr 上另测过 `/compact` 与跳过权限可用。改为 `pane run` 启动后尚未在真实 Herdr 上复测。
+- agy 1.5.25 已在 Herdr 0.9.5 上完成 transcript 读数校准（`gemini-4-*` 窗口 `1,048,576`，读数与 `/context` 偏差在 ±2% 内）及 `/compact` 的 `CHECKPOINT` 边界验证；尚未启用 `idle` 与 `long-task` 自动压缩，原生自动压缩阈值触发与 rebind 仍待后续阶段验证。
 - `send` 先查收件人状态再投递；两个发件人同时看到同一收件人空闲时都会投递，第二条 prompt 到达时收件人已在 working。Herdr 没有“比较后发送”的语义，接收方仍依赖协议里“同一 req 只推进一次”的规则。
 - 手动启动器（pi/cc/ccenv）首次冻结要求「split 时记录的 terminal_id == 首次 agent get 的 terminal_id」+「kind 等于期望种类」+「实例未被他人具名」；任一不满足即 UNKNOWN 停止。唯一名称兼容项是外部 Bridge 的精确自动名（项目目录 slug + terminal_id 的 SHA-256 前 4 位）：完整启动指纹仍一致时允许替换为角色名；其他名字、缺少启动指纹或指纹漂移仍拒绝。时间戳用于区分创建批次，这项兼容用于避免自动命名阻断 init。
 - 半组补建只在 pane 占用状态为 `idle`（确证 `agent_not_found`）时启动；`occupied` 与 `unknown`（get 失败/对象不完整）都在启动前非零终止。

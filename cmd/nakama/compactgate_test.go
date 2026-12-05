@@ -391,7 +391,7 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 	os.Chtimes(lock, past, past)
 	has(t, line(e.mustRun("status", "--team", id), "W1"), " compaction-stuck", "超过时限标卡住")
 
-	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading", "agy/m": "no_reading"} {
+	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading", "agy/m": "no_long_task"} {
 		eq(t, autoCompactState(&Role{Engine: g}, "owner"), " auto_compact=disabled("+want+")", g)
 	}
 }

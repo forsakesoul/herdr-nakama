@@ -44,8 +44,12 @@ func parseEngine(e string) (engine, bool) {
 		if g.effort == "" {
 			g.effort = "medium"
 		}
-	case "qoder", "ccenv", "agy":
+	case "qoder", "ccenv":
 		if g.model == "" || g.effort != "" {
+			return g, false
+		}
+	case "agy":
+		if g.model == "" || g.effort != "" || engineWindowRe.MatchString(g.model) {
 			return g, false
 		}
 	case "cc":
@@ -200,7 +204,7 @@ func (g engine) caps() engineCaps {
 	case "pi":
 		return engineCaps{read: true, longTask: true, ownerCompact: true}
 	case "agy":
-		return engineCaps{native: true, ownerCompact: true}
+		return engineCaps{read: true, native: true, ownerCompact: true}
 	}
 	return engineCaps{} // qoder：工作中也可能报 idle，且不在 /compact 支持范围
 }

@@ -20,6 +20,11 @@ const (
 	piUsage        = `{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":12114,"cacheRead":200000,"cacheWrite":0}}}`
 	piAborted      = `{"type":"message","message":{"role":"assistant","model":"deepseek-v4.1-flash","usage":{"input":0,"cacheRead":0,"cacheWrite":0}}}`
 	piCompaction   = `{"type":"compaction","summary":"..."}`
+	agyUsage       = `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-hydrogen-low","input_tokens":2710,"cache_read_tokens":161727,"output_tokens":1617,"created_at":"2026-12-05T15:57:21Z"}`
+	agyErr         = `{"step_index":2,"type":"PLANNER_RESPONSE","status":"ERROR","model":"gemini-4-hydrogen-low","input_tokens":999999,"cache_read_tokens":0,"output_tokens":0,"created_at":"2026-12-05T15:57:25Z"}`
+	agyCanceled    = `{"step_index":3,"type":"PLANNER_RESPONSE","status":"CANCELED","model":"gemini-4-hydrogen-low","input_tokens":888888,"cache_read_tokens":0,"output_tokens":0,"created_at":"2026-12-05T15:57:26Z"}`
+	agyCheckpoint  = `{"step_index":4,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","input_tokens":18030,"cache_read_tokens":507983,"output_tokens":5273,"created_at":"2026-12-05T15:58:03Z"}`
+	agyPostCompact = `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-hydrogen-low","input_tokens":14512,"cache_read_tokens":0,"output_tokens":124,"created_at":"2026-12-05T15:58:29Z"}`
 )
 
 func lines(ls ...string) []byte { return []byte(strings.Join(ls, "\n") + "\n") }
@@ -40,6 +45,9 @@ func TestParseContextReadings(t *testing.T) {
 		{"codex 压缩后的零读数不算 0%", parseCodexCtx, lines(codexUsage, codexCompacted, codexZero), -1, 0, "after_compaction"},
 		{"pi 跳过中止回合的全零 usage", parsePiCtx, lines(piUsage, piAborted), 212114, 0, ""},
 		{"pi 压缩后无读数", parsePiCtx, lines(piUsage, piCompaction), -1, 0, "after_compaction"},
+		{"agy 正常读数含 output_tokens 且跳过 ERROR/CANCELED", parseAgyCtx, lines(agyUsage, agyErr, agyCanceled), 166054, 0, ""},
+		{"agy CHECKPOINT 忽略自身压缩前 token 并报 after_compaction", parseAgyCtx, lines(agyUsage, agyCheckpoint), -1, 0, "after_compaction"},
+		{"agy CHECKPOINT 后的新 PLANNER_RESPONSE 生效", parseAgyCtx, lines(agyUsage, agyCheckpoint, agyPostCompact), 14636, 0, ""},
 		{"不认识的行与空记录", parseClaudeCtx, lines("not json", `{"type":"user"}`), -1, 0, "no_usage"},
 	} {
 		got := c.parse(c.in)
@@ -66,6 +74,8 @@ func TestEngineWindowAndString(t *testing.T) {
 	eq(t, engineWindow("ccenv/deepseek-v4.1-flash[1M]", ""), 1_000_000, "引擎后缀 M")
 	eq(t, engineWindow("cc/foo[200k]", "claude-opus-5-5"), 200_000, "后缀优先于查表")
 	eq(t, engineWindow("cc/haiku", "claude-haiku-5-5"), 1_000_000, "按实际模型查表")
+	eq(t, engineWindow("agy/gemini-4-hydrogen-low", "gemini-4-hydrogen-low"), 1_048_576, "agy gemini-4 窗口 1<<20")
+	eq(t, engineWindow("agy/claude-opus-5-5-medium", "claude-opus-5-5-medium"), 1_000_000, "agy claude 型号沿用 1M")
 	eq(t, engineWindow("cc", "claude-fable-5-2"), 0, "未实测的型号窗口未知")
 
 	eq(t, ctxReading{used: 400_000, window: 1_000_000}.String("worker"), "ctx=400k/1M(40%) OVER", "Worker 到 40% 标 OVER")
@@ -146,6 +156,44 @@ func TestContextUsageLocatesFrozenSession(t *testing.T) {
 	writeFile(t, outside, lines(piUsage))
 	eq(t, a.contextUsage(role("pi", outside), agentObj{}).why, "bad_session", "pi 路径须在 sessions 目录下")
 	eq(t, a.contextUsage(role("pi", "p1"), agentObj{}).used, 212114, "pi 裸 session id")
+
+	// agy 固定在 ~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl。
+	agyUUID := "5f669d45-4ec9-42ec-bf6d-d11e34583d8d"
+	agyRole := func(sess string) *Role {
+		return &Role{Name: "dm_x_execute", Engine: "agy/gemini-4-hydrogen-low", Identity: &Ident{TerminalID: "term1", PaneID: "w0:p2", Kind: "agy", Session: sess}}
+	}
+	writeFile(t, filepath.Join(home, ".gemini/antigravity-cli/brain", agyUUID, ".system_generated/logs/transcript.jsonl"), lines(agyUsage))
+	eq(t, a.contextUsage(agyRole(agyUUID), agentObj{}).String("worker"), "ctx=166k/1049k(15%)", "agy 按冻结 UUID 读数")
+	eq(t, a.contextUsage(agyRole("00000000-0000-0000-0000-000000000000"), agentObj{}).why, "transcript_0", "agy 无记录时不猜别的文件")
+	eq(t, a.contextUsage(agyRole("not-a-uuid"), agentObj{}).why, "bad_session", "agy 只接受 UUID")
+	eq(t, a.contextUsage(agyRole("../"+agyUUID), agentObj{}).why, "bad_session", "agy 拒绝路径穿越")
+	agyObs := agentObj{Name: "dm_x_execute", PaneID: "w0:p2", TerminalID: "term1", Agent: "agy"}
+	agyObs.AgentSession = &struct {
+		Value string `json:"value"`
+	}{agyUUID}
+	eq(t, a.contextUsage(agyRole(""), agyObs).used, 166054, "agy 首条 prompt 后按单向补全读数")
+	agyObs.AgentSession.Value = "11111111-1111-1111-1111-111111111111"
+	eq(t, a.contextUsage(agyRole(agyUUID), agyObs).why, "identity_drift", "agy 换会话报身份漂移")
+}
+
+func TestParseAgyFixturesAndDedup(t *testing.T) {
+	full := parseAgyCtx(fixture(t, "agy_transcript.jsonl"))
+	eq(t, full.used, 16155, "真实脱敏夹具末条 PLANNER_RESPONSE 含 output")
+	eq(t, full.model, "gemini-4-hydrogen-low", "真实模型名")
+	eq(t, full.why, "", "有效读数")
+
+	after := parseAgyCtx(fixture(t, "agy_transcript_after_compact.jsonl"))
+	eq(t, after.used, -1, "CHECKPOINT 后无新用量")
+	eq(t, after.why, "after_compaction", "CHECKPOINT 后报 after_compaction")
+	eq(t, after.nativeCompactions, 1, "单次 CHECKPOINT 计 1")
+
+	// 重写重复同一 CHECKPOINT（相同 step_index + created_at）不重复计数；不同 CHECKPOINT 累加；非 /compact 的 USER_INPUT 清零。
+	cp2 := `{"step_index":8,"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","created_at":"2026-12-05T15:59:00Z"}`
+	compactIn := `{"step_index":2,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>"}`
+	userIn := `{"step_index":9,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n继续下一步\n</USER_REQUEST>"}`
+	eq(t, parseAgyCtx(lines(agyUsage, compactIn, agyCheckpoint, agyCheckpoint)).nativeCompactions, 1, "同一 CHECKPOINT 去重")
+	eq(t, parseAgyCtx(lines(agyUsage, agyCheckpoint, agyPostCompact, compactIn, cp2)).nativeCompactions, 2, "同轮两次压缩计 2")
+	eq(t, parseAgyCtx(lines(agyUsage, agyCheckpoint, cp2, userIn)).nativeCompactions, 0, "新用户轮次清零")
 }
 
 func TestStatusShowsContextReading(t *testing.T) {
