@@ -1,0 +1,275 @@
+{
+ "_doc": "Rebind operations replayed step by step (spec/v1/07-rebind.md RB-6, RB-7; 02-team.md TEAM-5). Setup: stable team O1 + W1 (or W1, W2 when workers=2) with recorded sessions; the host restarts: every member terminal and the shell anchor terminal change, runtime names are cleared (each member needs one rename), panes, kinds and sessions unchanged. Setup mutations: lost members disappear; kind_changed makes that member report another engine kind; name_taken makes another pane hold that member's role name. Each step runs rebind with the anchor confirmation (discard: rebind --discard-pending instead). fail_rename / apply_error_rename: the n-th rename of this step fails without effect / takes effect but reports an error. drift_before_commit: after renames and before the commit the member's terminal changes again ('drift'). expect: renames = rename calls in this step; pending = per-step results of the persisted plan (null = no plan); rev_delta = team_rev change since setup; members = each member's full persisted identity: 'old' = setup identity, 'new' = setup identity with the restarted terminal, 'drift' = with the drifted terminal; anchor = recorded anchor terminal old/new; audit = results of the persisted rebind audit records in order; team_update = members flagged for TEAM_UPDATE; retired = retirement records (member, op) and the member is no longer listed; state_unchanged = persisted team state is byte-identical.",
+ "cases": [
+  {
+   "name": "commit",
+   "steps": [
+    {
+     "expect": {
+      "ok": true,
+      "renames": 2,
+      "pending": null,
+      "rev_delta": 1,
+      "members": {
+       "O1": "new",
+       "W1": "new"
+      },
+      "anchor": "new",
+      "audit": [
+       "committed"
+      ],
+      "team_update": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "second_rename_fails_then_reconcile",
+   "steps": [
+    {
+     "fail_rename": 2,
+     "expect": {
+      "ok": false,
+      "renames": 2,
+      "pending": [
+       "done",
+       "started"
+      ],
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": []
+     }
+    },
+    {
+     "expect": {
+      "ok": true,
+      "renames": 1,
+      "pending": null,
+      "rev_delta": 1,
+      "members": {
+       "O1": "new",
+       "W1": "new"
+      },
+      "anchor": "new",
+      "audit": [
+       "committed"
+      ],
+      "team_update": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "rename_applied_but_error_then_reconcile",
+   "steps": [
+    {
+     "apply_error_rename": 1,
+     "expect": {
+      "ok": false,
+      "renames": 1,
+      "pending": [
+       "started",
+       ""
+      ],
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": []
+     }
+    },
+    {
+     "expect": {
+      "ok": true,
+      "renames": 1,
+      "pending": null,
+      "rev_delta": 1,
+      "members": {
+       "O1": "new",
+       "W1": "new"
+      },
+      "anchor": "new",
+      "audit": [
+       "committed"
+      ],
+      "team_update": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "drift_after_preflight_then_discard",
+   "steps": [
+    {
+     "drift_before_commit": "O1",
+     "expect": {
+      "ok": false,
+      "renames": 2,
+      "pending": [
+       "done",
+       "done"
+      ],
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": []
+     }
+    },
+    {
+     "discard": true,
+     "expect": {
+      "ok": true,
+      "renames": 0,
+      "pending": null,
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [
+       "discarded"
+      ],
+      "team_update": []
+     }
+    },
+    {
+     "expect": {
+      "ok": true,
+      "renames": 0,
+      "pending": null,
+      "rev_delta": 1,
+      "members": {
+       "O1": "drift",
+       "W1": "new"
+      },
+      "anchor": "new",
+      "audit": [
+       "discarded",
+       "committed"
+      ],
+      "team_update": []
+     }
+    }
+   ]
+  },
+  {
+   "name": "refusal_kind_changed",
+   "kind_changed": "W1",
+   "steps": [
+    {
+     "expect": {
+      "ok": false,
+      "renames": 0,
+      "pending": null,
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": [],
+      "state_unchanged": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "refusal_name_taken_by_other_pane",
+   "name_taken": "O1",
+   "steps": [
+    {
+     "expect": {
+      "ok": false,
+      "renames": 0,
+      "pending": null,
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": [],
+      "state_unchanged": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "refusal_retire_last_worker",
+   "steps": [
+    {
+     "retire": [
+      "W1"
+     ],
+     "expect": {
+      "ok": false,
+      "renames": 0,
+      "pending": null,
+      "rev_delta": 0,
+      "members": {
+       "O1": "old",
+       "W1": "old"
+      },
+      "anchor": "old",
+      "audit": [],
+      "team_update": [],
+      "state_unchanged": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "retire_lost_member",
+   "workers": 2,
+   "lost": [
+    "W2"
+   ],
+   "steps": [
+    {
+     "retire": [
+      "W2"
+     ],
+     "expect": {
+      "ok": true,
+      "renames": 2,
+      "pending": null,
+      "rev_delta": 1,
+      "members": {
+       "O1": "new",
+       "W1": "new"
+      },
+      "anchor": "new",
+      "audit": [
+       "committed"
+      ],
+      "team_update": [
+       "O1",
+       "W1"
+      ],
+      "retired": [
+       {
+        "member": "W2",
+        "op": "rebind"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

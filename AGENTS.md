@@ -17,7 +17,8 @@
 
 ## Cross-Repo Contracts & i18n
 
-- `cmd/nakama/compactgate.go` (`locks/<D>/`, `input/<D>.lock`, `ltDigest`, `contract.agents`) and `cmd/nakama/composer.go` (`emptyComposer`) are cross-process contracts shared with `awesome-skills/long-task/scripts/compact.py`. Update both repositories and their matching fixtures (`cmd/nakama/testdata/composer.json` ↔ `awesome-skills/tests/fixtures/composer.json`, golden digests) in lockstep.
+- `cmd/nakama/compactgate.go` (`locks/<D>/`, `input/<D>.lock`, `ltDigest`, `contract.agents`) and `cmd/nakama/composer.go` (`emptyComposer`) are cross-process contracts shared with `awesome-skills/long-task/scripts/compact.py`. Update both repositories and their matching fixtures (`spec/conformance/v1/herdr/{composer,lock_key}.json` ↔ `awesome-skills/tests/fixtures/composer.json` and its golden digests) in lockstep.
+- `spec/` is the protocol specification; `spec/conformance/v1/` is the single source of cross-language fixtures. When a fixture changes, regenerate `spec/conformance/v1/MANIFEST.sha256` (`TestConformanceManifest` prints the expected content) and update the matching `spec/v1/` clause in the same PR. Herdr persisted bytes (team state, ledger, identity fields, lock key D0, rule snapshots) are frozen by `spec/v1/profiles/herdr.md`.
 - Route every user-facing Chinese string literal in non-test `.go` files through `L(...)` with matching `en` and `ja` entries in `cmd/nakama/i18n_catalog.go` (`TestCatalogComplete`).
 - Keep `prompts/{zh,en,ja}/*.md` semantically mirrored with identical `<!-- ... -->` markers (`TestPromptsPerLanguage`), and update `docs/reference{,.zh-CN,.ja}.md` together.
 

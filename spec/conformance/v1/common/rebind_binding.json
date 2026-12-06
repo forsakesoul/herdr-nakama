@@ -1,0 +1,149 @@
+{
+ "_doc": "Rebind binding classification shown by status/init (spec/v1/07-rebind.md RB-5b). frozen/observed identities share one pane_id (supplied by the harness); observed_name is the current runtime name ('' = none).",
+ "cases": [
+  {
+   "name": "bound",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed_name": "n",
+   "binding": "bound"
+  },
+  {
+   "name": "same_identity_other_name",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed_name": "x",
+   "binding": "unverified"
+  },
+  {
+   "name": "same_identity_no_name",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed_name": "",
+   "binding": "unverified"
+  },
+  {
+   "name": "terminal_changed",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t2",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed_name": "n",
+   "binding": "candidate"
+  },
+  {
+   "name": "terminal_and_name_changed",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t2",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed_name": "",
+   "binding": "candidate"
+  },
+  {
+   "name": "session_changed",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s2"
+   },
+   "observed_name": "n",
+   "binding": "candidate"
+  },
+  {
+   "name": "frozen_session_empty",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": ""
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s2"
+   },
+   "observed_name": "n",
+   "binding": "candidate"
+  },
+  {
+   "name": "observed_session_empty",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": ""
+   },
+   "observed_name": "n",
+   "binding": "unverified"
+  },
+  {
+   "name": "kind_changed",
+   "role_name": "n",
+   "frozen": {
+    "terminal_id": "t1",
+    "kind": "claude",
+    "session": "s1"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "kind": "codex",
+    "session": "s1"
+   },
+   "observed_name": "n",
+   "binding": "unverified"
+  }
+ ]
+}

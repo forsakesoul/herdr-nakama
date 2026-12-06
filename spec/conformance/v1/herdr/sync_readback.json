@@ -1,0 +1,103 @@
+{
+ "_doc": "Synchronous send of op/O1-000 (O1 -> W1, reply=sync) on Herdr (spec/v1/04-messaging.md MSG-13, MSG-14). stub: prompt_error = error code returned by 'agent prompt --wait'; read_text / read_fail = result of the follow-up 'agent read'; sync_answer = W1 then records a SYNC answer with responds_to=op/O1-000 and status=DONE. expect: ok = command success; delivery/note = final ledger row of the req; submissions = 'agent prompt' calls; readbacks = 'agent read' calls; evidence: none = no read text reaches the sender, unattributed = read text is shown but the request stays open, attributed = only a linked SYNC row closes the request; open = status open items. In every case a later background auto-resend of the req MUST NOT submit again.",
+ "cases": [
+  {
+   "name": "wait_success_read_ok",
+   "stub": {
+    "read_text": "READBACK-MARK reply text"
+   },
+   "expect": {
+    "ok": true,
+    "delivery": "SENT",
+    "note": "",
+    "submissions": 1,
+    "readbacks": 1,
+    "evidence": "unattributed",
+    "open": [
+     [
+      "WAITING",
+      "op/O1-000"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "wait_success_read_fails",
+   "stub": {
+    "read_fail": true,
+    "read_text": "READBACK-MARK must not appear when the read fails"
+   },
+   "expect": {
+    "ok": true,
+    "delivery": "SENT",
+    "note": "",
+    "submissions": 1,
+    "readbacks": 1,
+    "evidence": "none",
+    "open": [
+     [
+      "WAITING",
+      "op/O1-000"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "previous_reply_still_on_screen",
+   "stub": {
+    "read_text": "READBACK-MARK [W1-000｜done]\ntask=op req=op/W1-000 from=W1 to=O1 status=DONE responds_to=op/O1-000"
+   },
+   "expect": {
+    "ok": true,
+    "delivery": "SENT",
+    "note": "",
+    "submissions": 1,
+    "readbacks": 1,
+    "evidence": "unattributed",
+    "open": [
+     [
+      "WAITING",
+      "op/O1-000"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "linked_sync_row",
+   "stub": {
+    "read_text": "READBACK-MARK reply text",
+    "sync_answer": true
+   },
+   "expect": {
+    "ok": true,
+    "delivery": "SENT",
+    "note": "",
+    "submissions": 1,
+    "readbacks": 1,
+    "evidence": "attributed",
+    "open": []
+   }
+  },
+  {
+   "name": "wait_timeout",
+   "stub": {
+    "prompt_error": "timeout",
+    "read_text": "READBACK-MARK reply text"
+   },
+   "expect": {
+    "ok": false,
+    "delivery": "SENT",
+    "note": "read_pending",
+    "submissions": 1,
+    "readbacks": 0,
+    "evidence": "none",
+    "open": [
+     [
+      "WAITING",
+      "op/O1-000"
+     ]
+    ]
+   }
+  }
+ ]
+}

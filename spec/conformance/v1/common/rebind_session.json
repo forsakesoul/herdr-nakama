@@ -1,0 +1,141 @@
+{
+ "_doc": "Rebind session decision (spec/v1/07-rebind.md RB-3, RB-5) for one member key. stable = original terminal unchanged and current name is the role name. frozen_transcript / candidate_transcript: whether the engine's native session transcript for the recorded / observed session is readable. result: pass (no confirmation used), confirmed (explicit confirmation accepted), need_confirm (needs --confirm-session <key>=<observed>), reject, hold (verify the foreground session first).",
+ "cases": [
+  {
+   "name": "observed_empty",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "",
+   "stable": true,
+   "result": "reject"
+  },
+  {
+   "name": "same",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s1",
+   "stable": false,
+   "result": "pass"
+  },
+  {
+   "name": "same_confirm_echo",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s1",
+   "stable": true,
+   "result": "pass",
+   "confirm": "s1"
+  },
+  {
+   "name": "same_confirm_mismatch",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s1",
+   "stable": true,
+   "result": "reject",
+   "confirm": "s2"
+  },
+  {
+   "name": "drift_unstable",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": false,
+   "result": "reject",
+   "confirm": "s2"
+  },
+  {
+   "name": "drift_stable_unconfirmed",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "need_confirm"
+  },
+  {
+   "name": "drift_stable_confirmed",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "confirmed",
+   "confirm": "s2"
+  },
+  {
+   "name": "drift_stable_wrong_confirm",
+   "kind": "codex",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "reject",
+   "confirm": "s3"
+  },
+  {
+   "name": "recorded_empty_unconfirmed",
+   "kind": "codex",
+   "recorded": "",
+   "observed": "s2",
+   "stable": false,
+   "result": "need_confirm"
+  },
+  {
+   "name": "recorded_empty_confirmed",
+   "kind": "codex",
+   "recorded": "",
+   "observed": "s2",
+   "stable": false,
+   "result": "confirmed",
+   "confirm": "s2"
+  },
+  {
+   "name": "transcript_frozen_readable_candidate_missing",
+   "kind": "claude",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "hold",
+   "confirm": "s2",
+   "frozen_transcript": true
+  },
+  {
+   "name": "transcript_both_readable",
+   "kind": "claude",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "confirmed",
+   "confirm": "s2",
+   "frozen_transcript": true,
+   "candidate_transcript": true
+  },
+  {
+   "name": "transcript_frozen_missing",
+   "kind": "claude",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "confirmed",
+   "confirm": "s2"
+  },
+  {
+   "name": "transcript_check_unstable_skipped",
+   "kind": "claude",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": false,
+   "result": "reject",
+   "confirm": "s2",
+   "frozen_transcript": true
+  },
+  {
+   "name": "transcript_other_engine",
+   "kind": "pi",
+   "recorded": "s1",
+   "observed": "s2",
+   "stable": true,
+   "result": "confirmed",
+   "confirm": "s2",
+   "frozen_transcript": true
+  }
+ ]
+}

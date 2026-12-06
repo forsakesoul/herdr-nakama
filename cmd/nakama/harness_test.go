@@ -369,6 +369,9 @@ func fakeHerdr(args []string) {
 			fmt.Println(os.Getenv("FAKE_PANE_TEXT"))
 		}
 	case "agent read":
+		if os.Getenv("FAKE_AGENT_READ_FAIL") != "" {
+			errOut("agent_not_found")
+		}
 		if s := os.Getenv("FAKE_AGENT_READ_TEXT"); s != "" {
 			fmt.Print(s)
 		} else {

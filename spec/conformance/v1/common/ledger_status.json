@@ -1,0 +1,686 @@
+{
+ "_doc": "Ledger rows (append order, Herdr ledger.jsonl objects) -> open items of the status view for task 'op' (spec/v1/04-messaging.md MSG-16). Each open item is [state, req]; open count = number of items. Members O1, W1, W2.",
+ "cases": [
+  {
+   "name": "replied",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "waiting",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "blocked",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "BLOCKED"
+     }
+    }
+   ],
+   "open": [
+    [
+     "BLOCKED",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "paused",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "CONTEXT_READY"
+     }
+    }
+   ],
+   "open": [
+    [
+     "PAUSED",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "registered_not_sent",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "NOT_SENT",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "crash_after_inflight",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "async"
+     },
+     "note": "in-flight"
+    }
+   ],
+   "open": [
+    [
+     "UNKNOWN",
+     "op/O1-000"
+    ],
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "report_before_delivery_ignored",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "concurrent_success",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "async"
+     },
+     "note": "in-flight"
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "late_retry",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "async"
+     },
+     "note": "in-flight"
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "async"
+     },
+     "note": "in-flight"
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "replay_keeps_effect",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "recipient_change_resets",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W2-000",
+     "from": "W2",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W2",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W2",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "async"
+     },
+     "note": "in-flight"
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W2",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "sync_answer_at_registration",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "NOT_SENT",
+     "fields": {
+      "reply": "sync"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "UNKNOWN",
+     "fields": {
+      "reply": "sync"
+     },
+     "note": "in-flight"
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SYNC",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "sync"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "superseded",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async",
+      "replaces": "op/O1-000"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-001"
+    ]
+   ]
+  },
+  {
+   "name": "cancelled",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async",
+      "cancels": "op/O1-000"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-001",
+      "status": "DONE"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "sync_answer_then_replayed",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "sync"
+     }
+    },
+    {
+     "req": "op/W1-002",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SYNC",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "BLOCKED"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "resumes": "op/W1-000",
+      "execution_request": "op/O1-000",
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-002",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "sync_control_is_not_success",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "BLOCKED"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SYNC",
+     "fields": {
+      "resumes": "op/W1-000",
+      "execution_request": "op/O1-000",
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-001",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE",
+      "resumes": "op/W1-000",
+      "resume_req": "op/O1-001"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "resumes": "op/W1-000",
+      "execution_request": "op/O1-000",
+      "reply": "async"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  }
+ ]
+}

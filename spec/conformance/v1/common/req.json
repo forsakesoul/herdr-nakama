@@ -1,0 +1,68 @@
+{
+ "_doc": "Request number grammar (spec/v1/04-messaging.md MSG-1, MSG-2, MSG-3a). A full req is '<task_id>/<instance>'; task_id: ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$; instance: ^[OWA][1-9][0-9]*-[0-9]{3,}$; field keys: ^[a-z][a-z_]{0,31}$. Limits are byte counts: body <= body_max_bytes, header <= header_max_bytes.",
+ "task_id_valid": [
+  "op",
+  "op_x",
+  "A",
+  "0.v1-x_y",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ ],
+ "task_id_invalid": [
+  "",
+  ".op",
+  "_op",
+  "-op",
+  "op/x",
+  "op x",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "任务"
+ ],
+ "instance_valid": [
+  "O1-000",
+  "W1-000",
+  "W2-003",
+  "A4-1000",
+  "W12-999"
+ ],
+ "instance_invalid": [
+  "O0-000",
+  "W1-00",
+  "X1-000",
+  "w1-000",
+  "W1-0a0",
+  "W1",
+  "W01-000",
+  "op_x/W2-003"
+ ],
+ "req_valid": [
+  "op_x/W2-003",
+  "op/O1-000",
+  "T.1/A4-1000"
+ ],
+ "req_invalid": [
+  "op_x",
+  "op_x/",
+  "/W1-000",
+  ".op/W1-000",
+  "op_x/W1-00",
+  "op_x/W1-000/x",
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/W1-000"
+ ],
+ "field_key_valid": [
+  "status",
+  "responds_to",
+  "a",
+  "execution_request",
+  "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ ],
+ "field_key_invalid": [
+  "Status",
+  "_x",
+  "1a",
+  "a-b",
+  "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  ""
+ ],
+ "body_max_bytes": 65536,
+ "header_max_bytes": 2048
+}

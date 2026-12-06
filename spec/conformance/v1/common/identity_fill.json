@@ -1,0 +1,85 @@
+{
+ "_doc": "One-way session completion (spec/v1/03-identity.md ID-2). When 'ok' is true the completed identity equals 'observed'; when false the caller keeps the frozen identity (the function's other return value is not used).",
+ "cases": [
+  {
+   "name": "complete_empty_session",
+   "frozen": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": ""
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": "S"
+   },
+   "ok": true
+  },
+  {
+   "name": "frozen_already_set",
+   "frozen": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": "S"
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": "S2"
+   },
+   "ok": false
+  },
+  {
+   "name": "observed_empty",
+   "frozen": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": ""
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": ""
+   },
+   "ok": false
+  },
+  {
+   "name": "terminal_changed",
+   "frozen": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": ""
+   },
+   "observed": {
+    "terminal_id": "t2",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": "S"
+   },
+   "ok": false
+  },
+  {
+   "name": "kind_changed",
+   "frozen": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "codex",
+    "session": ""
+   },
+   "observed": {
+    "terminal_id": "t1",
+    "pane_id": "w1:p1",
+    "kind": "claude",
+    "session": "S"
+   },
+   "ok": false
+  }
+ ]
+}

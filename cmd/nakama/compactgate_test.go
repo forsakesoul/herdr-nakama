@@ -12,14 +12,6 @@ import (
 	"time"
 )
 
-// 与 awesome-skills/tests/test_long_task_compact.py 相同的固定输入与期望值：两仓摘要须逐字节一致。
-func TestLongTaskDigestMatchesPythonGolden(t *testing.T) {
-	eq(t, ltDigest(Ident{PaneID: "w1:p2", TerminalID: "term_1", Session: "s-1"}),
-		"b06b6c79107bb0560db34fb8f15dff57ce519950acda9dd6788c2ac87aca54c3", "ASCII 身份")
-	eq(t, ltDigest(Ident{PaneID: "w1:p2", TerminalID: "term_1", Session: "/Users/中文/.pi/agent/sessions/--x--/a_😀\"\\\n\x7f.jsonl"}),
-		"9ab706f0010274ca813c11cdd733f83be30f12139453c182db3d31f82b86cd7b", "非 ASCII、代理对、转义与 DEL")
-}
-
 // ccSetup：Owner、Worker、Advisor 都是 Claude Code（空闲状态可靠，可后台自动补投）。
 func ccSetup(t *testing.T) (e *tenv, id, body string) {
 	t.Helper()
