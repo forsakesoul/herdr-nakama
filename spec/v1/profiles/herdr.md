@@ -63,17 +63,16 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 
 `compact.py` 尚未支持 qoder，也尚未覆盖 codex 默认主题；它在 awesome-skills 中的副本目前是本 fixture 的子集，P1b 统一。
 
-## Skill 加载路径（GATE-8 的覆盖依据）
+## Skill 加载路径（GATE-7 的候选集）
 
-P0 只记录证据，不改变探测代码。参考实现当前探测：显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置），以及四个默认用户级目录 `~/.claude/skills/long-task`、`~/.codex/skills/long-task`、`~/.agents/skills/long-task`、`~/.pi/agent/skills/long-task`。不自动扫描项目目录。
+参考实现按下表展开候选集（`compactgate.go` `engineSkillRoots`）。可信安装另含显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置）。项目级目录从 cwd 逐级向上，有 Git 根时止于根，否则到文件系统根；真实路径等于某个用户级目录的跳过。宁可多列：多列可信目录只会让交集更严，多列项目目录只会更多判为 disabled，都不会误判 enabled。
 
-下表来自本机安装包的文档与二进制中的字符串（2026-12 核查；Claude Code、agy、Qoder 来自二进制或 `app.asar` 中的字符串，没有可引用的文档段落），只作为 P1 的起点。标“未证实”的来源在 P1 中一律按“覆盖未证实 → disabled”处理，直到补齐证据。
+| 引擎 | 可信（用户级） | 项目级（存在即 disabled） | 证据 |
+|---|---|---|---|
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills` | `.claude/skills` | 官方文档 `code.claude.com/docs/en/skills.md`：个人级 `~/.claude/skills`；项目级为启动目录及每一级父目录直到仓库根的 `.claude/skills`。`CLAUDE_CONFIG_DIR` 替换全部 `~/.claude` 路径（`claude-directory.md`） |
+| Codex | `${CODEX_HOME:-~/.codex}/skills`、`~/.agents/skills` | `.agents/skills` | codex-cli 0.172 原生二进制中的来源名 `codex-home-skills`、`user-agent-skills`、`.agents/skills`、`system-skills`、`plugins/cache` |
+| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills`、`~/.agents/skills` | `.pi/skills`、`.agents/skills` | `@earendil-works/pi-coding-agent` 1.7.0 `docs/skills.md`「Add it to Pi」、`docs/cli.md`、`dist/core/package-manager.js` `collectAncestorAgentsSkillDirs`（仅受信任项目扫描 `.agents/skills`）。Pi 的 idle 不可靠，现阶段已在第 1 步 disabled |
+| agy | `~/.gemini/config/skills`、`~/.agents/skills` | `.agents/skills`、`_agents/skills`、`.gemini/skills`、`.claude/skills`、`.cursor/skills` | agy 二进制中的字符串（`~/.gemini/config/skills/`、`~/.agents/skills`、工作区 `.agents/skills` 等），无可引用文档 |
+| Qoder | — | — | 不支持原生压缩，第 1 步 disabled |
 
-| 引擎 | 已有证据的路径 | 未证实 |
-|---|---|---|
-| Claude Code | 项目级 `<cwd>/.claude/skills`（内置帮助文本） | 用户级 `~/.claude/skills`（推断）；`.agents/skills` 是否扫描；插件目录；环境变量 |
-| Codex | 无 | 全部（本机为包装器启动，未定位到原生二进制） |
-| Pi（`@earendil-works/pi-coding-agent` 1.7.0） | 用户级 `<agent-dir>/skills` 与 `~/.agents/skills`；项目级 `.pi/skills`，以及从 cwd 逐级向上的每个 `.agents/skills`：在 Git 仓库内止于仓库根，不在仓库内时一直到文件系统根；只有项目被信任时才扫描这些项目级 `.agents/skills`（`docs/skills.md`「Add it to Pi」，`dist/core/package-manager.js` `collectAncestorAgentsSkillDirs`）。`<agent-dir>` 默认 `~/.pi/agent`，`--agent-dir` 优先于 `PI_CODING_AGENT_DIR`（`docs/cli.md` `--agent-dir`）。额外来源：`--skill <path>`（可重复）、settings 的资源配置、Pi 包、扩展的 `skillPaths`；`--no-skills` 关闭发现与配置来源，但显式 `--skill` 仍加载（`docs/cli.md`、`docs/settings.md#resources`、`docs/packages.md`） | settings 与 Pi 包引入的具体路径需按成员的配置解析；无法解析时按未证实处理 |
-| agy | 项目级 `<workspace>/.agents/skills`，以及仓库内 `.agents/skills.json` 指向的共享目录（二进制字符串） | 用户级目录 |
-| Qoder | 用户级 `~/<配置目录>/skills`、`~/.agents/skills`（后者有设置开关），以及项目级目录（`Qoder.app` 的 `app.asar`） | 配置目录名（推断为 `.qoder`）；项目级的确切路径；`.agents/skills` 开关的默认值 |
-
+已知边界（不在候选集内，不参与判定）：Claude Code 的插件 Skill（`~/.claude/plugins`）、嵌套子目录按需加载的 `.claude/skills`、`--add-dir` 目录、企业托管目录、`~/.claude/skills/synced`；Codex 的 `system-skills`、插件缓存与配置声明的目录；Pi 的 `--skill`、settings 资源、Pi 包与扩展的 `skillPaths`；agy 的插件与 `.agents/skills.json` 指向的共享目录。用户在这些位置放置 long-task 时，Nakama 的判定不覆盖它。

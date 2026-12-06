@@ -340,13 +340,19 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
 	mark()
 	delivery, note := "NOT_SENT", ""
-	reason := withInputGate(base, func() {
+	// 锁键随身份而定：门内 check() 若首次补全 session，持有的旧门就不是压缩控制器会用的那把锁。
+	held, rekey := base, false
+	gated := func() { // 在 withInputGate(held, …) 内执行
 		// 门内再核一次：等待与取锁之间，身份、状态都可能变化（含 long-task 刚开始压缩后的 idle）。
 		if st, msg := check(); msg != "" {
 			note = msg
 			return
 		} else if st != "idle" && st != "done" {
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
+			return
+		}
+		if ltDigest(base) != ltDigest(held) {
+			rekey = true
 			return
 		}
 		if note = a.composerVeto(base); note != "" {
@@ -377,7 +383,16 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			}
 			delivery, note = "UNKNOWN", code
 		}
-	})
+	}
+	reason := withInputGate(held, gated)
+	if reason == "" && rekey {
+		// 退出旧门，以补全后的固定身份进新门，窗口、身份、状态与输入框全部重查。补全只发生一次，第二次不会再换键。
+		held, rekey, note = base, false, ""
+		reason = withInputGate(held, gated)
+		if reason == "" && rekey {
+			note = "identity_rekey"
+		}
+	}
 	if reason != "" {
 		return "NOT_SENT", reason
 	}

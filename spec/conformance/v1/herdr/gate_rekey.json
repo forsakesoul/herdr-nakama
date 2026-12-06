@@ -1,15 +1,10 @@
 {
- "_doc": "Gate re-key (spec/v1/03-identity.md ID-4). The recipient's frozen session is empty; the runtime first reports session S only inside the input gate, while the compaction window for lock_key(identity with S) exists. Target: no submission, delivery NOT_SENT with note 'compacting'. The Herdr reference implementation still submits under the old key (known defect, fixed in P1); while expected_fail is set the consumer reports it as a known failure and MUST fail once the target behavior is observed so the flag gets removed.",
- "expected_fail": "P1",
+ "_doc": "Gate re-key (spec/v1/03-identity.md ID-4). The recipient's frozen session is empty; the runtime first reports session S only inside the input gate, while the compaction window for lock_key(identity with S) exists. Expected: the sender leaves the old gate, re-enters with the filled identity, sees the window and does not submit: delivery NOT_SENT with note 'compacting'.",
  "session": "sess-late",
  "window_for": "filled_session",
  "target": {
   "delivery": "NOT_SENT",
   "note": "compacting",
   "prompts": 0
- },
- "known_defect": {
-  "delivery": "SENT",
-  "prompts": 1
  }
 }

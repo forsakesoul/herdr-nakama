@@ -1090,13 +1090,18 @@ func (a *app) statusTeam(t *Team) {
 		}
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
 		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
-		ctx, ac := reading.format(over), autoCompactState(r, kind)
+		own := r.Pane != "" && string(r.Pane) == os.Getenv("HERDR_PANE_ID")
+		ac, ltDirs := autoCompactState(r, kind, t.CWD, own)
+		ctx := reading.format(over)
 		if kind == "worker" && reading.nativeCompactions >= 2 {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)
 		}
 		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, compactionMark(r), ac)
+		if len(ltDirs) > 0 {
+			a.outf("          long_task=%s\n", strings.Join(ltDirs, ","))
+		}
 		// 调用方自己的 OVER 另写到 stderr：Owner/Advisor 常用 grep 过滤 stdout，会把本角色行一起滤掉（#42）。
-		if over && kind != "worker" && r.Pane != "" && string(r.Pane) == os.Getenv("HERDR_PANE_ID") {
+		if over && kind != "worker" && own {
 			a.warnf(L("本角色 %s 已到整理阈值（%s%s）：到安全停点按协议整理上下文。"), rn, ctx, ac)
 		}
 	}

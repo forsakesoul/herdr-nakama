@@ -164,83 +164,189 @@ func (a *app) lockAttempt(t *Team, req string, d time.Duration) (release func(),
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true
 }
 
-// 已安装 long-task 的契约版本：inputLock=-1 表示没找到（long-task 是可选的），0 表示找到但不支持输入锁（旧版）。
-// Owner/Advisor 的自动压缩只在 inputLock≥1 且引擎 kind 在 agents 内时启用：旧版不取输入锁，挡不住"发送开始后才进入压缩"；
-// 旧版 contract 不输出 agents 字段时按仅支持 claude/codex/pi 处理。
-// ponytail: 只查常见的 Skill 安装位置，自定义位置用 NAKAMA_LONG_TASK_DIR 指定。
+// long-task 的 contract：inputLock=0 表示脚本在但不支持 contract 或输入锁（旧版）；旧版 contract 不输出 agents 时按仅支持 claude/codex/pi。
 type ltContract struct {
-	inputLock int
-	agents    map[string]bool
+	inputLock   int
+	agents      map[string]bool
+	dualRefusal bool // 声明 dual_context_refusal：脚本自己拒绝 Herdr 与 Orca 上下文并存
+	unreadable  bool // 目录在但 scripts/compact.py 不是可读文件
 }
 
 func legacyLongTaskAgents() map[string]bool {
 	return map[string]bool{"claude": true, "codex": true, "pi": true}
 }
 
-var longTaskContract = sync.OnceValue(probeLongTask)
-
-func probeLongTask() ltContract {
+// 各引擎实际加载 Skill 的位置（spec/v1/profiles/herdr.md「Skill 加载路径」）。
+// trusted 是用户级安装目录，只有其中的 contract 会被执行；project 是 cwd 及其祖先（有 Git 根时止于根）下的项目级目录：
+// 那里的 long-task 一律不执行，存在副本即判 disabled（同名模块可改变脚本行为，逐字节相同也不例外）。
+// ponytail: 插件、引擎配置声明的额外目录、子目录按需发现不在候选集内，是档案记录的已知边界。
+func engineSkillRoots(kind string) (trusted, project []string) {
 	home := os.Getenv("HOME")
-	dirs := []string{os.Getenv("NAKAMA_LONG_TASK_DIR"),
-		filepath.Join(home, ".claude", "skills", "long-task"), filepath.Join(home, ".codex", "skills", "long-task"),
-		filepath.Join(home, ".agents", "skills", "long-task"), filepath.Join(home, ".pi", "agent", "skills", "long-task")}
-	best := ltContract{inputLock: -1}
-	for _, d := range dirs {
-		script := filepath.Join(d, "scripts", "compact.py")
-		if d == "" || !readableFile(script) {
-			continue
+	env := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		out, err := exec.CommandContext(ctx, "python3", "-I", script, "contract").Output()
-		cancel()
-		var c struct {
-			InputLock int      `json:"input_lock"`
-			Agents    []string `json:"agents"`
-		}
-		cur := ltContract{inputLock: 0}
-		if err == nil && json.Unmarshal(out, &c) == nil {
-			cur.inputLock = c.InputLock
-			if c.Agents != nil {
-				cur.agents = make(map[string]bool, len(c.Agents))
-				for _, ag := range c.Agents {
-					cur.agents[ag] = true
-				}
-			} else if cur.inputLock >= 1 {
-				cur.agents = legacyLongTaskAgents()
-			}
-		}
-		if cur.inputLock > best.inputLock || (cur.inputLock == best.inputLock && len(cur.agents) > len(best.agents)) {
-			best = cur
-		}
+		return def
 	}
-	return best
+	agents := filepath.Join(home, ".agents", "skills")
+	switch kind {
+	case "claude":
+		return []string{filepath.Join(env("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "skills")}, []string{".claude/skills"}
+	case "codex":
+		return []string{filepath.Join(env("CODEX_HOME", filepath.Join(home, ".codex")), "skills"), agents}, []string{".agents/skills"}
+	case "pi":
+		return []string{filepath.Join(env("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "skills"), agents}, []string{".pi/skills", ".agents/skills"}
+	case "agy":
+		return []string{filepath.Join(home, ".gemini", "config", "skills"), agents}, []string{".agents/skills", "_agents/skills", ".gemini/skills", ".claude/skills", ".cursor/skills"}
+	}
+	return nil, nil
 }
 
-// Owner/Advisor 经 long-task 自动压缩的前提：读数、long-task、可靠的空闲状态，以及支持输入锁和该引擎的 long-task。
-func autoCompactState(r *Role, kind string) string {
+type ltCandidates struct {
+	trusted   []string // 去重后的可信 long-task 目录（真实路径）
+	untrusted []string // 项目级副本
+}
+
+// longTaskCandidates 展开某引擎在 cwd 下的候选集；只看目录是否存在，不执行任何脚本。
+func longTaskCandidates(kind, cwd string) ltCandidates {
+	roots, project := engineSkillRoots(kind)
+	var c ltCandidates
+	seen := map[string]bool{}
+	add := func(dir string) {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			if rp := realPath(dir); !seen[rp] {
+				seen[rp] = true
+				c.trusted = append(c.trusted, rp)
+			}
+		}
+	}
+	if d := os.Getenv("NAKAMA_LONG_TASK_DIR"); d != "" {
+		add(d)
+	}
+	trustedRoot := map[string]bool{}
+	for _, r := range roots {
+		add(filepath.Join(r, "long-task"))
+		trustedRoot[realPath(r)] = true
+	}
+	if cwd == "" {
+		return c
+	}
+	stop := ""
+	for d := realPath(cwd); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			stop = d
+			break
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	for d := realPath(cwd); ; d = filepath.Dir(d) {
+		for _, p := range project {
+			root := filepath.Join(d, p)
+			lt := filepath.Join(root, "long-task")
+			if _, err := os.Lstat(lt); err != nil || trustedRoot[realPath(root)] || seen[realPath(lt)] {
+				continue // 不存在，或就是用户级目录 / 同一份可信安装（符号链接）
+			}
+			c.untrusted = append(c.untrusted, lt)
+		}
+		if d == stop || filepath.Dir(d) == d {
+			break
+		}
+	}
+	return c
+}
+
+var (
+	ltMu    sync.Mutex
+	ltCache = map[string]ltContract{}
+)
+
+// longTaskContract 执行一份可信安装的 contract，进程内按目录缓存。测试可替换。
+var longTaskContract = func(dir string) ltContract {
+	ltMu.Lock()
+	defer ltMu.Unlock()
+	if c, ok := ltCache[dir]; ok {
+		return c
+	}
+	c := probeContract(dir)
+	ltCache[dir] = c
+	return c
+}
+
+func probeContract(dir string) ltContract {
+	script := filepath.Join(dir, "scripts", "compact.py")
+	if !readableFile(script) {
+		return ltContract{unreadable: true}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	out, err := exec.CommandContext(ctx, "python3", "-I", script, "contract").Output()
+	cancel()
+	var c struct {
+		InputLock   int      `json:"input_lock"`
+		Agents      []string `json:"agents"`
+		DualRefusal int      `json:"dual_context_refusal"`
+	}
+	if err != nil || json.Unmarshal(out, &c) != nil {
+		return ltContract{}
+	}
+	cur := ltContract{inputLock: c.InputLock, dualRefusal: c.DualRefusal >= 1}
+	if c.Agents != nil {
+		cur.agents = make(map[string]bool, len(c.Agents))
+		for _, ag := range c.Agents {
+			cur.agents[ag] = true
+		}
+	} else if cur.inputLock >= 1 {
+		cur.agents = legacyLongTaskAgents()
+	}
+	return cur
+}
+
+// Owner/Advisor 经 long-task 自动压缩的判定（GATE-8）：读数、long-task、可靠的空闲状态；候选集无项目副本；
+// 所有可信候选都支持输入锁与该引擎（取交集）；角色自己的终端没有双宿主上下文。
+// own 为真表示本次 status 运行在该角色自己的终端里；否则读数只作展示，须全部候选声明 dual_context_refusal 才显示 enabled。
+func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 	if kind != "owner" && kind != "advisor" {
-		return ""
+		return "", nil
 	}
 	g, ok := parseEngine(r.Engine)
 	c := g.caps()
 	switch {
 	case !ok || !c.read:
-		return " auto_compact=disabled(no_reading)"
+		return " auto_compact=disabled(no_reading)", nil
 	case !c.longTask:
-		return " auto_compact=disabled(no_long_task)"
+		return " auto_compact=disabled(no_long_task)", nil
 	case !c.idle:
-		return " auto_compact=disabled(idle_unreliable)"
+		return " auto_compact=disabled(idle_unreliable)", nil
 	}
-	lt := longTaskContract()
+	cand := longTaskCandidates(g.kind(), cwd)
 	switch {
-	case lt.inputLock < 0:
-		return " auto_compact=disabled(long_task_missing)"
-	case lt.inputLock < 1:
-		return " auto_compact=disabled(long_task_outdated)"
-	case !lt.agents[g.kind()]:
-		return " auto_compact=disabled(long_task_no_engine)"
+	case len(cand.untrusted) > 0:
+		return " auto_compact=disabled(long_task_untrusted_copy)", cand.untrusted
+	case len(cand.trusted) == 0:
+		return " auto_compact=disabled(long_task_missing)", nil
 	}
-	return " auto_compact=enabled"
+	allDual := true
+	for _, d := range cand.trusted {
+		lt := longTaskContract(d)
+		switch {
+		case lt.unreadable:
+			return " auto_compact=disabled(long_task_unreadable)", cand.trusted
+		case lt.inputLock < 1:
+			return " auto_compact=disabled(long_task_outdated)", cand.trusted
+		case !lt.agents[g.kind()]:
+			return " auto_compact=disabled(long_task_no_engine)", cand.trusted
+		}
+		allDual = allDual && lt.dualRefusal
+	}
+	switch {
+	case own && os.Getenv("ORCA_TERMINAL_HANDLE") != "":
+		// 已发布的旧脚本不检查 Orca 上下文，可能在双宿主终端里以 Herdr 身份建窗。
+		return " auto_compact=disabled(dual_context)", cand.trusted
+	case !own && !allDual:
+		return " auto_compact=disabled(other_terminal)", cand.trusted
+	}
+	return " auto_compact=enabled", cand.trusted
 }
 
 func compactionMark(r *Role) string {
