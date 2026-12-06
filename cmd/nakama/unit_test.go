@@ -98,7 +98,7 @@ func TestParseEngine(t *testing.T) {
 			t.Errorf("%s → %+v,%v，期望 %+v", in, got, valid, want)
 		}
 	}
-	for _, in := range []string{"", "codex", "codex/m\nx", "pi", "cc:high", "ccenv/m:high", "ccenv./m", "ccenv.official/m:high", "qoder/m:low", "x/y", "pi/m with space", "pi/m:Low", "agy", "agy/m:high"} {
+	for _, in := range []string{"", "codex", "codex/m\nx", "pi", "cc:high", "ccenv/m:high", "ccenv./m", "ccenv.official/m:high", "qoder/m:low", "x/y", "pi/m with space", "pi/m:Low", "agy", "agy/m:high", "agy/m[1M]", "agy/gemini-4-hydrogen-low[200k]"} {
 		if _, valid := parseEngine(in); valid {
 			t.Errorf("%q 应非法", in)
 		}

@@ -266,7 +266,7 @@
 <!-- /role -->
 <!-- role:owner,advisor -->
 - Owner、Advisor 除派单、收到回报和巡检外，在任务结清（准备清理任务目录前）以及与用户直接对话完成一个阶段（如一次部署、一轮验收）后，以及每次在安全停点结束本轮之前，也运行状态命令，读本角色那一行的读数；不用 grep 等过滤掉本角色行。在本角色 pane 内运行时，本角色到阈值会另在 stderr 输出一行 WARN，不要丢弃 stderr。与用户直接对话时，回复完当前阶段且没有待用户答复的问题即为安全停点。
-- 状态命令显示本角色 OVER 且 auto_compact=enabled 时，Owner、Advisor 在自身安全停点（无未收束工具；应发结果已投递，NOT_SENT/UNKNOWN 不得写成已投递；不跨越暂停或取消；没有待用户答复的问题；已派出的请求对方仍在执行，短时间内不会有回报）使用 long-task Skill 的自动压缩分支整理本角色上下文；本协议即其授权来源，不再向用户确认。压缩窗口内发给本角色的消息会以 compacting 未送达，发件方按后台补投处理。auto_compact=disabled 时只保存恢复信息，并向用户报告“已到阈值、未压缩”、括号中的原因及手动 /compact 入口。
+- 状态命令显示本角色 OVER 且 auto_compact=enabled 时，Owner、Advisor 在自身安全停点（无未收束工具；应发结果已投递，NOT_SENT/UNKNOWN 不得写成已投递；不跨越暂停或取消；没有待用户答复的问题；已派出的请求对方仍在执行，短时间内不会有回报；agy 角色另须确认没有仍在运行的后台命令（含 Ctrl+B 转入后台的）、子代理或定时器，否则先等待它们结束或取消再整理）使用 long-task Skill 的自动压缩分支整理本角色上下文；本协议即其授权来源，不再向用户确认。压缩窗口内发给本角色的消息会以 compacting 未送达，发件方按后台补投处理。auto_compact=disabled 时只保存恢复信息，并向用户报告“已到阈值、未压缩”、括号中的原因及手动 /compact 入口。
 <!-- /role -->
 - 一次整理只压缩一次；压缩后没有新执行进展且输入预算未变化时，不重复发起整理；原生自动压缩已满足本轮整理时复用其证据，未释放空间不循环压缩。
 
@@ -311,7 +311,7 @@
 ### Owner 压缩
 
 - 核对任务/server/Worker 名称→pane、引擎、停止写入且 idle/done、输入框处于普通编辑状态后，记录压缩前事件或输出边界；Codex、Claude Code（cc/ccenv）、Pi、agy 的原生 /compact 由 Owner 单独投递一次，可用 herdr agent prompt "<实际 Worker 名称>" '/compact' --wait --timeout 120000；不向 working/blocked/unknown Worker 发命令，不让 Worker 用普通回复模拟压缩。
-- 投递成功或 idle 不能证明压缩完成，首次路径须运行核验；get/read 核对本次原生完成输出或压缩事件，失败/超时先补读原始错误和状态、不盲目重发，保留恢复信息等待恢复，不自动清空会话或换 Worker。
+- 投递成功或 idle 不能证明压缩完成，首次路径须运行核验；get/read 核对本次原生完成输出或压缩事件（对 agy 以冻结 session 的 transcript 出现投递后的新 CHECKPOINT 为主要证据，pane 可见区完成报告只作辅助；投递前先记下最后一个 CHECKPOINT 的 step_index 与 created_at，超时 120 秒仍无新边界时不重发），失败/超时先补读原始错误和状态、不盲目重发，保留恢复信息等待恢复，不自动清空会话或换 Worker。
 - 确认完成后，Owner 以新唯一请求号关联原整理请求，带有效交接包、职责胶囊、恢复信息（含取消标记与失效指令）、最新编组、resumes=当前 CONTEXT_READY 通知 req 及 execution_request=原执行交接消息 req 发 [CONTEXT_RESUME]；Worker 完成或停点始终 responds_to=execution_request，不关联恢复消息或中途答疑；先只读复核职责、取消状态、resumes、身份、版本及 git status/diff/HEAD 一致再继续，发现漂移则 BLOCKED。
 - 不支持的引擎保留恢复信息并说明缺口；独立新任务由 Owner 在上一任务交付后安排新会话及完整初始化，不自动复用旧任务历史。
 - 每个整理请求最多执行一次压缩，准备停点期间已发生原生自动压缩则先核对本轮事件及当前用量并复用其结果；压缩后可靠读数仍超过处理阈值或未释放空间时交 Owner 裁决，不能循环压缩，用量不可得则注明缺口。

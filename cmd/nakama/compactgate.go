@@ -23,6 +23,7 @@ import (
 //     文件运行中不删除、不替换，进程退出时锁由内核释放，所以没有过期回收。
 //   - D = sha256(Python json.dumps({pane_id, terminal_id, session}, sort_keys=True))，按其默认的
 //     ", "/": " 分隔与 ensure_ascii 转义逐字节复现。
+//   - compact.py contract 输出 {"input_lock": 1, "agents": [...]}；旧版不含 agents 字段时视为仅支持 claude/codex/pi。
 // 修改任一项须两仓同步，并更新两侧的固定样例测试。
 
 func ltRoot() string {
@@ -163,17 +164,27 @@ func (a *app) lockAttempt(t *Team, req string, d time.Duration) (release func(),
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true
 }
 
-// 已安装 long-task 的契约版本：-1 表示没找到（long-task 是可选的），0 表示找到但不支持输入锁（旧版）。Owner/Advisor 的自动压缩只在 ≥1 时启用：
-// 旧版 long-task 不取输入锁，挡不住"发送开始后才进入压缩"。
+// 已安装 long-task 的契约版本：inputLock=-1 表示没找到（long-task 是可选的），0 表示找到但不支持输入锁（旧版）。
+// Owner/Advisor 的自动压缩只在 inputLock≥1 且引擎 kind 在 agents 内时启用：旧版不取输入锁，挡不住"发送开始后才进入压缩"；
+// 旧版 contract 不输出 agents 字段时按仅支持 claude/codex/pi 处理。
 // ponytail: 只查常见的 Skill 安装位置，自定义位置用 NAKAMA_LONG_TASK_DIR 指定。
+type ltContract struct {
+	inputLock int
+	agents    map[string]bool
+}
+
+func legacyLongTaskAgents() map[string]bool {
+	return map[string]bool{"claude": true, "codex": true, "pi": true}
+}
+
 var longTaskContract = sync.OnceValue(probeLongTask)
 
-func probeLongTask() int {
+func probeLongTask() ltContract {
 	home := os.Getenv("HOME")
 	dirs := []string{os.Getenv("NAKAMA_LONG_TASK_DIR"),
 		filepath.Join(home, ".claude", "skills", "long-task"), filepath.Join(home, ".codex", "skills", "long-task"),
 		filepath.Join(home, ".agents", "skills", "long-task"), filepath.Join(home, ".pi", "agent", "skills", "long-task")}
-	best := -1
+	best := ltContract{inputLock: -1}
 	for _, d := range dirs {
 		script := filepath.Join(d, "scripts", "compact.py")
 		if d == "" || !readableFile(script) {
@@ -183,38 +194,51 @@ func probeLongTask() int {
 		out, err := exec.CommandContext(ctx, "python3", "-I", script, "contract").Output()
 		cancel()
 		var c struct {
-			InputLock int `json:"input_lock"`
+			InputLock int      `json:"input_lock"`
+			Agents    []string `json:"agents"`
 		}
-		if err != nil || json.Unmarshal(out, &c) != nil {
-			c.InputLock = 0 // 旧版没有 contract 子命令
+		cur := ltContract{inputLock: 0}
+		if err == nil && json.Unmarshal(out, &c) == nil {
+			cur.inputLock = c.InputLock
+			if c.Agents != nil {
+				cur.agents = make(map[string]bool, len(c.Agents))
+				for _, ag := range c.Agents {
+					cur.agents[ag] = true
+				}
+			} else if cur.inputLock >= 1 {
+				cur.agents = legacyLongTaskAgents()
+			}
 		}
-		best = max(best, c.InputLock)
+		if cur.inputLock > best.inputLock || (cur.inputLock == best.inputLock && len(cur.agents) > len(best.agents)) {
+			best = cur
+		}
 	}
 	return best
 }
 
-// Owner/Advisor 经 long-task 自动压缩的前提：读数、long-task、可靠的空闲状态，以及支持输入锁的 long-task。
+// Owner/Advisor 经 long-task 自动压缩的前提：读数、long-task、可靠的空闲状态，以及支持输入锁和该引擎的 long-task。
 func autoCompactState(r *Role, kind string) string {
 	if kind != "owner" && kind != "advisor" {
 		return ""
 	}
 	g, ok := parseEngine(r.Engine)
 	c := g.caps()
-	why := ""
 	switch {
 	case !ok || !c.read:
-		why = "no_reading"
+		return " auto_compact=disabled(no_reading)"
 	case !c.longTask:
-		why = "no_long_task"
+		return " auto_compact=disabled(no_long_task)"
 	case !c.idle:
-		why = "idle_unreliable"
-	case longTaskContract() < 0:
-		why = "long_task_missing"
-	case longTaskContract() < 1:
-		why = "long_task_outdated"
+		return " auto_compact=disabled(idle_unreliable)"
 	}
-	if why != "" {
-		return " auto_compact=disabled(" + why + ")"
+	lt := longTaskContract()
+	switch {
+	case lt.inputLock < 0:
+		return " auto_compact=disabled(long_task_missing)"
+	case lt.inputLock < 1:
+		return " auto_compact=disabled(long_task_outdated)"
+	case !lt.agents[g.kind()]:
+		return " auto_compact=disabled(long_task_no_engine)"
 	}
 	return " auto_compact=enabled"
 }

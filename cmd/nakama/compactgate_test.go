@@ -302,17 +302,17 @@ func TestAutoResendChecksFrozenIdentityAndLiveness(t *testing.T) {
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_r/O1-004", "--to", "A1", "--wait-idle", "5s"), "不能改收件人", "不能转交")
 }
 
-// 空闲状态不可靠的引擎（pi、qoder、agy）拒绝后台自动补投。
+// 空闲状态不可靠的引擎（pi、qoder）拒绝后台自动补投；cc、codex、agy 空闲可靠。
 func TestAutoResendRequiresReliableIdle(t *testing.T) {
 	e, id, body := sendSetup(t, false) // normal 配置的 Worker 是 pi
 	t.Setenv("FAKE_WORKING_SUFFIX", "_execute")
 	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_p", "--to", "W1", "--title", "派单：pi", "--file", body)
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_p/O1-000", "--wait-idle", "5s"), "空闲状态不可靠", "pi 拒绝")
-	for _, g := range []string{"pi/m:low", "qoder/m", "agy/m"} {
+	for _, g := range []string{"pi/m:low", "qoder/m"} {
 		eng, _ := parseEngine(g)
 		eq(t, eng.caps().idle, false, g+" 空闲不可靠")
 	}
-	for _, g := range []string{"cc", "ccenv/m", "codex/m:high"} {
+	for _, g := range []string{"cc", "ccenv/m", "codex/m:high", "agy/m"} {
 		eng, _ := parseEngine(g)
 		eq(t, eng.caps().idle, true, g+" 空闲可靠")
 	}
@@ -378,11 +378,15 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 
 	old := longTaskContract
 	t.Cleanup(func() { longTaskContract = old })
-	longTaskContract = func() int { return 0 }
+	longTaskContract = func() ltContract { return ltContract{inputLock: 0} }
 	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=disabled(long_task_outdated)", "旧版 long-task 不支持输入锁")
-	longTaskContract = func() int { return 1 }
-	t.Cleanup(func() { longTaskContract = old })
-	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=enabled", "契约满足时 enabled")
+	longTaskContract = func() ltContract { return ltContract{inputLock: 1, agents: legacyLongTaskAgents()} }
+	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=enabled", "旧契约对 claude 仍 enabled")
+	eq(t, autoCompactState(&Role{Engine: "agy/m"}, "owner"), " auto_compact=disabled(long_task_no_engine)", "旧契约未含 agy 时报 long_task_no_engine")
+	longTaskContract = func() ltContract {
+		return ltContract{inputLock: 1, agents: map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}}
+	}
+	eq(t, autoCompactState(&Role{Engine: "agy/m"}, "owner"), " auto_compact=enabled", "契约含 agy 时 enabled")
 
 	lock := e.compactionLock(e.ident("W1"))
 	os.MkdirAll(lock, 0o700)
@@ -391,9 +395,15 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 	os.Chtimes(lock, past, past)
 	has(t, line(e.mustRun("status", "--team", id), "W1"), " compaction-stuck", "超过时限标卡住")
 
-	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading", "agy/m": "no_reading"} {
+	probed := false
+	longTaskContract = func() ltContract {
+		probed = true
+		return ltContract{inputLock: 1, agents: map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}}
+	}
+	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading"} {
 		eq(t, autoCompactState(&Role{Engine: g}, "owner"), " auto_compact=disabled("+want+")", g)
 	}
+	eq(t, probed, false, "引擎能力不满足时不探测 long-task")
 }
 
 // context_full：收件人用量 ≥90% 且没有已生效的原生压缩时，新请求不投递；回报与控制类消息照常；读数未知照常。
@@ -437,19 +447,25 @@ func TestContextFullGuard(t *testing.T) {
 
 }
 
-// long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁 → 1。
+// long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁但无 agents → 仅 claude/codex/pi，带 agents 按列表启用。
 func TestProbeLongTask(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("NAKAMA_LONG_TASK_DIR", "")
-	eq(t, probeLongTask(), -1, "没装")
+	eq(t, probeLongTask().inputLock, -1, "没装")
 	script := filepath.Join(home, ".claude/skills/long-task/scripts/compact.py")
 	writeFile(t, script, []byte("import sys\nsys.exit(2)\n"))
-	eq(t, probeLongTask(), 0, "旧版")
+	eq(t, probeLongTask().inputLock, 0, "旧版")
 	custom := filepath.Join(home, "custom")
 	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1}')\n"))
 	t.Setenv("NAKAMA_LONG_TASK_DIR", custom)
-	eq(t, probeLongTask(), 1, "自定义位置的新版优先取最高版本")
+	lt := probeLongTask()
+	eq(t, lt.inputLock, 1, "自定义位置的新版优先取最高版本")
+	eq(t, lt.agents["claude"] && lt.agents["codex"] && lt.agents["pi"] && !lt.agents["agy"], true, "缺 agents 时按旧版只认 claude/codex/pi")
+	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1, \"agents\": [\"claude\", \"codex\", \"pi\", \"agy\"]}')\n"))
+	lt2 := probeLongTask()
+	eq(t, lt2.inputLock, 1, "带 agents 的契约版本")
+	eq(t, lt2.agents["agy"], true, "带 agents 时识别 agy")
 }
 
 func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {

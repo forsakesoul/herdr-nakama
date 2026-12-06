@@ -65,11 +65,16 @@ var ctxWindowByModel = []struct {
 	window int
 }{
 	{"claude-opus-5", 1_000_000}, {"claude-sonnet-5", 1_000_000}, {"claude-haiku-5", 1_000_000},
+	// agy 实测 /context 与 statusLine 的 context_window_size（1<<20，40% 为 419.4k）。
+	{"gemini-4-", 1_048_576},
 	// codex 会话自报的 model_context_window（本机 rollout 统计）。
 	{"gpt-6.1-sol", 475_000}, {"gpt-6.2-sol", 475_000}, {"gpt-6-luna", 258_400}, {"gpt-6.2-astra", 258_400},
 }
 
-var engineWindowRe = regexp.MustCompile(`\[([0-9]+)([KkMm])\]$`)
+var (
+	engineWindowRe = regexp.MustCompile(`\[([0-9]+)([KkMm])\]$`)
+	agyUUIDRe      = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+)
 
 // obs 是 status 刚取得的 pane 观测。观测到的身份与冻结身份不一致（换了会话、终端或名称）时报
 // identity_drift，不再展示冻结会话的旧读数。codex/agy 首条 prompt 后才上报 session，冻结值可能仍为空，
@@ -133,6 +138,12 @@ func sessionTranscript(kind, s string) (string, func([]byte) ctxReading, string)
 	case "pi":
 		root, parse = filepath.Join(envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "sessions"), parsePiCtx
 		pattern = filepath.Join(root, "*", "*_"+s+".jsonl")
+	case "agy":
+		if !agyUUIDRe.MatchString(s) {
+			return "", nil, "bad_session"
+		}
+		root, parse = filepath.Join(home, ".gemini", "antigravity-cli", "brain"), parseAgyCtx
+		pattern = filepath.Join(root, s, ".system_generated", "logs", "transcript.jsonl")
 	default:
 		return "", nil, "unsupported_engine"
 	}
@@ -316,6 +327,58 @@ func parsePiCtx(b []byte) ctxReading {
 			}
 		}
 	})
+}
+
+func parseAgyCtx(b []byte) ctxReading {
+	seen := map[string]bool{}
+	return scanCtx(b, func(raw map[string]json.RawMessage, c *ctxReading) {
+		status := str(raw, "status")
+		if status == "ERROR" || status == "CANCELED" || status == "CANCELLED" {
+			return
+		}
+		switch str(raw, "type") {
+		case "USER_INPUT":
+			// /compact 会记作一条 USER_INPUT，不算新一轮业务输入；其余用户输入清零本轮压缩计数。
+			if agyUserText(str(raw, "content")) != "/compact" {
+				c.nativeCompactions = 0
+			}
+		case "CHECKPOINT":
+			// 压缩会重写 transcript：用 (step_index, created_at) 去重，且忽略 CHECKPOINT 自身携带的压缩前 token。
+			var step int
+			_ = json.Unmarshal(raw["step_index"], &step)
+			key := strconv.Itoa(step) + "|" + str(raw, "created_at")
+			if !seen[key] {
+				seen[key] = true
+				c.nativeCompactions++
+			}
+			compacted(c)
+		case "PLANNER_RESPONSE":
+			var r struct {
+				Model string `json:"model"`
+				In    int    `json:"input_tokens"`
+				Cache int    `json:"cache_read_tokens"`
+				Out   int    `json:"output_tokens"`
+			}
+			if json.Unmarshal(raw["model"], &r.Model) != nil && raw["model"] != nil {
+				return
+			}
+			_ = json.Unmarshal(raw["input_tokens"], &r.In)
+			_ = json.Unmarshal(raw["cache_read_tokens"], &r.Cache)
+			_ = json.Unmarshal(raw["output_tokens"], &r.Out)
+			if n := r.In + r.Cache + r.Out; n > 0 {
+				c.used, c.model = n, r.Model
+			}
+		}
+	})
+}
+
+func agyUserText(s string) string {
+	if _, after, ok := strings.Cut(s, "<USER_REQUEST>"); ok {
+		if body, _, ok := strings.Cut(after, "</USER_REQUEST>"); ok {
+			return strings.TrimSpace(body)
+		}
+	}
+	return strings.TrimSpace(s)
 }
 
 // status 行尾的读数段：ctx=412k/1M(41%)，超过本角色比例时追加 OVER；窗口未知只给用量。
