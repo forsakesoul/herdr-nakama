@@ -18,12 +18,13 @@
 ## 能力契约 `[client:compact]` `[impl]`
 
 - **GATE-6** `compact.py contract` 输出 `{"input_lock": 1, "agents": [...]}`。不含 `agents` 字段的旧输出视为只支持 claude、codex、pi。
-- **GATE-7 现状**（P1 之前的参考实现，`compactgate.go` `autoCompactState` / `probeLongTask`）：只对 Owner 与 Advisor 判定，依次要求引擎提供上下文读数、支持 long-task、idle 状态可靠；然后依次探测显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置，可以指向项目内）与四个默认用户级目录（见 `profiles/herdr.md`），对找到的每一份执行 `compact.py contract`，取“能力最强”的一份，要求输入锁 ≥ 1 且 `agents` 含该引擎。不会自动扫描项目目录，也就不知道成员实际是否加载了项目级副本；也不检查双上下文。
-- **GATE-8 目标**（P1 起生效，P3 补双上下文）：自动压缩是否启用由 Nakama 判定，**完全不依赖 prompt**：
-  - 候选集必须覆盖成员实际会加载的 Skill 路径（档案按引擎列出）；覆盖未证实时判为 disabled；
-  - 只执行可信安装（用户级安装目录与显式覆盖目录）中的 contract；
-  - 项目目录或额外目录中存在副本时，即使与可信安装逐字节相同，也判为 disabled，且不执行该副本；
-  - 对目标的运行时、引擎和输入锁取所有候选的交集；能力未知时判为 disabled；
-  - 角色自己的终端同时存在两个宿主的上下文（如 `HERDR_PANE_ID` 与 `ORCA_TERMINAL_HANDLE` 并存）时判为 disabled（`dual_context`），因为已发布的旧脚本不会拒绝双上下文；
-  - “显示为 enabled”与“角色据此启动压缩”分开：角色只能依据在**自己终端**中运行 `status` 得到的本角色那一行启动压缩；在其他终端看到的行只作展示，无论显示什么都不能作为该角色启动的依据；
-  - 无法证明启动环境唯一（例如从其他终端查看）时，只有当全部可加载候选的 contract 都声明 `dual_context_refusal: 1`，该行才可显示为 enabled。
+- **GATE-7** 自动压缩是否启用由 Nakama 判定，**完全不依赖 prompt**，只对 Owner 与 Advisor 判定（`compactgate.go` `autoCompactState` / `longTaskCandidates`）：
+  1. 引擎提供上下文读数、支持 long-task、idle 状态可靠，否则 `no_reading` / `no_long_task` / `idle_unreliable`；
+  2. 按成员的引擎与编组 cwd 展开候选集（档案「Skill 加载路径」）：可信安装 = 显式覆盖目录与该引擎的用户级目录；项目级 = cwd 及其祖先（有 Git 根时止于根）下该引擎的项目级目录。真实路径相同的视为同一份；
+  3. 项目级目录中存在 long-task 副本（且不是指向可信安装的同一份）时判为 `long_task_untrusted_copy`，即使逐字节相同；该副本 MUST NOT 被执行；
+  4. 没有可信安装时 `long_task_missing`；对每一份可信安装执行 `compact.py contract` 并取**交集**：任一份脚本不可读 `long_task_unreadable`、不支持输入锁 `long_task_outdated`、`agents` 不含该引擎 `long_task_no_engine`；
+  5. 本次 `status` 运行在该角色自己的终端（`HERDR_PANE_ID` 等于成员 pane）且同时存在 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时判为 `dual_context`，因为已发布的旧脚本不会拒绝双上下文；
+  6. 在其他终端看到的行只作展示：只有当全部可信候选都声明 `dual_context_refusal: 1` 时才显示 enabled，否则 `other_terminal`。角色只能依据自己终端里本角色那一行启动压缩。
+
+  `status` 在 Owner/Advisor 行下方以 `long_task=` 列出参与判定的候选（项目副本或可信安装）。档案未列入候选集的来源（插件、额外目录等）是已知边界，记录在档案中，不参与判定。
+- **GATE-8** fixture 化留待 P1b（`compact.py` 接入同一 fixture）；参考实现的判定由 `compactgate_test.go` `TestAutoCompactCandidates` 覆盖。

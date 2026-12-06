@@ -1116,3 +1116,19 @@ func TestDraftPreventsDelivery(t *testing.T) {
 	t.Setenv("FAKE_COMPOSER", "")
 	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000"), "delivery=SENT", "草稿处理后可补投")
 }
+
+// 门内首次补全 session 但没有压缩窗口：换键重进后照常投递一次，台账记下补全后的目标。
+func TestSendRekeyWithoutWindowDeliversOnce(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	worker := id + "_execute"
+	frozen := e.ident("W1")
+	e.stateSet(func(m map[string]any) {
+		m["roles"].(map[string]any)["W1"].(map[string]any)["identity"].(map[string]any)["session"] = ""
+	})
+	e.rowSet(worker, frozen.PaneID, frozen.TerminalID, frozen.Kind, "")
+	t.Setenv("NAKAMA_FAKE_SESSION_AFTER", "2")
+	n := len(e.prompts(worker))
+	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_k", "--to", "W1", "--title", "t", "--file", body), "delivery=SENT", "送达")
+	eq(t, len(e.prompts(worker))-n, 1, "只提交一次")
+	eq(t, lastRow(filepath.Join(e.str("task_dir"), "op_k"), "op_k/O1-000").Target.Session, "sess-late", "台账记下补全后的 session")
+}
