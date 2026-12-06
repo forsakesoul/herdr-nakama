@@ -1,0 +1,50 @@
+{
+ "_doc": "Herdr lock key D0 = sha256_hex(json.dumps({pane_id, session, terminal_id}, sort_keys=True)) with Python defaults (ensure_ascii=True, separators ', ' and ': '). Empty session participates as an empty string. See spec/v1/profiles/herdr.md.",
+ "cases": [
+  {
+   "name": "ascii",
+   "identity": {
+    "pane_id": "w1:p2",
+    "terminal_id": "term_1",
+    "session": "s-1"
+   },
+   "d0": "b06b6c79107bb0560db34fb8f15dff57ce519950acda9dd6788c2ac87aca54c3"
+  },
+  {
+   "name": "non_ascii_surrogate_escape_del",
+   "identity": {
+    "pane_id": "w1:p2",
+    "terminal_id": "term_1",
+    "session": "/Users/中文/.pi/agent/sessions/--x--/a_😀\"\\\n.jsonl"
+   },
+   "d0": "9ab706f0010274ca813c11cdd733f83be30f12139453c182db3d31f82b86cd7b"
+  },
+  {
+   "name": "empty_session",
+   "identity": {
+    "pane_id": "w1:p2",
+    "terminal_id": "term_1",
+    "session": ""
+   },
+   "d0": "a33941d0ac8af746700471b8ff2163b56eedb8813c248c0f50390dded86e2b7d"
+  },
+  {
+   "name": "controls_and_quotes",
+   "identity": {
+    "pane_id": "w8B:p2",
+    "terminal_id": "term_661f7330b386a29",
+    "session": "a\"b\\c\td\re\bf\fg\u0001h i"
+   },
+   "d0": "aff5e0e94e816adb63e2a17fabb3f281c07211eff32c02dc70862a546c243e12"
+  },
+  {
+   "name": "pipe_like_ids",
+   "identity": {
+    "pane_id": "w1:p2|x",
+    "terminal_id": "term|1",
+    "session": "01a24af4-0634-7b23-9991-c9b3b9397c2f"
+   },
+   "d0": "8b73d8b757933863fd812372e7b480e4ac10dba497a86da8c62fa0936685c4cb"
+  }
+ ]
+}

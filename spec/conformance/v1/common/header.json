@@ -1,0 +1,49 @@
+{
+ "_doc": "Golden message headers (spec/v1/04-messaging.md MSG-3). Line 1 '[<instance>｜<title>]' (U+FF5C), line 2 space-separated key=value: task req from to, then present status responds_to reply reply_to, other fields sorted by key, then relayed_by. message file = header + '\\n\\n' + body; prompt = header + '\\nfile=<path>\\n' + localized rules hint.",
+ "cases": [
+  {
+   "name": "minimal",
+   "message": {
+    "req": "op/O1-000",
+    "from": "O1",
+    "to": "W1",
+    "title": "派单"
+   },
+   "header": "[O1-000｜派单]\ntask=op req=op/O1-000 from=O1 to=W1"
+  },
+  {
+   "name": "request",
+   "message": {
+    "req": "op_x/O1-002",
+    "from": "O1",
+    "to": "W2",
+    "title": "派单：路径修复",
+    "fields": {
+     "reply": "async",
+     "handoff": "op_x_h1"
+    }
+   },
+   "header": "[O1-002｜派单：路径修复]\ntask=op_x req=op_x/O1-002 from=O1 to=W2 reply=async handoff=op_x_h1"
+  },
+  {
+   "name": "report_all_fields_relayed",
+   "message": {
+    "req": "op/W1-003",
+    "from": "W1",
+    "to": "O1",
+    "title": "Done | ok",
+    "via": "A1",
+    "fields": {
+     "zeta": "z",
+     "status": "DONE",
+     "reply_to": "W1",
+     "responds_to": "op/O1-001",
+     "reply": "sync",
+     "alpha": "a",
+     "resume_req": "op/O1-002"
+    }
+   },
+   "header": "[W1-003｜Done | ok]\ntask=op req=op/W1-003 from=W1 to=O1 status=DONE responds_to=op/O1-001 reply=sync reply_to=W1 alpha=a resume_req=op/O1-002 zeta=z relayed_by=A1"
+  }
+ ]
+}

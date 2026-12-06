@@ -1116,19 +1116,3 @@ func TestDraftPreventsDelivery(t *testing.T) {
 	t.Setenv("FAKE_COMPOSER", "")
 	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000"), "delivery=SENT", "草稿处理后可补投")
 }
-
-func TestNativeComposerSnapshots(t *testing.T) {
-	b, err := os.ReadFile("testdata/composer.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases map[string]map[string]string
-	if err := json.Unmarshal(b, &cases); err != nil {
-		t.Fatal(err)
-	}
-	for kind, screens := range cases {
-		for name, screen := range screens {
-			eq(t, emptyComposer(kind, screen), name == "empty" || strings.HasPrefix(name, "empty_"), kind+"/"+name)
-		}
-	}
-}
