@@ -24,5 +24,6 @@ Herdr acceptance SHA: <full tested commit>
 
 ## Languages and docs
 
+- [ ] `herdr-plugin.toml` `version` bumped before running local Herdr acceptance (for feature/fix PRs), or no release needed.
 - [ ] `prompts/zh` changes are mirrored in meaning in `prompts/en` and `prompts/ja`, or prompts are unchanged.
 - [ ] README (EN / 中文 / 日本語) updated, and `docs/index.html` regenerated with `python3 tools/build_pages.py`, or not needed.
