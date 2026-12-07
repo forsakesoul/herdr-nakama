@@ -649,6 +649,8 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "选择器带行尾注释")
 	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\" # other\nenabled = false\n"))
 	eq(t, state("codex/m", true), "enabled", "无关选择器带注释")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "无法确定的 path 值")
 	os.RemoveAll(filepath.Join(home, "elsewhere"))
 	os.RemoveAll(only)
 	writeLongTask(t, agents, full)
