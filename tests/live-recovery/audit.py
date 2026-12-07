@@ -31,20 +31,22 @@ print("check.py:", "OK" if sh("python3", "check.py").returncode == 0 else "FAIL"
 print("--- status")
 print(sh("./nk", "status", "--team", team).stdout.rstrip())
 
-# Codex only: top-level compacted events in the run's own CODEX_HOME, with input tokens around them.
+# Codex only: top-level compacted events in the run's own CODEX_HOME, with input tokens around them;
+# remaining is window minus total_tokens, which is what Codex counts against the window.
 for path in glob.glob(os.path.join(run, "model/sessions/**/*.jsonl"), recursive=True):
     print("--- codex rollout", os.path.basename(path))
-    last = pending = window = None
+    last = total = pending = window = None
     for line in open(path):
         d = json.loads(line)
         p = d.get("payload", {})
         if d.get("type") == "compacted":
             pending = (d.get("timestamp"), last)
         elif d.get("type") == "event_msg" and p.get("type") == "token_count" and p.get("info"):
-            last = (p["info"].get("last_token_usage") or {}).get("input_tokens")
+            u = p["info"].get("last_token_usage") or {}
+            last, total = u.get("input_tokens"), u.get("total_tokens")
             window = p["info"].get("model_context_window")
             if pending and last:
-                print("compacted", pending[0], "input", pending[1], "->", last, "remaining", window - last if window else "?")
+                print("compacted", pending[0], "input", pending[1], "->", last, "remaining", window - total if window and total else "?")
                 pending = None
     if pending:
         print("compacted", pending[0], "input", pending[1], "-> ?")

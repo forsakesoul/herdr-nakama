@@ -45,7 +45,7 @@
 
   `status` 在本角色行下方以 `long_task=` 列出候选全集：可信安装在前，副本标 `(untrusted)`，未证实来源标 `(unproven)`。
 
-  **保证范围**（用户决定，2026-12-06）：判定覆盖 `status` 运行时可从文件系统与配置发现的来源。威胁模型是正常布局中遗留或旧版的 long-task 副本（项目仓库、插件、链接、配置层），不防用户刻意构造、只有完整 YAML/TOML 解析才能识破的编码（如缩进的 frontmatter 顶层映射、TOML 十六进制转义键）；这些写法的结果由用户自行负责。会话中由用户手动加入的来源（如 `/add-dir`）以及启动参数引入的来源（`--add-dir`、`--plugin-dir` 等）不在保证范围内；Nakama 启动成员时不传这类参数。Git 根为 HOME（如 dotfiles 仓库），或用户级安装链接进编组所在仓库（如在 long-task 自己的仓库里开编组）时，用户级安装落在受控位置之下，判 `long_task_untrusted_copy`；这是保守结果，这类仓库里自动压缩不可用。本判定只针对 Herdr 宿主，Orca 原生宿主的 profile 留待 P3，在 Orca 终端里第 1 步恒为 `other_terminal`。档案与发布说明写明这一边界。
+  **保证范围**（用户决定，2026-12-06）：判定覆盖 `status` 运行时可从文件系统与配置发现的来源。威胁模型是正常布局中遗留或旧版的 long-task 副本（项目仓库、插件、链接、配置层），不防用户刻意构造、只有完整 YAML/TOML 解析才能识破的编码（如缩进的 frontmatter 顶层映射、TOML 十六进制转义键）；这些写法的结果由用户自行负责。会话中由用户手动加入的来源（如 `/add-dir`）以及启动参数引入的来源（`--add-dir`、`--plugin-dir` 等）不在保证范围内；Nakama 启动成员时不传这类参数。Git 根为 HOME（如 dotfiles 仓库），或用户级安装链接进编组所在仓库（如在 long-task 自己的仓库里开编组）时，用户级安装落在受控位置之下，判 `long_task_untrusted_copy`；这是保守结果，这类仓库里自动压缩不可用。本判定只针对 Herdr 宿主：第 1 步只看 `HERDR_PANE_ID` 是否等于成员 pane 且 `binding=bound`，`ORCA_TERMINAL_HANDLE` 不参与；没有 `HERDR_PANE_ID` 的 Orca 原生终端因此得到 `other_terminal`，带 Orca 上下文且 pane 匹配的本角色终端在第 7 步判 `dual_context`。Orca 原生宿主的 profile 留待 P3。档案与发布说明写明这一边界。
 - **GATE-8** fixture 化留待 P1b（`compact.py` 接入同一 fixture）。参考实现的判定由 `compactgate_test.go` 中的 `TestAutoCompactCandidates` 与 `TestStatusCompactionAndAutoCompact` 覆盖，用例包括：
   - 旧组 + 合格的可信安装 + 集外副本 → disabled，且副本执行次数为 0；
   - 对照组：只有可信安装 → enabled。
