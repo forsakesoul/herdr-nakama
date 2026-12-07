@@ -240,6 +240,22 @@ func within(p, root string) bool {
 	}
 }
 
+// tomlQuoted 取一行值开头的单/双引号字符串（其后可跟空白与 # 注释）；含转义、未闭合或后面另有内容时 ok=false。
+func tomlQuoted(v string) (string, bool) {
+	if v == "" || v[0] != '"' && v[0] != '\'' {
+		return "", false
+	}
+	end := strings.IndexByte(v[1:], v[0])
+	if end < 0 {
+		return "", false
+	}
+	val, rest := v[1:1+end], strings.TrimSpace(v[2+end:])
+	if strings.Contains(val, `\`) || rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", false
+	}
+	return val, true
+}
+
 func sameFile(a, b string) bool {
 	sa, err1 := os.Stat(a)
 	sb, err2 := os.Stat(b)
@@ -497,7 +513,11 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 				}
 				// [[skills.config]] 的 path 选择器可按路径停用某份安装，名称里不必出现 long-task。
 				if k, v, ok := strings.Cut(ln, "="); ok && strings.Trim(strings.TrimSpace(k), `"'`) == "path" {
-					pathSel = append(pathSel, [2]string{f, strings.Trim(strings.TrimSpace(v), `"'`)})
+					if sel, ok := tomlQuoted(strings.TrimSpace(v)); ok {
+						pathSel = append(pathSel, [2]string{f, sel})
+					} else {
+						opaque = append(opaque, f)
+					}
 				}
 			}
 		}
