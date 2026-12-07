@@ -557,6 +557,14 @@ func TestAutoCompactCandidates(t *testing.T) {
 	named := filepath.Join(proj, ".agents/skills/compactor")
 	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long-task\"\ndescription: x\n---\n"))
 	untrusted("codex/m", proj, "按 name 识别", filepath.Join(realPath(proj), ".agents/skills/compactor"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\n'name': long-task # 本地说明\n---\n"))
+	untrusted("codex/m", proj, "带注释与引号键的 name", filepath.Join(realPath(proj), ".agents/skills/compactor"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: long-task 的替代\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "无关 Skill")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long\\u002dtask\"\n---\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义写法无法确定")
+	os.Chmod(filepath.Join(named, "SKILL.md"), 0)
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "元数据不可读")
 	os.RemoveAll(filepath.Join(proj, ".agents"))
 	writeLongTask(t, filepath.Join(proj, ".codex/skills/long-task"), full)
 	untrusted("codex/m", proj, "项目配置层的 skills", filepath.Join(realPath(proj), ".codex/skills/long-task"))
@@ -593,10 +601,17 @@ func TestAutoCompactCandidates(t *testing.T) {
 	os.RemoveAll(filepath.Join(home, ".codex/plugins"))
 	cfg := filepath.Join(home, ".codex/config.toml")
 	writeFile(t, cfg, []byte("[[skills.config]]\nname = \"long-task\"\nenabled = false\n"))
-	eq(t, state("codex/m", true), "enabled", "启停规则只在已发现的 Skill 中选择，不引入来源")
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "启停规则可能停用唯一安装")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\"\nenabled = false\n# project_root_markers = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "enabled", "其他 Skill 的启停与注释不影响")
 	writeFile(t, cfg, []byte("project_root_markers = [\".hg\"]\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "改变项目根的配置")
+	writeFile(t, cfg, []byte("\"project_root_mark\\u0065rs\" = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义后的等价键")
 	os.Remove(cfg)
+	writeFile(t, filepath.Join(admin, "config.toml"), []byte("project_root_markers = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "系统配置层")
+	os.Remove(filepath.Join(admin, "config.toml"))
 
 	// Claude：托管目录参与交集；子目录的 .claude/skills 按需加载。
 	claudeLT := filepath.Join(home, ".claude/skills/long-task")
@@ -609,6 +624,32 @@ func TestAutoCompactCandidates(t *testing.T) {
 	writeLongTask(t, nested, full)
 	untrusted("cc", proj, "子目录的 .claude/skills", filepath.Join(realPath(proj), "apps/web/.claude/skills/long-task"))
 	os.RemoveAll(filepath.Join(proj, "apps"))
+	// 无 Git 根：嵌套 .claude/skills 自身就是受控位置；可信入口指向其中的 B 须拒绝，先经普通别名遍历也一样。
+	loose := t.TempDir()
+	nestedB := filepath.Join(loose, "sub/.claude/skills/b")
+	writeFile(t, filepath.Join(nestedB, "SKILL.md"), []byte("---\nname: long-task\n---\n"))
+	writeFile(t, filepath.Join(nestedB, "scripts/compact.py"), []byte("print('"+full+"')\n"))
+	os.Symlink(filepath.Join(loose, "sub/.claude/skills"), filepath.Join(loose, "alias"))
+	os.RemoveAll(claudeLT)
+	os.Symlink(nestedB, claudeLT)
+	untrusted("cc", loose, "可信入口指向无 Git 根的嵌套 Skill", claudeLT)
+	os.Remove(claudeLT)
+	writeLongTask(t, claudeLT, full)
+	// 大小写不敏感的卷上，同一项目目录的另一种拼写仍是项目内。
+	if up := strings.ToUpper(realPath(proj)); up != realPath(proj) {
+		if a, err := os.Stat(up); err == nil {
+			if b, _ := os.Stat(proj); os.SameFile(a, b) {
+				inRepoCase := filepath.Join(proj, "tools/long-task")
+				writeLongTask(t, inRepoCase, full)
+				os.RemoveAll(claudeLT)
+				os.Symlink(filepath.Join(up, "tools/long-task"), claudeLT)
+				untrusted("cc", proj, "大小写变体指向项目内副本", claudeLT)
+				os.Remove(claudeLT)
+				os.RemoveAll(filepath.Join(proj, "tools"))
+				writeLongTask(t, claudeLT, full)
+			}
+		}
+	}
 	writeFile(t, filepath.Join(proj, ".agents/skills.json"), []byte(`{"skills":[{"path":"/shared"}]}`))
 	eq(t, state("agy/m", true), "disabled(long_task_coverage_unproven)", "agy skills.json 引入共享目录")
 	os.RemoveAll(filepath.Join(proj, ".agents"))

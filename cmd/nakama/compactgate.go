@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -222,10 +223,6 @@ func envOr(k, def string) string {
 	return def
 }
 
-func under(p, root string) bool {
-	return root != "" && (p == root || strings.HasPrefix(p, root+string(filepath.Separator)))
-}
-
 type ltCandidates struct {
 	trusted   []string // 可信安装（真实路径），参与交集
 	untrusted []string // 项目或额外来源中的副本，以及真实位置落在项目或额外来源里的可信入口：存在即 disabled，从不执行
@@ -244,29 +241,49 @@ func (c ltCandidates) list() []string {
 	return l
 }
 
-// long-task 的 Skill 目录：目录名为 long-task，或 SKILL.md 的 frontmatter 声明 name: long-task（Codex 按 name 识别）。
-func isLongTaskDir(dir string) bool {
+// isLongTaskDir：目录名为 long-task，或 SKILL.md frontmatter 的 name 为 long-task（Codex 按 YAML 读 name）。
+// SKILL.md 读不了，或 name 的写法超出这里能确定的范围（转义、块标量、锚点、未闭合等）时 unknown。
+func isLongTaskDir(dir string) (yes, unknown bool) {
 	if filepath.Base(dir) == "long-task" {
-		return true
+		return true, false
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	p := filepath.Join(dir, "SKILL.md")
+	st, err := os.Stat(p)
 	if err != nil {
-		return false
+		return false, !errors.Is(err, fs.ErrNotExist)
 	}
-	lines := strings.Split(string(b), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return false
+	f, err := os.Open(p)
+	if err != nil || !st.Mode().IsRegular() {
+		if f != nil {
+			f.Close()
+		}
+		return false, true
+	}
+	b := make([]byte, 64<<10)
+	m, _ := io.ReadFull(f, b)
+	f.Close()
+	lines := strings.Split(string(b[:m]), "\n")
+	if strings.TrimSpace(lines[0]) != "---" {
+		return false, false // 没有 frontmatter 的 SKILL.md 不会被加载为 Skill
 	}
 	for _, ln := range lines[1:] {
-		ln = strings.TrimSpace(ln)
-		if ln == "---" {
-			break
+		if strings.TrimSpace(ln) == "---" {
+			return false, false
 		}
-		if k, v, ok := strings.Cut(ln, ":"); ok && strings.TrimSpace(k) == "name" && strings.Trim(strings.TrimSpace(v), `"'`) == "long-task" {
-			return true
+		k, v, ok := strings.Cut(ln, ":")
+		if !ok || strings.HasPrefix(ln, " ") || strings.HasPrefix(ln, "\t") || strings.Trim(strings.TrimSpace(k), `"'`) != "name" {
+			continue
 		}
+		v = strings.TrimSpace(v)
+		if i := strings.Index(v, " #"); i >= 0 {
+			v = strings.TrimSpace(v[:i])
+		}
+		if v == "" || strings.ContainsAny(v[:1], "|>&*!{[") || strings.Contains(v, `\`) {
+			return false, true
+		}
+		return strings.Trim(v, `"'`) == "long-task", false
 	}
-	return false
+	return false, true
 }
 
 // longTaskCandidates 展开某引擎在 cwd 下的候选集；只查文件系统，不执行任何脚本。
@@ -310,9 +327,9 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 		from int
 	}
 	var hits []hit
-	visited, n, over := map[string]bool{}, 0, false
-	var walk func(dir string, from int, keep func(string) bool)
-	walk = func(dir string, from int, keep func(string) bool) {
+	n, over := 0, false
+	var walk func(dir string, visited map[string]bool, visit func(string))
+	walk = func(dir string, visited map[string]bool, visit func(string)) {
 		rp := realPath(dir)
 		if over || visited[rp] {
 			return
@@ -330,9 +347,7 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 			}
 			return
 		}
-		if (keep == nil || keep(dir)) && isLongTaskDir(dir) {
-			hits = append(hits, hit{dir, from})
-		}
+		visit(dir)
 		for _, e := range ents {
 			if e.Name() == ".git" || e.Name() == "node_modules" {
 				continue
@@ -350,7 +365,7 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 				isDir = st.IsDir()
 			}
 			if isDir {
-				walk(p, from, keep)
+				walk(p, visited, visit)
 			}
 		}
 	}
@@ -366,13 +381,27 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 		controlled = append(controlled, gitRoot)
 	}
 	var projRoots []string
+	addProj := func(r string) {
+		if !trustedRoot[realPath(r)] {
+			projRoots = append(projRoots, r)
+			controlled = append(controlled, realPath(r))
+		}
+	}
 	for _, d := range dirs {
 		for _, p := range project {
-			if r := filepath.Join(d, p); present(r) && !trustedRoot[realPath(r)] {
-				projRoots = append(projRoots, r)
-				controlled = append(controlled, realPath(r))
+			if r := filepath.Join(d, p); present(r) {
+				addProj(r)
 			}
 		}
+	}
+	if kind == "claude" && len(dirs) > 0 {
+		// 子目录的 .claude/skills 在处理其中文件时按需加载：先找出这些根，再与其他项目级根同样扫描、裁决。
+		// 按真实路径认定：先经普通别名走到同一目录也不会漏掉。
+		walk(dirs[0], map[string]bool{}, func(d string) {
+			if rp := realPath(d); filepath.Base(rp) == "skills" && filepath.Base(filepath.Dir(rp)) == ".claude" && filepath.Dir(filepath.Dir(rp)) != dirs[0] {
+				addProj(rp)
+			}
+		})
 	}
 	for _, r := range extra {
 		if present(r) {
@@ -383,38 +412,52 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	if d := os.Getenv("NAKAMA_LONG_TASK_DIR"); d != "" && present(d) {
 		hits = append(hits, hit{d, fromTrusted})
 	}
-	for _, r := range trusted {
+	// 同一真实目录只扫一次；归属不看从哪个入口走到，裁决时按真实位置判定。
+	visited := map[string]bool{}
+	scan := func(r string, from int) {
 		if r != "" && present(r) {
-			walk(r, fromTrusted, nil)
+			walk(r, visited, func(d string) {
+				switch yes, unknown := isLongTaskDir(d); {
+				case unknown:
+					unproven(d)
+				case yes:
+					hits = append(hits, hit{d, from})
+				}
+			})
 		}
+	}
+	for _, r := range trusted {
+		scan(r, fromTrusted)
 	}
 	for _, r := range projRoots {
-		walk(r, fromOther, nil)
+		scan(r, fromOther)
 	}
 	for _, r := range extra {
-		if present(r) {
-			walk(r, fromOther, nil)
-		}
-	}
-	if kind == "claude" && len(dirs) > 0 {
-		// 子目录的 .claude/skills 在处理其中文件时按需加载。
-		sep := string(filepath.Separator)
-		walk(dirs[0], fromOther, func(d string) bool { return strings.Contains(d, sep+".claude"+sep+"skills"+sep) })
+		scan(r, fromOther)
 	}
 	// 可把额外目录引入加载范围、格式未公开或 Go 不解析的配置：存在即覆盖未证实。
 	var opaque []string
 	switch kind {
 	case "codex":
-		// project_root_markers 会改变 Codex 向上查找 .agents/skills 的终点。
-		files := []string{filepath.Join(envOr("CODEX_HOME", filepath.Join(os.Getenv("HOME"), ".codex")), "config.toml"), "/etc/codex/config.toml"}
+		// project_root_markers 会改变 Codex 向上查找 .agents/skills 的终点；[[skills.config]] 可停用 long-task。
+		// 不解析 TOML：非注释行提到这两者、或含 Unicode 转义（键名可借此改写）即覆盖未证实。
+		files := []string{filepath.Join(envOr("CODEX_HOME", filepath.Join(os.Getenv("HOME"), ".codex")), "config.toml"), filepath.Join(filepath.Dir(adminSkillRoots["codex"]), "config.toml")}
 		for _, d := range dirs {
 			files = append(files, filepath.Join(d, ".codex", "config.toml"))
 		}
 		for _, f := range files {
-			if b, err := os.ReadFile(f); err == nil && strings.Contains(string(b), "project_root_markers") {
-				opaque = append(opaque, f)
-			} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				unproven(f)
+			b, err := os.ReadFile(f)
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					unproven(f)
+				}
+				continue
+			}
+			for _, ln := range strings.Split(string(b), "\n") {
+				if ln = strings.TrimSpace(ln); !strings.HasPrefix(ln, "#") && (strings.Contains(ln, "project_root_markers") || strings.Contains(ln, "long-task") || strings.Contains(ln, `\u`) || strings.Contains(ln, `\U`)) {
+					opaque = append(opaque, f)
+					break
+				}
 			}
 		}
 	case "agy":
@@ -435,13 +478,26 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	c.unproven = append(c.unproven, opaque...)
 
 	// 裁决：先定可信安装，再把其余发现中真实路径不同于任何可信安装的记为副本。
+	// 归属按文件系统对象比较祖先（os.SameFile），不比路径字符串：大小写不敏感的卷上同一目录可有多种拼写。
+	var roots []os.FileInfo
+	for _, r := range controlled {
+		if st, err := os.Stat(r); err == nil {
+			roots = append(roots, st)
+		}
+	}
 	isControlled := func(p string) bool {
-		for _, r := range controlled {
-			if under(p, r) {
-				return true
+		for d := p; ; d = filepath.Dir(d) {
+			if st, err := os.Stat(d); err == nil {
+				for _, r := range roots {
+					if os.SameFile(st, r) {
+						return true
+					}
+				}
+			}
+			if filepath.Dir(d) == d {
+				return false
 			}
 		}
-		return false
 	}
 	trustedSet, copySeen := map[string]bool{}, map[string]bool{}
 	var rest []hit

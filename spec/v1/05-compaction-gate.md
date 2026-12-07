@@ -23,17 +23,19 @@
   2. 引擎提供上下文读数、支持 long-task、idle 状态可靠，否则 `no_reading` / `no_long_task` / `idle_unreliable`。
   3. 按成员的引擎与编组 cwd 展开 Skill 根，范围见档案「Skill 加载路径」：
      - 可信根：显式覆盖目录、该引擎的用户级目录与管理员目录；
-     - 项目级根：cwd 及其祖先（有 Git 根时止于根）下该引擎的项目级目录，以及档案列出的子目录按需加载位置；
+     - 项目级根：cwd 及其祖先（有 Git 根时止于根）下该引擎的项目级目录；Claude Code 另含 cwd 子树中的每个 `.claude/skills`（按真实路径认定，先找出这些根再扫描）；
      - 额外根：插件目录。
-     每个根都递归发现 long-task，跟随目录符号链接。目录名为 `long-task`，或 `SKILL.md` 的 frontmatter 声明 `name: long-task`，即为 long-task。
+     每个根都递归发现 long-task，跟随目录符号链接；同一真实目录只扫一次，归属不看从哪个入口走到。目录名为 `long-task`，或 `SKILL.md` frontmatter 的 `name` 为 `long-task`（允许引号键、引号值与行尾注释），即为 long-task。`SKILL.md` 读不了，或 `name` 的写法无法确定（转义、块标量、锚点、frontmatter 未闭合等）时，该目录记为覆盖未证实。
   4. 先收集全部发现，再按真实位置裁决，然后才执行任何 contract：
-     - 从可信根发现，且目录与 `scripts/compact.py` 的真实路径都不在受控位置（Git 根、项目级根、额外根）之下 → 可信安装；
+     - 从可信根发现，且目录与 `scripts/compact.py` 的真实路径都不在受控位置（Git 根、项目级根、额外根）之下 → 可信安装。“之下”按文件系统对象判断（逐级祖先与受控根比较 `os.SameFile`），不比较路径字符串，因为大小写不敏感的卷上同一目录可有多种拼写；
      - 其余发现中，真实路径不同于任何可信安装的 → `long_task_untrusted_copy`，即使与可信安装逐字节相同；副本 MUST NOT 被执行。项目或插件入口链接到同一份可信安装的不算副本。
   5. 覆盖未证实时 MUST 判为 disabled（`long_task_coverage_unproven`）：
      - 某个来源存在但无法查询（权限、I/O 错误）；
      - 扫描超过上限；
-     - 存在会改变加载范围、而实现不解析的配置：Codex 配置中的 `project_root_markers`，agy 的 `skills.json`、`plugins.json`。
-     只有确认不存在才算没有。Codex 的 `[[skills.config]]` 只在已发现的 Skill 中启停，不引入来源，不影响判定。
+     - 存在会改变加载范围或可用性、而实现不解析的配置：
+       - Codex 的用户级、系统级与各级项目 `config.toml` 中，非注释行提到 `project_root_markers`（改变项目根）或 `long-task`（`[[skills.config]]` 可能停用唯一安装），或含 `\u`、`\U` 转义（键名可借此改写）；
+       - agy 的 `skills.json`、`plugins.json`。
+     只有确认不存在才算没有。
   6. 没有可信安装时 `long_task_missing`。对每一份可信安装执行 `compact.py contract` 并取**交集**：
      - 任一份脚本不可读 `long_task_unreadable`；
      - 不支持输入锁 `long_task_outdated`；
