@@ -65,14 +65,19 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 
 ## Skill 加载路径（GATE-7 的候选集）
 
-参考实现按下表展开候选集（`compactgate.go` `engineSkillRoots`）。可信安装另含显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置）。项目级目录从 cwd 逐级向上，有 Git 根时止于根，否则到文件系统根；真实路径等于某个用户级目录的跳过。宁可多列：多列可信目录只会让交集更严，多列项目目录只会更多判为 disabled，都不会误判 enabled。
+参考实现按下表展开候选集（`compactgate.go` `engineSkillRoots` / `longTaskCandidates`）。
 
-| 引擎 | 可信（用户级） | 项目级（存在即 disabled） | 证据 |
-|---|---|---|---|
-| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills` | `.claude/skills` | 官方文档 `code.claude.com/docs/en/skills.md`：个人级 `~/.claude/skills`；项目级为启动目录及每一级父目录直到仓库根的 `.claude/skills`。`CLAUDE_CONFIG_DIR` 替换全部 `~/.claude` 路径（`claude-directory.md`） |
-| Codex | `${CODEX_HOME:-~/.codex}/skills`、`~/.agents/skills` | `.agents/skills` | codex-cli 0.172 原生二进制中的来源名 `codex-home-skills`、`user-agent-skills`、`.agents/skills`、`system-skills`、`plugins/cache` |
-| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills`、`~/.agents/skills` | `.pi/skills`、`.agents/skills` | `@earendil-works/pi-coding-agent` 1.7.0 `docs/skills.md`「Add it to Pi」、`docs/cli.md`、`dist/core/package-manager.js` `collectAncestorAgentsSkillDirs`（仅受信任项目扫描 `.agents/skills`）。Pi 的 idle 不可靠，现阶段已在第 1 步 disabled |
-| agy | `~/.gemini/config/skills`、`~/.agents/skills` | `.agents/skills`、`_agents/skills`、`.gemini/skills`、`.claude/skills`、`.cursor/skills` | agy 二进制中的字符串（`~/.gemini/config/skills/`、`~/.agents/skills`、工作区 `.agents/skills` 等），无可引用文档 |
-| Qoder | — | — | 不支持原生压缩，第 1 步 disabled |
+- 可信安装另含显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置）。
+- 项目级目录从 cwd 逐级向上，有 Git 根时止于根，否则到文件系统根；真实路径等于某个用户级目录的跳过。
+- 宁可多列：多列可信目录只会让交集更严，多列项目或额外来源只会更多判为 disabled，都不会误判 enabled。
+- 子树扫描不跟随目录符号链接，跳过 `.git` 与 `node_modules`；超过 100000 个条目即判覆盖未证实。
 
-已知边界（不在候选集内，不参与判定）：Claude Code 的插件 Skill（`~/.claude/plugins`）、嵌套子目录按需加载的 `.claude/skills`、`--add-dir` 目录、企业托管目录、`~/.claude/skills/synced`；Codex 的 `system-skills`、插件缓存与配置声明的目录；Pi 的 `--skill`、settings 资源、Pi 包与扩展的 `skillPaths`；agy 的插件与 `.agents/skills.json` 指向的共享目录。用户在这些位置放置 long-task 时，Nakama 的判定不覆盖它。
+| 引擎 | 可信（用户级、托管） | 项目级（存在即 disabled） | 额外来源 | 证据 |
+|---|---|---|---|---|
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`、其下 `synced/`、托管目录 `/Library/Application Support/ClaudeCode/.claude/skills`（Linux 为 `/etc/claude-code/.claude/skills`） | `.claude/skills` | 插件：`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins` 子树中任意 `skills/long-task`；子目录按需加载：cwd 子树中任意 `.claude/skills/long-task` | 官方文档 `code.claude.com/docs/en/skills.md`「Where skills live」列出 Enterprise、Personal、Project、Nested、Additional directory、Plugin、claude.ai 七类；`permissions.additionalDirectories` 不加载 Skill。`CLAUDE_CONFIG_DIR` 替换全部 `~/.claude` 路径（`claude-directory.md`） |
+| Codex | `${CODEX_HOME:-~/.codex}/skills`、其下 `.system/`、`~/.agents/skills` | `.agents/skills` | 插件：`${CODEX_HOME}/plugins` 子树中任意 `skills/long-task`；`config.toml`（用户级与项目各级 `.codex/config.toml`）中 `[[skills.config]]` 的 `path` 指向 long-task 时按副本处理，其他 skills 表或键判覆盖未证实 | codex-cli 0.172 原生二进制中的来源名 `codex-home-skills`、`user-agent-skills`、`.agents/skills`、`system-skills`、`plugins/cache` |
+| Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills`、`~/.agents/skills` | `.pi/skills`、`.agents/skills` | — | `@earendil-works/pi-coding-agent` 1.7.0 `docs/skills.md`「Add it to Pi」、`docs/cli.md`、`dist/core/package-manager.js` `collectAncestorAgentsSkillDirs`（仅受信任项目扫描 `.agents/skills`）。Pi 的 idle 不可靠，在第 1 步 disabled，不展开候选集 |
+| agy | `~/.gemini/config/skills`、`~/.agents/skills` | `.agents/skills`、`_agents/skills`、`.gemini/skills`、`.claude/skills`、`.cursor/skills` | 插件：`~/.gemini/config/plugins` 子树中任意 `skills/long-task`；`~/.agents/skills.json`、`~/.gemini/config/skills.json`、各级 `.agents/skills.json` 与 `.agents/plugins.json` 存在即覆盖未证实（可指向共享目录，格式无公开文档） | agy 二进制中的字符串（`~/.gemini/config/skills/`、`~/.agents/skills`、工作区 `.agents/skills`、`.agents/skills.json`、`plugins/<name>/`），无可引用文档 |
+| Qoder | — | — | — | 不支持原生压缩，第 1 步 disabled |
+
+仍不可见的来源：运行期 `/add-dir`、`--add-dir`、`--plugin-dir` 等启动后或启动参数才引入的来源。Nakama 自己启动成员时不传这些参数（`engine.go` `paneCommand` / `startArgs`）；用户在会话中手动添加的目录不在判定范围内。Pi 的 `--skill`、settings 资源与包在 Pi 获得自动压缩资格（idle 可靠）之前不展开。

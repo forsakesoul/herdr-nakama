@@ -1090,7 +1090,8 @@ func (a *app) statusTeam(t *Team) {
 		}
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
 		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
-		own := r.Pane != "" && string(r.Pane) == os.Getenv("HERDR_PANE_ID")
+		// 本角色终端：调用方 pane 即记录 pane，且该 pane 上仍是冻结身份（防 pane 被另一会话复用）。
+		own := label == "bound" && string(r.Pane) == os.Getenv("HERDR_PANE_ID")
 		ac, ltDirs := autoCompactState(r, kind, t.CWD, own)
 		ctx := reading.format(over)
 		if kind == "worker" && reading.nativeCompactions >= 2 {

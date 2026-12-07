@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -164,97 +166,278 @@ func (a *app) lockAttempt(t *Team, req string, d time.Duration) (release func(),
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true
 }
 
-// long-task 的 contract：inputLock=0 表示脚本在但不支持 contract 或输入锁（旧版）；旧版 contract 不输出 agents 时按仅支持 claude/codex/pi。
+// long-task 的 contract：inputLock=0 表示脚本在但不支持 contract 或输入锁（旧版）。
 type ltContract struct {
-	inputLock   int
-	agents      map[string]bool
-	dualRefusal bool // 声明 dual_context_refusal：脚本自己拒绝 Herdr 与 Orca 上下文并存
-	unreadable  bool // 目录在但 scripts/compact.py 不是可读文件
+	inputLock  int
+	agents     map[string]bool
+	unreadable bool // 目录在但 scripts/compact.py 不是可读文件
 }
 
+// 缺少 agents 字段的旧 contract 视为只支持这三个引擎（GATE-6）；字段在但不是字符串数组（含 null）时不支持任何引擎。
 func legacyLongTaskAgents() map[string]bool {
 	return map[string]bool{"claude": true, "codex": true, "pi": true}
 }
 
+// Claude Code 企业托管 Skill 目录（managed settings 目录下的 .claude/skills）。
+var claudeManagedSkills = func() string {
+	if runtime.GOOS == "darwin" {
+		return "/Library/Application Support/ClaudeCode/.claude/skills"
+	}
+	return "/etc/claude-code/.claude/skills"
+}()
+
+// 子树扫描的条目上限：超出即视为覆盖未证实，避免 status 在巨大目录里卡住。
+const ltScanLimit = 100000
+
 // 各引擎实际加载 Skill 的位置（spec/v1/profiles/herdr.md「Skill 加载路径」）。
-// trusted 是用户级安装目录，只有其中的 contract 会被执行；project 是 cwd 及其祖先（有 Git 根时止于根）下的项目级目录：
-// 那里的 long-task 一律不执行，存在副本即判 disabled（同名模块可改变脚本行为，逐字节相同也不例外）。
-// ponytail: 插件、引擎配置声明的额外目录、子目录按需发现不在候选集内，是档案记录的已知边界。
+// trusted 是用户级与托管安装目录，只有其中的 contract 会被执行；project 是 cwd 及其祖先（有 Git 根时止于根）下的项目级目录。
 func engineSkillRoots(kind string) (trusted, project []string) {
 	home := os.Getenv("HOME")
-	env := func(k, def string) string {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-		return def
-	}
 	agents := filepath.Join(home, ".agents", "skills")
 	switch kind {
 	case "claude":
-		return []string{filepath.Join(env("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "skills")}, []string{".claude/skills"}
+		cfg := envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+		return []string{filepath.Join(cfg, "skills"), filepath.Join(cfg, "skills", "synced"), claudeManagedSkills}, []string{".claude/skills"}
 	case "codex":
-		return []string{filepath.Join(env("CODEX_HOME", filepath.Join(home, ".codex")), "skills"), agents}, []string{".agents/skills"}
+		skills := filepath.Join(envOr("CODEX_HOME", filepath.Join(home, ".codex")), "skills")
+		return []string{skills, filepath.Join(skills, ".system"), agents}, []string{".agents/skills"}
 	case "pi":
-		return []string{filepath.Join(env("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "skills"), agents}, []string{".pi/skills", ".agents/skills"}
+		return []string{filepath.Join(envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent")), "skills"), agents}, []string{".pi/skills", ".agents/skills"}
 	case "agy":
 		return []string{filepath.Join(home, ".gemini", "config", "skills"), agents}, []string{".agents/skills", "_agents/skills", ".gemini/skills", ".claude/skills", ".cursor/skills"}
 	}
 	return nil, nil
 }
 
-type ltCandidates struct {
-	trusted   []string // 去重后的可信 long-task 目录（真实路径）
-	untrusted []string // 项目级副本
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
 
-// longTaskCandidates 展开某引擎在 cwd 下的候选集；只看目录是否存在，不执行任何脚本。
+func under(p, root string) bool {
+	return root != "" && (p == root || strings.HasPrefix(p, root+string(filepath.Separator)))
+}
+
+type ltCandidates struct {
+	trusted   []string // 可信安装（真实路径），参与交集
+	untrusted []string // 项目、插件或配置声明位置的副本，以及受项目控制的“可信”入口：存在即 disabled，从不执行
+	unproven  []string // 无法确认是否含 long-task 的来源：查询失败、扫描超限、Go 不解析的引擎配置
+}
+
+// status 展示用：可信安装在前，副本与未证实来源带标记。
+func (c ltCandidates) list() []string {
+	l := append([]string(nil), c.trusted...)
+	for _, p := range c.untrusted {
+		l = append(l, p+"(untrusted)")
+	}
+	for _, p := range c.unproven {
+		l = append(l, p+"(unproven)")
+	}
+	return l
+}
+
+// longTaskCandidates 展开某引擎在 cwd 下的候选集；只查文件系统与配置，不执行任何脚本。
+// ponytail: 运行期 /add-dir、--plugin-dir 等启动后才出现的来源看不到；Nakama 自己启动成员时不传这些参数。
 func longTaskCandidates(kind, cwd string) ltCandidates {
-	roots, project := engineSkillRoots(kind)
 	var c ltCandidates
-	seen := map[string]bool{}
-	add := func(dir string) {
-		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			if rp := realPath(dir); !seen[rp] {
-				seen[rp] = true
-				c.trusted = append(c.trusted, rp)
+	home := os.Getenv("HOME")
+	unproven := func(p string) { c.unproven = append(c.unproven, p) }
+	// 只有确认不存在才算没有；权限、I/O 等错误让覆盖无法确认。
+	present := func(p string) bool {
+		_, err := os.Lstat(p)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unproven(p)
+		}
+		return err == nil
+	}
+	seenCopy := map[string]bool{}
+	copyAt := func(p string) {
+		if rp := realPath(p); !seenCopy[rp] {
+			seenCopy[rp] = true
+			c.untrusted = append(c.untrusted, p)
+		}
+	}
+
+	roots, project := engineSkillRoots(kind)
+	trustedRoot := map[string]bool{}
+	for _, r := range roots {
+		trustedRoot[realPath(r)] = true
+	}
+	// cwd 及其祖先（有 Git 根时止于根），以及其中存在的项目级 Skill 目录（真实路径即用户级目录的除外）。
+	var dirs, projRoots []string
+	gitRoot := ""
+	if cwd != "" {
+		for d := realPath(cwd); ; d = filepath.Dir(d) {
+			dirs = append(dirs, d)
+			if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+				gitRoot = d
+				break
 			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
+	for _, d := range dirs {
+		for _, p := range project {
+			if r := filepath.Join(d, p); present(r) && !trustedRoot[realPath(r)] {
+				projRoots = append(projRoots, realPath(r))
+			}
+		}
+	}
+	inProject := func(p string) bool {
+		if under(p, gitRoot) {
+			return true
+		}
+		for _, r := range projRoots {
+			if under(p, r) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 可信入口：目录或脚本的真实位置落在项目内时，实际执行的是项目控制的文件，按副本处理。
+	seenTrusted := map[string]bool{}
+	trust := func(lt string) {
+		st, err := os.Stat(lt)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				unproven(lt)
+			}
+			return
+		}
+		if !st.IsDir() {
+			return
+		}
+		rp := realPath(lt)
+		script, _ := filepath.EvalSymlinks(filepath.Join(rp, "scripts", "compact.py"))
+		switch {
+		case inProject(rp) || script != "" && inProject(script):
+			copyAt(lt)
+		case !seenTrusted[rp]:
+			seenTrusted[rp] = true
+			c.trusted = append(c.trusted, rp)
 		}
 	}
 	if d := os.Getenv("NAKAMA_LONG_TASK_DIR"); d != "" {
-		add(d)
+		trust(d)
 	}
-	trustedRoot := map[string]bool{}
 	for _, r := range roots {
-		add(filepath.Join(r, "long-task"))
-		trustedRoot[realPath(r)] = true
+		trust(filepath.Join(r, "long-task"))
 	}
-	if cwd == "" {
-		return c
-	}
-	stop := ""
-	for d := realPath(cwd); ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			stop = d
-			break
-		}
-		if filepath.Dir(d) == d {
-			break
-		}
-	}
-	for d := realPath(cwd); ; d = filepath.Dir(d) {
+
+	// 项目级副本：真实路径等于某份可信安装的（项目目录链接到同一安装）不算副本。
+	for _, d := range dirs {
 		for _, p := range project {
-			root := filepath.Join(d, p)
-			lt := filepath.Join(root, "long-task")
-			if _, err := os.Lstat(lt); err != nil || trustedRoot[realPath(root)] || seen[realPath(lt)] {
-				continue // 不存在，或就是用户级目录 / 同一份可信安装（符号链接）
+			if lt := filepath.Join(d, p, "long-task"); present(lt) && !seenTrusted[realPath(lt)] {
+				copyAt(lt)
 			}
-			c.untrusted = append(c.untrusted, lt)
 		}
-		if d == stop || filepath.Dir(d) == d {
-			break
+	}
+
+	// scan 在子树中找父目录以 parent 结尾的 long-task（不跟随目录符号链接）。
+	scan := func(root, parent string) {
+		if root == "" || !present(root) {
+			return
+		}
+		n := 0
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				unproven(p)
+				return nil
+			case n >= ltScanLimit:
+				unproven(root)
+				return fs.SkipAll
+			}
+			n++
+			skip := d.IsDir() && p != root && (d.Name() == ".git" || d.Name() == "node_modules")
+			if d.Name() == "long-task" && strings.HasSuffix(filepath.Dir(p), string(filepath.Separator)+parent) {
+				if !seenTrusted[realPath(p)] {
+					copyAt(p)
+				}
+				skip = d.IsDir()
+			}
+			if skip {
+				return fs.SkipDir
+			}
+			return nil
+		})
+	}
+	switch kind {
+	case "claude":
+		scan(filepath.Join(envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude")), "plugins"), "skills")
+		if len(dirs) > 0 {
+			scan(dirs[0], ".claude/skills") // 子目录的 .claude/skills 在处理其中文件时按需加载
+		}
+	case "codex":
+		codexHome := envOr("CODEX_HOME", filepath.Join(home, ".codex"))
+		scan(filepath.Join(codexHome, "plugins"), "skills")
+		files := []string{filepath.Join(codexHome, "config.toml")}
+		for _, d := range dirs {
+			files = append(files, filepath.Join(d, ".codex", "config.toml"))
+		}
+		for _, f := range files {
+			codexSkillConfig(f, func(dir string) {
+				if !seenTrusted[realPath(dir)] {
+					copyAt(dir)
+				}
+			}, present, unproven)
+		}
+	case "agy":
+		scan(filepath.Join(home, ".gemini", "config", "plugins"), "skills")
+		// skills.json / plugins.json 可把共享目录引入加载范围，格式未公开，存在即覆盖未证实。
+		opaque := []string{filepath.Join(home, ".agents", "skills.json"), filepath.Join(home, ".gemini", "config", "skills.json")}
+		for _, d := range dirs {
+			opaque = append(opaque, filepath.Join(d, ".agents", "skills.json"), filepath.Join(d, ".agents", "plugins.json"))
+		}
+		for _, f := range opaque {
+			if present(f) {
+				unproven(f)
+			}
 		}
 	}
 	return c
+}
+
+// Codex config.toml 中的 Skill 配置：[[skills.config]] 的 path 指向 long-task 时交给 found；
+// 其他 skills 表或键 Go 不解析，视为覆盖未证实。
+func codexSkillConfig(file string, found func(dir string), present func(string) bool, unproven func(string)) {
+	if !present(file) {
+		return
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		unproven(file)
+		return
+	}
+	table := ""
+	for _, ln := range strings.Split(string(b), "\n") {
+		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, "[") {
+			table = strings.Trim(ln, "[] \t")
+			if table == "skills" || strings.HasPrefix(table, "skills.") && table != "skills.config" {
+				unproven(file)
+				return
+			}
+			continue
+		}
+		k, v, ok := strings.Cut(ln, "=")
+		k = strings.TrimSpace(k)
+		switch {
+		case !ok || strings.HasPrefix(ln, "#"):
+		case table == "" && (k == "skills" || strings.HasPrefix(k, "skills.")):
+			unproven(file)
+			return
+		case table == "skills.config" && k == "path":
+			if dir := filepath.Dir(strings.Trim(strings.TrimSpace(v), `"'`)); filepath.Base(dir) == "long-task" {
+				found(dir)
+			}
+		}
+	}
 }
 
 var (
@@ -283,28 +466,31 @@ func probeContract(dir string) ltContract {
 	out, err := exec.CommandContext(ctx, "python3", "-I", script, "contract").Output()
 	cancel()
 	var c struct {
-		InputLock   int      `json:"input_lock"`
-		Agents      []string `json:"agents"`
-		DualRefusal int      `json:"dual_context_refusal"`
+		InputLock int             `json:"input_lock"`
+		Agents    json.RawMessage `json:"agents"` // 显式 null 也会落到这里（非 nil），与字段缺失区分
 	}
 	if err != nil || json.Unmarshal(out, &c) != nil {
 		return ltContract{}
 	}
-	cur := ltContract{inputLock: c.InputLock, dualRefusal: c.DualRefusal >= 1}
-	if c.Agents != nil {
-		cur.agents = make(map[string]bool, len(c.Agents))
-		for _, ag := range c.Agents {
+	cur := ltContract{inputLock: c.InputLock}
+	var agents []string
+	switch {
+	case c.Agents == nil:
+		if cur.inputLock >= 1 {
+			cur.agents = legacyLongTaskAgents()
+		}
+	case json.Unmarshal(c.Agents, &agents) == nil:
+		cur.agents = make(map[string]bool, len(agents))
+		for _, ag := range agents {
 			cur.agents[ag] = true
 		}
-	} else if cur.inputLock >= 1 {
-		cur.agents = legacyLongTaskAgents()
 	}
 	return cur
 }
 
-// Owner/Advisor 经 long-task 自动压缩的判定（GATE-8）：读数、long-task、可靠的空闲状态；候选集无项目副本；
-// 所有可信候选都支持输入锁与该引擎（取交集）；角色自己的终端没有双宿主上下文。
-// own 为真表示本次 status 运行在该角色自己的终端里；否则读数只作展示，须全部候选声明 dual_context_refusal 才显示 enabled。
+// Owner/Advisor 经 long-task 自动压缩的判定（GATE-7）：读数、long-task、可靠的空闲状态；候选集无副本、覆盖已证实；
+// 所有可信候选都支持输入锁与该引擎（取交集）；只在角色自己的终端里（own：pane 一致且身份 bound）、无双宿主上下文时 enabled。
+// 其他终端无法证明该角色的启动环境与候选集，那里的行只作展示。
 func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 	if kind != "owner" && kind != "advisor" {
 		return "", nil
@@ -320,33 +506,34 @@ func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 		return " auto_compact=disabled(idle_unreliable)", nil
 	}
 	cand := longTaskCandidates(g.kind(), cwd)
+	dirs := cand.list()
 	switch {
 	case len(cand.untrusted) > 0:
-		return " auto_compact=disabled(long_task_untrusted_copy)", cand.untrusted
+		return " auto_compact=disabled(long_task_untrusted_copy)", dirs
+	case len(cand.unproven) > 0:
+		return " auto_compact=disabled(long_task_coverage_unproven)", dirs
 	case len(cand.trusted) == 0:
-		return " auto_compact=disabled(long_task_missing)", nil
+		return " auto_compact=disabled(long_task_missing)", dirs
 	}
-	allDual := true
 	for _, d := range cand.trusted {
 		lt := longTaskContract(d)
 		switch {
 		case lt.unreadable:
-			return " auto_compact=disabled(long_task_unreadable)", cand.trusted
+			return " auto_compact=disabled(long_task_unreadable)", dirs
 		case lt.inputLock < 1:
-			return " auto_compact=disabled(long_task_outdated)", cand.trusted
+			return " auto_compact=disabled(long_task_outdated)", dirs
 		case !lt.agents[g.kind()]:
-			return " auto_compact=disabled(long_task_no_engine)", cand.trusted
+			return " auto_compact=disabled(long_task_no_engine)", dirs
 		}
-		allDual = allDual && lt.dualRefusal
 	}
 	switch {
-	case own && os.Getenv("ORCA_TERMINAL_HANDLE") != "":
+	case !own:
+		return " auto_compact=disabled(other_terminal)", dirs
+	case os.Getenv("ORCA_TERMINAL_HANDLE") != "":
 		// 已发布的旧脚本不检查 Orca 上下文，可能在双宿主终端里以 Herdr 身份建窗。
-		return " auto_compact=disabled(dual_context)", cand.trusted
-	case !own && !allDual:
-		return " auto_compact=disabled(other_terminal)", cand.trusted
+		return " auto_compact=disabled(dual_context)", dirs
 	}
-	return " auto_compact=enabled", cand.trusted
+	return " auto_compact=enabled", dirs
 }
 
 func compactionMark(r *Role) string {
