@@ -409,9 +409,12 @@ func newEnv(t *testing.T) *tenv {
 		"HERDR_PLUGIN_STATE_DIR": filepath.Join(root, "state"), "HERDR_PLUGIN_CONFIG_DIR": filepath.Join(root, "config"),
 		"NAKAMA_FAKE_HERDR_LOG": e.log, "FAKE_ANCHOR_PANE": "w0:p1", "FAKE_ANCHOR_CWD": e.proj,
 		"HERDR_PANE_ID": "", "HERDR_PLUGIN_CONTEXT_JSON": "",
+		// 自动压缩判定读取的宿主变量：不继承运行测试者的 Orca 上下文与引擎配置目录，由用例显式设置。
+		"ORCA_TERMINAL_HANDLE": "", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "PI_CODING_AGENT_DIR": "", "NAKAMA_LONG_TASK_DIR": "",
 	} {
 		t.Setenv(k, v)
 	}
+	isolateAdminSkillRoots(t, filepath.Join(root, "admin"))
 	os.MkdirAll(e.proj, 0o755)
 	for _, c := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@example.invalid:acme/demo-repo.git"}} {
 		if out, err := exec.Command("git", append([]string{"-C", e.proj}, c...)...).CombinedOutput(); err != nil {

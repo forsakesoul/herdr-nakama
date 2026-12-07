@@ -275,20 +275,14 @@ func TestConformanceRebindBinding(t *testing.T) {
 	}
 }
 
-// 门内首次补全 session 时须换到新锁键（ID-4）。P1 修正前这是已知缺陷：现状符合 known_defect 时跳过并注明，
-// 一旦观察到目标行为就失败，提醒删掉 expected_fail。
+// 门内首次补全 session 时须换到新锁键（ID-4）。
 func TestConformanceGateRekey(t *testing.T) {
 	var f struct {
-		ExpectedFail string `json:"expected_fail"`
-		Session      string
-		Target       struct {
+		Session string
+		Target  struct {
 			Delivery, Note string
 			Prompts        int
 		}
-		KnownDefect struct {
-			Delivery string
-			Prompts  int
-		} `json:"known_defect"`
 	}
 	loadFixture(t, "herdr/gate_rekey.json", &f)
 	e, id, body := sendSetup(t, false)
@@ -318,17 +312,8 @@ func TestConformanceGateRekey(t *testing.T) {
 		t.Fatalf("no ledger row:\n%s", out)
 	}
 	prompts := len(e.prompts(worker)) - n
-	switch {
-	case row.Delivery == f.Target.Delivery && row.Note == f.Target.Note && prompts == f.Target.Prompts:
-		if f.ExpectedFail != "" {
-			t.Fatalf("target behavior observed; remove expected_fail=%s from herdr/gate_rekey.json", f.ExpectedFail)
-		}
-	// 只有确实在门内补全为建窗所用的 session（实现会把补全值写回 target）才算复现了缺陷。
-	case f.ExpectedFail != "" && row.Delivery == f.KnownDefect.Delivery && prompts == f.KnownDefect.Prompts &&
-		row.Target != nil && row.Target.Session != "" && row.Target.Session == filled.Session:
-		t.Skipf("known defect, fixed in %s: submitted under the pre-fill lock key", f.ExpectedFail)
-	default:
-		t.Fatalf("unexpected: delivery=%s note=%s prompts=%d\n%s", row.Delivery, row.Note, prompts, out)
+	if row.Delivery != f.Target.Delivery || row.Note != f.Target.Note || prompts != f.Target.Prompts {
+		t.Fatalf("delivery=%s note=%s prompts=%d\n%s", row.Delivery, row.Note, prompts, out)
 	}
 }
 

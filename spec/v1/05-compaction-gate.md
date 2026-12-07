@@ -18,12 +18,33 @@
 ## 能力契约 `[client:compact]` `[impl]`
 
 - **GATE-6** `compact.py contract` 输出 `{"input_lock": 1, "agents": [...]}`。不含 `agents` 字段的旧输出视为只支持 claude、codex、pi。
-- **GATE-7 现状**（P1 之前的参考实现，`compactgate.go` `autoCompactState` / `probeLongTask`）：只对 Owner 与 Advisor 判定，依次要求引擎提供上下文读数、支持 long-task、idle 状态可靠；然后依次探测显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置，可以指向项目内）与四个默认用户级目录（见 `profiles/herdr.md`），对找到的每一份执行 `compact.py contract`，取“能力最强”的一份，要求输入锁 ≥ 1 且 `agents` 含该引擎。不会自动扫描项目目录，也就不知道成员实际是否加载了项目级副本；也不检查双上下文。
-- **GATE-8 目标**（P1 起生效，P3 补双上下文）：自动压缩是否启用由 Nakama 判定，**完全不依赖 prompt**：
-  - 候选集必须覆盖成员实际会加载的 Skill 路径（档案按引擎列出）；覆盖未证实时判为 disabled；
-  - 只执行可信安装（用户级安装目录与显式覆盖目录）中的 contract；
-  - 项目目录或额外目录中存在副本时，即使与可信安装逐字节相同，也判为 disabled，且不执行该副本；
-  - 对目标的运行时、引擎和输入锁取所有候选的交集；能力未知时判为 disabled；
-  - 角色自己的终端同时存在两个宿主的上下文（如 `HERDR_PANE_ID` 与 `ORCA_TERMINAL_HANDLE` 并存）时判为 disabled（`dual_context`），因为已发布的旧脚本不会拒绝双上下文；
-  - “显示为 enabled”与“角色据此启动压缩”分开：角色只能依据在**自己终端**中运行 `status` 得到的本角色那一行启动压缩；在其他终端看到的行只作展示，无论显示什么都不能作为该角色启动的依据；
-  - 无法证明启动环境唯一（例如从其他终端查看）时，只有当全部可加载候选的 contract 都声明 `dual_context_refusal: 1`，该行才可显示为 enabled。
+- **GATE-7** 自动压缩是否启用由 Nakama 判定，**完全不依赖 prompt**（对仍用冻结旧规则的编组同样生效），只对 Owner 与 Advisor 判定（`compactgate.go` `autoCompactState` / `longTaskCandidates`）：
+  1. 只有本次 `status` 运行在该角色自己的终端时才继续判定，即调用方 `HERDR_PANE_ID` 等于成员 pane，且该行 `binding=bound`。其他终端无法证明该角色的启动环境与候选集，那里的行一律 `other_terminal`，不展开候选集，也不执行任何 contract。角色只能依据自己终端里本角色那一行启动压缩。
+  2. 引擎提供上下文读数、支持 long-task、idle 状态可靠，否则 `no_reading` / `no_long_task` / `idle_unreliable`。
+  3. 按成员的引擎与编组 cwd 展开 Skill 根，范围见档案「Skill 加载路径」：
+     - 可信根：显式覆盖目录、该引擎的用户级目录与管理员目录；
+     - 项目级根：cwd 及其祖先（有 Git 根时止于根）下该引擎的项目级目录；Claude Code 另含 cwd 子树中每个子目录的逻辑入口 `<dir>/.claude/skills`（入口可链接到任意名字的目录；先找出这些根再扫描）。项目级根与某个可信根是同一目录时，只有二者路径相同（cwd 即 HOME）或目录实体在该项目目录、编组 cwd 与 Git 根之外（项目入口指回用户安装）才算用户安装；用户级根链接进项目里的实体目录（含编组内子项目共用的目录）时，该目录归项目；
+     - 额外根：插件目录。
+     每个根都递归发现 long-task，跟随目录符号链接；同一真实目录只扫一次，归属不看从哪个入口走到。目录名为 `long-task`，或 `SKILL.md` frontmatter 的 `name` 为 `long-task`（允许引号键、引号值与行尾注释），即为 long-task。`SKILL.md` 不是普通文件（如 FIFO，不打开）、读不了，或 `name` 的写法无法确定（转义、块标量、锚点、frontmatter 在 64 KiB 内未闭合等）时，该目录记为覆盖未证实。
+  4. 先收集全部发现，再按真实位置裁决，然后才执行任何 contract：
+     - 从可信根发现，且目录与 `scripts/compact.py` 的真实路径都不在受控位置（Git 根、项目级根、额外根）之下 → 可信安装。“之下”按文件系统对象判断（逐级祖先与受控根比较 `os.SameFile`），不比较路径字符串，因为大小写不敏感的卷上同一目录可有多种拼写；
+     - 其余发现中，真实路径不同于任何可信安装的 → `long_task_untrusted_copy`，即使与可信安装逐字节相同；副本 MUST NOT 被执行。项目或插件入口链接到同一份可信安装的不算副本。
+  5. 覆盖未证实时 MUST 判为 disabled（`long_task_coverage_unproven`）：
+     - 某个来源存在但无法查询（权限、I/O 错误）；
+     - 扫描超过上限；
+     - 存在会改变加载范围或可用性、而实现不解析的配置：
+       - Codex 的用户级、系统级与各级项目 `config.toml` 中，非注释行提到 `project_root_markers`（改变项目根）或 `long-task`（`[[skills.config]]` 可能停用唯一安装），或含 `\u`、`\U` 转义（键名可借此改写）；任一 `path =` 选择器（相对路径按配置文件所在目录解析，`~/` 按 HOME 展开）与某份可信安装的 `SKILL.md` 是同一文件，或其所在目录是该安装目录（按路径停用该安装）；
+       - agy 的 `skills.json`、`plugins.json`。
+     只有确认不存在才算没有。
+  6. 没有可信安装时 `long_task_missing`。对每一份可信安装执行 `compact.py contract` 并取**交集**：
+     - 任一份脚本不可读 `long_task_unreadable`；
+     - 不支持输入锁 `long_task_outdated`；
+     - `agents` 不含该引擎 `long_task_no_engine`。字段缺失按旧版处理（GATE-6）；字段存在但不是纯字符串数组（`null`、非数组、混入非字符串元素）视为能力未知，同样判 `long_task_no_engine`。
+  7. 本角色终端同时存在 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时判为 `dual_context`，因为已发布的旧脚本不会拒绝双上下文。
+
+  `status` 在本角色行下方以 `long_task=` 列出候选全集：可信安装在前，副本标 `(untrusted)`，未证实来源标 `(unproven)`。
+
+  **保证范围**（用户决定，2026-12-06）：判定覆盖 `status` 运行时可从文件系统与配置发现的来源。威胁模型是正常布局中遗留或旧版的 long-task 副本（项目仓库、插件、链接、配置层），不防用户刻意构造、只有完整 YAML/TOML 解析才能识破的编码（如缩进的 frontmatter 顶层映射、TOML 十六进制转义键）；这些写法的结果由用户自行负责。会话中由用户手动加入的来源（如 `/add-dir`）以及启动参数引入的来源（`--add-dir`、`--plugin-dir` 等）不在保证范围内；Nakama 启动成员时不传这类参数。档案与发布说明写明这一边界。
+- **GATE-8** fixture 化留待 P1b（`compact.py` 接入同一 fixture）。参考实现的判定由 `compactgate_test.go` 中的 `TestAutoCompactCandidates` 与 `TestStatusCompactionAndAutoCompact` 覆盖，用例包括：
+  - 旧组 + 合格的可信安装 + 集外副本 → disabled，且副本执行次数为 0；
+  - 对照组：只有可信安装 → enabled。

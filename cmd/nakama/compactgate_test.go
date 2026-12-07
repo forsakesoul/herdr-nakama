@@ -364,21 +364,32 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 		return ""
 	}
 	st := e.mustRun("status", "--team", id)
-	has(t, line(st, "O1"), "auto_compact=disabled(long_task_missing)", "未装 long-task 时 Owner 不自动压缩")
-	has(t, line(st, "A1"), "auto_compact=disabled(long_task_missing)", "Advisor 同上")
+	has(t, line(st, "O1"), "auto_compact=disabled(other_terminal)", "不在角色自己的终端里：只作展示")
+	has(t, line(st, "A1"), "auto_compact=disabled(other_terminal)", "Advisor 同上")
 	hasNot(t, line(st, "W1"), "auto_compact", "Worker 走原生阈值，不显示")
 
-	old := longTaskContract
-	t.Cleanup(func() { longTaskContract = old })
-	longTaskContract = func() ltContract { return ltContract{inputLock: 0} }
+	// 本角色终端：调用方 pane 即 O1 的 pane，且该 pane 上是冻结身份（binding=bound）。
+	o := e.ident("O1")
+	o.Session = "s-1"
+	e.rowDel("@" + o.PaneID)
+	e.rowSet(e.str("roles", "O1", "name"), o.PaneID, o.TerminalID, o.Kind, o.Session)
+	e.stateSet(func(m map[string]any) {
+		m["roles"].(map[string]any)["O1"].(map[string]any)["identity"].(map[string]any)["session"] = o.Session
+	})
+	t.Setenv("HERDR_PANE_ID", o.PaneID)
+	writeLongTask(t, filepath.Join(e.root, ".claude/skills/long-task"), "")
 	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=disabled(long_task_outdated)", "旧版 long-task 不支持输入锁")
-	longTaskContract = func() ltContract { return ltContract{inputLock: 1, agents: legacyLongTaskAgents()} }
-	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=enabled", "旧契约对 claude 仍 enabled")
-	eq(t, autoCompactState(&Role{Engine: "agy/m"}, "owner"), " auto_compact=disabled(long_task_no_engine)", "旧契约未含 agy 时报 long_task_no_engine")
-	longTaskContract = func() ltContract {
-		return ltContract{inputLock: 1, agents: map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}}
-	}
-	eq(t, autoCompactState(&Role{Engine: "agy/m"}, "owner"), " auto_compact=enabled", "契约含 agy 时 enabled")
+	writeLongTask(t, filepath.Join(e.root, ".claude/skills/long-task"), `{"input_lock": 1}`)
+	st = e.mustRun("status", "--team", id)
+	has(t, line(st, "O1"), "auto_compact=enabled", "旧契约对 claude 仍 enabled（本角色终端）")
+	has(t, st, "long_task="+realPath(filepath.Join(e.root, ".claude/skills/long-task")), "打印候选集")
+	has(t, line(st, "A1"), "auto_compact=disabled(other_terminal)", "他人终端看到的行只作展示")
+	t.Setenv("ORCA_TERMINAL_HANDLE", "h1")
+	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=disabled(dual_context)", "本角色终端带 Orca 上下文")
+	t.Setenv("ORCA_TERMINAL_HANDLE", "")
+	e.rowSet(e.str("roles", "O1", "name"), o.PaneID, o.TerminalID, o.Kind, "s-other")
+	has(t, line(e.mustRun("status", "--team", id), "O1"), "auto_compact=disabled(other_terminal)", "pane 被另一会话占用：不是本角色终端")
+	e.rowSet(e.str("roles", "O1", "name"), o.PaneID, o.TerminalID, o.Kind, o.Session)
 
 	lock := e.compactionLock(e.ident("W1"))
 	os.MkdirAll(lock, 0o700)
@@ -387,13 +398,13 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 	os.Chtimes(lock, past, past)
 	has(t, line(e.mustRun("status", "--team", id), "W1"), " compaction-stuck", "超过时限标卡住")
 
+	old := longTaskContract
+	t.Cleanup(func() { longTaskContract = old })
 	probed := false
-	longTaskContract = func() ltContract {
-		probed = true
-		return ltContract{inputLock: 1, agents: map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}}
-	}
+	longTaskContract = func(string) ltContract { probed = true; return ltContract{inputLock: 1} }
 	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading"} {
-		eq(t, autoCompactState(&Role{Engine: g}, "owner"), " auto_compact=disabled("+want+")", g)
+		got, _ := autoCompactState(&Role{Engine: g}, "owner", "", true)
+		eq(t, got, " auto_compact=disabled("+want+")", g)
 	}
 	eq(t, probed, false, "引擎能力不满足时不探测 long-task")
 }
@@ -439,25 +450,305 @@ func TestContextFullGuard(t *testing.T) {
 
 }
 
-// long-task 是可选的：没装 → -1，旧版（没有 contract 子命令）→ 0，支持输入锁但无 agents → 仅 claude/codex/pi，带 agents 按列表启用。
-func TestProbeLongTask(t *testing.T) {
-	home := t.TempDir()
+func writeLongTask(t *testing.T, dir, contract string) {
+	t.Helper()
+	body := "import sys\nsys.exit(2)\n" // 旧版：没有 contract 子命令
+	if contract != "" {
+		body = "print('" + contract + "')\n"
+	}
+	writeFile(t, filepath.Join(dir, "scripts/compact.py"), []byte(body))
+	resetLongTaskCache()
+}
+
+// status 每次运行都是新进程；测试在同一进程里改写脚本，须清掉按目录的缓存。
+func resetLongTaskCache() {
+	ltMu.Lock()
+	ltCache = map[string]ltContract{}
+	ltMu.Unlock()
+}
+
+// GATE-8：按引擎展开候选集，可信安装取交集；项目级副本存在即 disabled 且绝不执行；双宿主上下文 disabled。
+func TestAutoCompactCandidates(t *testing.T) {
+	home, proj, admin := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("NAKAMA_LONG_TASK_DIR", "")
-	eq(t, probeLongTask().inputLock, -1, "没装")
-	script := filepath.Join(home, ".claude/skills/long-task/scripts/compact.py")
-	writeFile(t, script, []byte("import sys\nsys.exit(2)\n"))
-	eq(t, probeLongTask().inputLock, 0, "旧版")
+	for _, k := range []string{"NAKAMA_LONG_TASK_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "ORCA_TERMINAL_HANDLE"} {
+		t.Setenv(k, "")
+	}
+	isolateAdminSkillRoots(t, admin)
+	os.Mkdir(filepath.Join(proj, ".git"), 0o755)
+	const full = `{"input_lock": 1, "agents": ["claude", "codex", "pi", "agy"]}`
+	state := func(engine string, own bool) string {
+		s, _ := autoCompactState(&Role{Engine: engine}, "owner", proj, own)
+		return strings.TrimPrefix(s, " auto_compact=")
+	}
+	eq(t, state("codex/m", true), "disabled(long_task_missing)", "没装")
+
+	agents := filepath.Join(home, ".agents/skills/long-task")
+	writeLongTask(t, agents, full)
+	eq(t, state("codex/m", true), "enabled", "codex 加载 ~/.agents/skills")
+	eq(t, state("cc", true), "disabled(long_task_missing)", "claude 不加载 ~/.agents/skills")
+
+	// 交集：codex 的两个用户级目录都在候选集内，任一不合格即 disabled。
+	codexLT := filepath.Join(home, ".codex/skills/long-task")
+	writeLongTask(t, codexLT, "")
+	eq(t, state("codex/m", true), "disabled(long_task_outdated)", "旧版副本拉低交集")
+	writeLongTask(t, codexLT, `{"input_lock": 1, "agents": ["claude"]}`)
+	eq(t, state("codex/m", true), "disabled(long_task_no_engine)", "缺目标引擎")
+	os.RemoveAll(codexLT)
+	os.MkdirAll(codexLT, 0o755)
+	resetLongTaskCache()
+	eq(t, state("codex/m", true), "disabled(long_task_unreadable)", "目录在但脚本不可读")
+	os.RemoveAll(codexLT)
+	os.Symlink(agents, codexLT)
+	resetLongTaskCache()
+	eq(t, state("codex/m", true), "enabled", "指向同一安装的符号链接不是第二份")
+	os.Remove(codexLT)
+	nestedUser := filepath.Join(home, ".codex/skills/team/long-task")
+	writeLongTask(t, nestedUser, "")
+	eq(t, state("codex/m", true), "disabled(long_task_outdated)", "用户级根递归发现")
+	os.RemoveAll(filepath.Join(home, ".codex/skills/team"))
+	writeLongTask(t, filepath.Join(admin, "codex/long-task"), "")
+	eq(t, state("codex/m", true), "disabled(long_task_outdated)", "系统配置层的管理员安装参与交集")
+	os.RemoveAll(filepath.Join(admin, "codex"))
+
+	// 显式覆盖目录同样是可信候选。
 	custom := filepath.Join(home, "custom")
-	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1}')\n"))
+	writeLongTask(t, custom, "")
 	t.Setenv("NAKAMA_LONG_TASK_DIR", custom)
-	lt := probeLongTask()
-	eq(t, lt.inputLock, 1, "自定义位置的新版优先取最高版本")
-	eq(t, lt.agents["claude"] && lt.agents["codex"] && lt.agents["pi"] && !lt.agents["agy"], true, "缺 agents 时按旧版只认 claude/codex/pi")
-	writeFile(t, filepath.Join(custom, "scripts/compact.py"), []byte("print('{\"input_lock\": 1, \"agents\": [\"claude\", \"codex\", \"pi\", \"agy\"]}')\n"))
-	lt2 := probeLongTask()
-	eq(t, lt2.inputLock, 1, "带 agents 的契约版本")
-	eq(t, lt2.agents["agy"], true, "带 agents 时识别 agy")
+	eq(t, state("codex/m", true), "disabled(long_task_outdated)", "显式目录参与交集")
+	t.Setenv("NAKAMA_LONG_TASK_DIR", "")
+
+	// agents 必须是纯字符串数组；缺字段才是旧版。
+	writeLongTask(t, agents, `{"input_lock": 1, "agents": null}`)
+	eq(t, state("codex/m", true), "disabled(long_task_no_engine)", "显式 null 不是旧版缺字段")
+	writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex", null]}`)
+	eq(t, state("codex/m", true), "disabled(long_task_no_engine)", "混入 null 元素")
+	writeLongTask(t, agents, `{"input_lock": 1}`)
+	eq(t, state("codex/m", true), "enabled", "缺字段按旧版：含 codex")
+	writeLongTask(t, agents, full)
+
+	// 项目或额外来源的副本：存在即 disabled，且不执行它（逐字节相同也一样）；可信安装照常列出。
+	var probedDirs []string
+	old := longTaskContract
+	t.Cleanup(func() { longTaskContract = old })
+	longTaskContract = func(d string) ltContract { probedDirs = append(probedDirs, d); return old(d) }
+	untrusted := func(engine, cwd, what string, b ...string) {
+		t.Helper()
+		probedDirs = nil
+		got, dirs := autoCompactState(&Role{Engine: engine}, "owner", cwd, true)
+		eq(t, got, " auto_compact=disabled(long_task_untrusted_copy)", what)
+		has(t, strings.Join(dirs, ","), b[0]+"(untrusted)", what+"：列出副本")
+		eq(t, len(probedDirs), 0, what+"：判定前不执行任何 contract")
+	}
+	sub := filepath.Join(proj, "pkg")
+	os.Mkdir(sub, 0o755)
+	writeLongTask(t, filepath.Join(proj, ".agents/skills/long-task"), full)
+	untrusted("codex/m", sub, "仓库内副本", filepath.Join(realPath(proj), ".agents/skills/long-task"))
+	_, dirs := autoCompactState(&Role{Engine: "codex/m"}, "owner", sub, true)
+	has(t, strings.Join(dirs, ","), realPath(agents), "可信安装同时列出")
+	os.RemoveAll(filepath.Join(proj, ".agents"))
+	os.Symlink(filepath.Join(home, ".agents"), filepath.Join(proj, ".agents"))
+	eq(t, state("codex/m", true), "enabled", "项目目录链接到同一可信安装：不是副本")
+	os.Remove(filepath.Join(proj, ".agents"))
+	// Codex 递归发现、按 name 识别，并加载项目配置层的 skills。
+	writeLongTask(t, filepath.Join(proj, ".agents/skills/team/long-task"), full)
+	untrusted("codex/m", proj, "项目根下的嵌套目录", filepath.Join(realPath(proj), ".agents/skills/team/long-task"))
+	os.RemoveAll(filepath.Join(proj, ".agents"))
+	named := filepath.Join(proj, ".agents/skills/compactor")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long-task\"\ndescription: x\n---\n"))
+	untrusted("codex/m", proj, "按 name 识别", filepath.Join(realPath(proj), ".agents/skills/compactor"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\n'name': long-task # 本地说明\ndescription: x\n---\n"))
+	untrusted("codex/m", proj, "带注释与引号键的 name", filepath.Join(realPath(proj), ".agents/skills/compactor"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: long-task 的替代\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "无关 Skill")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long\\u002dtask\"\ndescription: x\n---\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义写法无法确定")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "frontmatter 未闭合")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: x\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "不可读用例的对照")
+	os.Chmod(filepath.Join(named, "SKILL.md"), 0)
+	if _, err := os.ReadFile(filepath.Join(named, "SKILL.md")); err == nil {
+		t.Fatal("chmod 未生效")
+	}
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "元数据不可读")
+	os.Remove(filepath.Join(named, "SKILL.md"))
+	if err := syscall.Mkfifo(filepath.Join(named, "SKILL.md"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() { done <- state("codex/m", true) }()
+	select {
+	case got := <-done:
+		eq(t, got, "disabled(long_task_coverage_unproven)", "SKILL.md 是 FIFO：不阻塞")
+	case <-time.After(5 * time.Second):
+		t.Fatal("FIFO 让判定阻塞")
+	}
+	os.RemoveAll(filepath.Join(proj, ".agents"))
+	writeLongTask(t, filepath.Join(proj, ".codex/skills/long-task"), full)
+	untrusted("codex/m", proj, "项目配置层的 skills", filepath.Join(realPath(proj), ".codex/skills/long-task"))
+	os.RemoveAll(filepath.Join(proj, ".codex"))
+
+	// 反向别名：用户级入口或其脚本实际落在项目内，执行的就是项目文件。
+	inRepo := filepath.Join(proj, "tools/long-task")
+	writeLongTask(t, inRepo, full)
+	os.Symlink(inRepo, codexLT)
+	untrusted("codex/m", proj, "用户级入口指向项目内副本", codexLT)
+	os.Rename(filepath.Join(inRepo, "scripts"), filepath.Join(inRepo, "s"))
+	untrusted("codex/m", proj, "项目内副本缺脚本也按副本", codexLT)
+	os.Rename(filepath.Join(inRepo, "s"), filepath.Join(inRepo, "scripts"))
+	os.Remove(codexLT)
+	writeLongTask(t, codexLT, full)
+	script := filepath.Join(codexLT, "scripts/compact.py")
+	os.Remove(script)
+	os.Symlink(filepath.Join(inRepo, "scripts/compact.py"), script)
+	untrusted("codex/m", proj, "脚本链接到项目文件", codexLT)
+	os.RemoveAll(codexLT)
+	os.RemoveAll(inRepo)
+
+	// 插件：插件里的副本、可信入口指向插件副本都拒绝；插件入口指回可信安装不算副本。
+	pluginDir := filepath.Join(home, ".codex/plugins/cache/m/p/1.0/skills")
+	plugin := filepath.Join(pluginDir, "long-task")
+	writeLongTask(t, plugin, full)
+	untrusted("codex/m", proj, "旧组 + 可信安装合格 + 插件副本", plugin)
+	os.Symlink(plugin, codexLT)
+	untrusted("codex/m", proj, "可信入口指向插件副本", codexLT)
+	os.Remove(codexLT)
+	os.RemoveAll(plugin)
+	os.Symlink(agents, plugin)
+	eq(t, state("codex/m", true), "enabled", "插件入口指回可信安装")
+	os.RemoveAll(filepath.Join(home, ".codex/plugins"))
+	cfg := filepath.Join(home, ".codex/config.toml")
+	writeFile(t, cfg, []byte("[[skills.config]]\nname = \"long-task\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "启停规则可能停用唯一安装")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\"\nenabled = false\n# project_root_markers = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "enabled", "其他 Skill 的启停与注释不影响")
+	writeFile(t, cfg, []byte("project_root_markers = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "改变项目根的配置")
+	writeFile(t, cfg, []byte("\"project_root_mark\\u0065rs\" = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义后的等价键")
+	// 目录名与 Skill 名不同的唯一安装，被 path 选择器停用时名字里不会出现 long-task。
+	os.Remove(cfg)
+	os.RemoveAll(filepath.Join(home, ".agents/skills/long-task"))
+	only := filepath.Join(home, ".agents/skills/compactor")
+	writeLongTask(t, only, full)
+	writeFile(t, filepath.Join(only, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "按 name 识别的唯一可信安装")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+only+"/SKILL.md\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "path 选择器可能停用唯一安装")
+	// 相对路径按配置层目录解析（编组 cwd 不同）；指向 SKILL.md 的文件链接按文件身份比较。
+	rel, _ := filepath.Rel(filepath.Dir(cfg), filepath.Join(only, "SKILL.md"))
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+rel+"\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "相对路径选择器")
+	link := filepath.Join(home, "elsewhere/SKILL.md")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	os.Symlink(filepath.Join(only, "SKILL.md"), link)
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+link+"\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "选择器经文件链接指向安装")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+link+"\"  # archived copy\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "选择器带行尾注释")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\" # other\nenabled = false\n"))
+	eq(t, state("codex/m", true), "enabled", "无关选择器带注释")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "无法确定的 path 值")
+	os.RemoveAll(filepath.Join(home, "elsewhere"))
+	os.RemoveAll(only)
+	writeLongTask(t, agents, full)
+	os.Remove(cfg)
+	writeFile(t, filepath.Join(admin, "config.toml"), []byte("project_root_markers = [\".hg\"]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "系统配置层")
+	os.Remove(filepath.Join(admin, "config.toml"))
+
+	// Claude：托管目录参与交集；子目录的 .claude/skills 按需加载。
+	claudeLT := filepath.Join(home, ".claude/skills/long-task")
+	writeLongTask(t, claudeLT, full)
+	eq(t, state("cc", true), "enabled", "claude 只有用户级安装")
+	writeLongTask(t, filepath.Join(admin, "claude/long-task"), "")
+	eq(t, state("cc", true), "disabled(long_task_outdated)", "企业托管安装参与交集")
+	os.RemoveAll(filepath.Join(admin, "claude"))
+	nested := filepath.Join(proj, "apps/web/.claude/skills/long-task")
+	writeLongTask(t, nested, full)
+	untrusted("cc", proj, "子目录的 .claude/skills", filepath.Join(realPath(proj), "apps/web/.claude/skills/long-task"))
+	os.RemoveAll(filepath.Join(proj, "apps"))
+	// 无 Git 根：嵌套 .claude/skills 自身就是受控位置；可信入口指向其中的 B 须拒绝，先经普通别名遍历也一样。
+	loose := t.TempDir()
+	nestedB := filepath.Join(loose, "sub/.claude/skills/b")
+	writeFile(t, filepath.Join(nestedB, "SKILL.md"), []byte("---\nname: long-task\n---\n"))
+	writeFile(t, filepath.Join(nestedB, "scripts/compact.py"), []byte("print('"+full+"')\n"))
+	os.Symlink(filepath.Join(loose, "sub/.claude/skills"), filepath.Join(loose, "alias"))
+	os.RemoveAll(claudeLT)
+	os.Symlink(nestedB, claudeLT)
+	untrusted("cc", loose, "可信入口指向无 Git 根的嵌套 Skill", claudeLT)
+	os.Remove(claudeLT)
+	// 子项目的 .claude/skills 入口链接到名字不同的目录。
+	shared := filepath.Join(loose, "shared-skills/b")
+	writeFile(t, filepath.Join(shared, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n---\n"))
+	writeFile(t, filepath.Join(shared, "scripts/compact.py"), []byte("print('"+full+"')\n"))
+	os.MkdirAll(filepath.Join(loose, "sub2/.claude"), 0o755)
+	os.Symlink(filepath.Join(loose, "shared-skills"), filepath.Join(loose, "sub2/.claude/skills"))
+	os.Symlink(shared, claudeLT)
+	untrusted("cc", loose, "嵌套入口链接到其他名字的目录", claudeLT)
+	os.Remove(claudeLT)
+	writeLongTask(t, claudeLT, full)
+	// 无 Git 根：整个用户级 Skill 根链接到项目里的实体 .claude/skills。
+	owned := t.TempDir()
+	writeLongTask(t, filepath.Join(owned, ".claude/skills/long-task"), full)
+	userRoot := filepath.Join(home, ".claude/skills")
+	os.Rename(userRoot, userRoot+".bak")
+	os.Symlink(filepath.Join(owned, ".claude/skills"), userRoot)
+	untrusted("cc", owned, "用户级根链接进项目", filepath.Join(userRoot, "long-task"))
+	os.Remove(userRoot)
+	// 整个用户级根链接到编组内由子项目共用的 shared-skills（实体在子项目之外、编组 cwd 之内）。
+	os.Symlink(filepath.Join(loose, "shared-skills"), userRoot)
+	untrusted("cc", loose, "用户级根链接到编组内共享目录", filepath.Join(userRoot, "b"))
+	os.Remove(userRoot)
+	os.Rename(userRoot+".bak", userRoot)
+	// 大小写不敏感的卷上，同一项目目录的另一种拼写仍是项目内。
+	if up := strings.ToUpper(realPath(proj)); up != realPath(proj) {
+		if a, err := os.Stat(up); err == nil {
+			if b, _ := os.Stat(proj); os.SameFile(a, b) {
+				inRepoCase := filepath.Join(proj, "tools/long-task")
+				writeLongTask(t, inRepoCase, full)
+				os.RemoveAll(claudeLT)
+				os.Symlink(filepath.Join(up, "tools/long-task"), claudeLT)
+				untrusted("cc", proj, "大小写变体指向项目内副本", claudeLT)
+				os.Remove(claudeLT)
+				os.RemoveAll(filepath.Join(proj, "tools"))
+				writeLongTask(t, claudeLT, full)
+			}
+		}
+	}
+	writeFile(t, filepath.Join(proj, ".agents/skills.json"), []byte(`{"skills":[{"path":"/shared"}]}`))
+	eq(t, state("agy/m", true), "disabled(long_task_coverage_unproven)", "agy skills.json 引入共享目录")
+	os.RemoveAll(filepath.Join(proj, ".agents"))
+
+	// 查不到不等于不存在。
+	os.Chmod(filepath.Join(home, ".codex/skills"), 0)
+	t.Cleanup(func() { os.Chmod(filepath.Join(home, ".codex/skills"), 0o755) })
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "Skill 根不可读")
+	os.Chmod(filepath.Join(home, ".codex/skills"), 0o755)
+	os.MkdirAll(filepath.Join(proj, ".agents"), 0)
+	t.Cleanup(func() { os.Chmod(filepath.Join(proj, ".agents"), 0o755) })
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "项目级目录无法查询")
+	os.Chmod(filepath.Join(proj, ".agents"), 0o755)
+	os.RemoveAll(filepath.Join(proj, ".agents"))
+
+	// 双宿主上下文：本角色终端里同时有 Orca 上下文 → disabled；他人终端的行只作展示，且不探测。
+	t.Setenv("ORCA_TERMINAL_HANDLE", "h1")
+	eq(t, state("codex/m", true), "disabled(dual_context)", "双上下文")
+	t.Setenv("ORCA_TERMINAL_HANDLE", "")
+	probedDirs = nil
+	eq(t, state("codex/m", false), "disabled(other_terminal)", "他人终端只展示")
+	eq(t, len(probedDirs), 0, "他人终端不执行 contract")
+	eq(t, state("codex/m", true), "enabled", "对照：本角色终端")
+	eq(t, state("agy/m", true), "enabled", "agy 读 ~/.agents/skills")
+}
+
+// 管理员 Skill 根是机器级路径：测试指向临时目录，避免读到或执行本机的托管安装。
+func isolateAdminSkillRoots(t *testing.T, dir string) {
+	old := adminSkillRoots
+	adminSkillRoots = map[string]string{"claude": filepath.Join(dir, "claude"), "codex": filepath.Join(dir, "codex")}
+	t.Cleanup(func() { adminSkillRoots = old })
 }
 
 func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {

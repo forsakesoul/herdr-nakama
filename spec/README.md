@@ -43,5 +43,3 @@ MUST、MUST NOT、SHOULD、MAY 按 RFC 2119 理解。
 | `conformance/v1/common/` | 与运行时无关的 fixture：req 语法与上限、消息头、身份补全、台账状态视图与崩溃后补投、重绑判定与分步重放 |
 | `conformance/v1/herdr/` | Herdr 档案 fixture：锁键 D0、输入框判定、门内换键场景、sync 等待与回读 |
 | `conformance/v1/MANIFEST.sha256` | 全部 fixture 的摘要，供外部副本核对 |
-
-fixture 可带 `expected_fail: "<阶段>"`，表示参考实现在该阶段之前有已知差距：消费方在观察到已知缺陷时报告为已知失败，观察到目标行为时 MUST 报错，以便删掉该标记。
