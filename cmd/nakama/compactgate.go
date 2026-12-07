@@ -223,6 +223,23 @@ func envOr(k, def string) string {
 	return def
 }
 
+// within 判断 p 是否为 root 或其后代。按文件系统对象逐级比较祖先（os.SameFile），不比路径字符串：
+// 大小写不敏感的卷上同一目录可有多种拼写。
+func within(p, root string) bool {
+	rs, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	for d := p; ; d = filepath.Dir(d) {
+		if st, err := os.Stat(d); err == nil && os.SameFile(st, rs) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
 type ltCandidates struct {
 	trusted   []string // 可信安装（真实路径），参与交集
 	untrusted []string // 项目或额外来源中的副本，以及真实位置落在项目或额外来源里的可信入口：存在即 disabled，从不执行
@@ -252,23 +269,27 @@ func isLongTaskDir(dir string) (yes, unknown bool) {
 	if err != nil {
 		return false, !errors.Is(err, fs.ErrNotExist)
 	}
-	f, err := os.Open(p)
-	if err != nil || !st.Mode().IsRegular() {
-		if f != nil {
-			f.Close()
-		}
+	if !st.Mode().IsRegular() {
+		return false, true // FIFO 等特殊文件：打开即可能阻塞
+	}
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
 		return false, true
 	}
 	b := make([]byte, 64<<10)
-	m, _ := io.ReadFull(f, b)
+	m, err := io.ReadFull(f, b)
 	f.Close()
+	if fst, _ := f.Stat(); err != nil && err != io.EOF && err != io.ErrUnexpectedEOF || fst != nil && !fst.Mode().IsRegular() {
+		return false, true
+	}
 	lines := strings.Split(string(b[:m]), "\n")
 	if strings.TrimSpace(lines[0]) != "---" {
 		return false, false // 没有 frontmatter 的 SKILL.md 不会被加载为 Skill
 	}
+	named := false
 	for _, ln := range lines[1:] {
 		if strings.TrimSpace(ln) == "---" {
-			return false, false
+			return named, false
 		}
 		k, v, ok := strings.Cut(ln, ":")
 		if !ok || strings.HasPrefix(ln, " ") || strings.HasPrefix(ln, "\t") || strings.Trim(strings.TrimSpace(k), `"'`) != "name" {
@@ -281,9 +302,9 @@ func isLongTaskDir(dir string) (yes, unknown bool) {
 		if v == "" || strings.ContainsAny(v[:1], "|>&*!{[") || strings.Contains(v, `\`) {
 			return false, true
 		}
-		return strings.Trim(v, `"'`) == "long-task", false
+		named = named || strings.Trim(v, `"'`) == "long-task"
 	}
-	return false, true
+	return false, true // frontmatter 在读取范围内未闭合
 }
 
 // longTaskCandidates 展开某引擎在 cwd 下的候选集；只查文件系统，不执行任何脚本。
@@ -371,9 +392,10 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	}
 
 	trusted, project, extra := engineSkillRoots(kind)
-	trustedRoot := map[string]bool{}
+	trustedRoot, trustedPath := map[string]bool{}, map[string]bool{}
 	for _, r := range trusted {
 		trustedRoot[realPath(r)] = true
+		trustedPath[filepath.Clean(r)] = true
 	}
 	// 受项目或额外来源控制的位置（真实路径）：Git 根、存在的项目级根（真实路径即用户级根的除外）、额外来源根。
 	var controlled []string
@@ -381,25 +403,28 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 		controlled = append(controlled, gitRoot)
 	}
 	var projRoots []string
-	addProj := func(r string) {
-		if !trustedRoot[realPath(r)] {
-			projRoots = append(projRoots, r)
-			controlled = append(controlled, realPath(r))
+	// 项目级根与某个可信根是同一目录时：二者本就是同一路径（cwd 为 HOME），或目录实体在项目目录 d 之外（项目入口指回用户安装），
+	// 才算用户安装；用户级根链接进项目里的实体目录时，该目录归项目。
+	addProj := func(d, r string) {
+		if trustedPath[filepath.Clean(r)] || trustedRoot[realPath(r)] && !within(realPath(r), d) {
+			return
 		}
+		projRoots = append(projRoots, r)
+		controlled = append(controlled, realPath(r))
 	}
 	for _, d := range dirs {
 		for _, p := range project {
 			if r := filepath.Join(d, p); present(r) {
-				addProj(r)
+				addProj(d, r)
 			}
 		}
 	}
 	if kind == "claude" && len(dirs) > 0 {
 		// 子目录的 .claude/skills 在处理其中文件时按需加载：先找出这些根，再与其他项目级根同样扫描、裁决。
-		// 按真实路径认定：先经普通别名走到同一目录也不会漏掉。
+		// 按每个子目录的逻辑入口 <dir>/.claude/skills 认定（入口可链接到任意名字的目录）。
 		walk(dirs[0], map[string]bool{}, func(d string) {
-			if rp := realPath(d); filepath.Base(rp) == "skills" && filepath.Base(filepath.Dir(rp)) == ".claude" && filepath.Dir(filepath.Dir(rp)) != dirs[0] {
-				addProj(rp)
+			if r := filepath.Join(d, ".claude", "skills"); d != dirs[0] && present(r) {
+				addProj(realPath(d), r)
 			}
 		})
 	}
@@ -437,6 +462,7 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	}
 	// 可把额外目录引入加载范围、格式未公开或 Go 不解析的配置：存在即覆盖未证实。
 	var opaque []string
+	var pathSel [][2]string // {配置文件, path 值}
 	switch kind {
 	case "codex":
 		// project_root_markers 会改变 Codex 向上查找 .agents/skills 的终点；[[skills.config]] 可停用 long-task。
@@ -458,6 +484,10 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 					opaque = append(opaque, f)
 					break
 				}
+				// [[skills.config]] 的 path 选择器可按路径停用某份安装，名称里不必出现 long-task。
+				if k, v, ok := strings.Cut(ln, "="); ok && strings.Trim(strings.TrimSpace(k), `"'`) == "path" {
+					pathSel = append(pathSel, [2]string{f, strings.Trim(strings.TrimSpace(v), `"'`)})
+				}
 			}
 		}
 	case "agy":
@@ -478,26 +508,13 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	c.unproven = append(c.unproven, opaque...)
 
 	// 裁决：先定可信安装，再把其余发现中真实路径不同于任何可信安装的记为副本。
-	// 归属按文件系统对象比较祖先（os.SameFile），不比路径字符串：大小写不敏感的卷上同一目录可有多种拼写。
-	var roots []os.FileInfo
-	for _, r := range controlled {
-		if st, err := os.Stat(r); err == nil {
-			roots = append(roots, st)
-		}
-	}
 	isControlled := func(p string) bool {
-		for d := p; ; d = filepath.Dir(d) {
-			if st, err := os.Stat(d); err == nil {
-				for _, r := range roots {
-					if os.SameFile(st, r) {
-						return true
-					}
-				}
-			}
-			if filepath.Dir(d) == d {
-				return false
+		for _, r := range controlled {
+			if within(p, r) {
+				return true
 			}
 		}
+		return false
 	}
 	trustedSet, copySeen := map[string]bool{}, map[string]bool{}
 	var rest []hit
@@ -517,6 +534,14 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 		if rp := realPath(h.path); !trustedSet[rp] && !copySeen[rp] {
 			copySeen[rp] = true
 			c.untrusted = append(c.untrusted, h.path)
+		}
+	}
+	for _, ps := range pathSel {
+		sel, err := os.Stat(filepath.Dir(ps[1]))
+		for _, t := range c.trusted {
+			if st, e := os.Stat(t); err == nil && e == nil && os.SameFile(sel, st) {
+				unproven(ps[0]) // 可能停用了这份可信安装
+			}
 		}
 	}
 	return c

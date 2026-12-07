@@ -557,14 +557,33 @@ func TestAutoCompactCandidates(t *testing.T) {
 	named := filepath.Join(proj, ".agents/skills/compactor")
 	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long-task\"\ndescription: x\n---\n"))
 	untrusted("codex/m", proj, "按 name 识别", filepath.Join(realPath(proj), ".agents/skills/compactor"))
-	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\n'name': long-task # 本地说明\n---\n"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\n'name': long-task # 本地说明\ndescription: x\n---\n"))
 	untrusted("codex/m", proj, "带注释与引号键的 name", filepath.Join(realPath(proj), ".agents/skills/compactor"))
 	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: long-task 的替代\n---\n"))
 	eq(t, state("codex/m", true), "enabled", "无关 Skill")
-	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long\\u002dtask\"\n---\n"))
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: \"long\\u002dtask\"\ndescription: x\n---\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义写法无法确定")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "frontmatter 未闭合")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: x\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "不可读用例的对照")
 	os.Chmod(filepath.Join(named, "SKILL.md"), 0)
+	if _, err := os.ReadFile(filepath.Join(named, "SKILL.md")); err == nil {
+		t.Fatal("chmod 未生效")
+	}
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "元数据不可读")
+	os.Remove(filepath.Join(named, "SKILL.md"))
+	if err := syscall.Mkfifo(filepath.Join(named, "SKILL.md"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() { done <- state("codex/m", true) }()
+	select {
+	case got := <-done:
+		eq(t, got, "disabled(long_task_coverage_unproven)", "SKILL.md 是 FIFO：不阻塞")
+	case <-time.After(5 * time.Second):
+		t.Fatal("FIFO 让判定阻塞")
+	}
 	os.RemoveAll(filepath.Join(proj, ".agents"))
 	writeLongTask(t, filepath.Join(proj, ".codex/skills/long-task"), full)
 	untrusted("codex/m", proj, "项目配置层的 skills", filepath.Join(realPath(proj), ".codex/skills/long-task"))
@@ -608,6 +627,17 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "改变项目根的配置")
 	writeFile(t, cfg, []byte("\"project_root_mark\\u0065rs\" = [\".hg\"]\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义后的等价键")
+	// 目录名与 Skill 名不同的唯一安装，被 path 选择器停用时名字里不会出现 long-task。
+	os.Remove(cfg)
+	os.RemoveAll(filepath.Join(home, ".agents/skills/long-task"))
+	only := filepath.Join(home, ".agents/skills/compactor")
+	writeLongTask(t, only, full)
+	writeFile(t, filepath.Join(only, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n---\n"))
+	eq(t, state("codex/m", true), "enabled", "按 name 识别的唯一可信安装")
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+only+"/SKILL.md\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "path 选择器可能停用唯一安装")
+	os.RemoveAll(only)
+	writeLongTask(t, agents, full)
 	os.Remove(cfg)
 	writeFile(t, filepath.Join(admin, "config.toml"), []byte("project_root_markers = [\".hg\"]\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "系统配置层")
@@ -634,7 +664,25 @@ func TestAutoCompactCandidates(t *testing.T) {
 	os.Symlink(nestedB, claudeLT)
 	untrusted("cc", loose, "可信入口指向无 Git 根的嵌套 Skill", claudeLT)
 	os.Remove(claudeLT)
+	// 子项目的 .claude/skills 入口链接到名字不同的目录。
+	shared := filepath.Join(loose, "shared-skills/b")
+	writeFile(t, filepath.Join(shared, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n---\n"))
+	writeFile(t, filepath.Join(shared, "scripts/compact.py"), []byte("print('"+full+"')\n"))
+	os.MkdirAll(filepath.Join(loose, "sub2/.claude"), 0o755)
+	os.Symlink(filepath.Join(loose, "shared-skills"), filepath.Join(loose, "sub2/.claude/skills"))
+	os.Symlink(shared, claudeLT)
+	untrusted("cc", loose, "嵌套入口链接到其他名字的目录", claudeLT)
+	os.Remove(claudeLT)
 	writeLongTask(t, claudeLT, full)
+	// 无 Git 根：整个用户级 Skill 根链接到项目里的实体 .claude/skills。
+	owned := t.TempDir()
+	writeLongTask(t, filepath.Join(owned, ".claude/skills/long-task"), full)
+	userRoot := filepath.Join(home, ".claude/skills")
+	os.Rename(userRoot, userRoot+".bak")
+	os.Symlink(filepath.Join(owned, ".claude/skills"), userRoot)
+	untrusted("cc", owned, "用户级根链接进项目", filepath.Join(userRoot, "long-task"))
+	os.Remove(userRoot)
+	os.Rename(userRoot+".bak", userRoot)
 	// 大小写不敏感的卷上，同一项目目录的另一种拼写仍是项目内。
 	if up := strings.ToUpper(realPath(proj)); up != realPath(proj) {
 		if a, err := os.Stat(up); err == nil {
