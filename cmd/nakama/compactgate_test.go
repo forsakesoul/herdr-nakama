@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -525,6 +526,13 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "disabled(long_task_no_engine)", "混入 null 元素")
 	writeLongTask(t, agents, `{"input_lock": 1}`)
 	eq(t, state("codex/m", true), "enabled", "缺字段按旧版：含 codex")
+	// 执行失败与旧版分开：argparse 的退出码 2 是旧版（见上），其他失败或输出不是 JSON 报 contract_failed。
+	writeFile(t, filepath.Join(agents, "scripts/compact.py"), []byte("raise SystemExit(1)\n"))
+	resetLongTaskCache()
+	eq(t, state("codex/m", true), "disabled(long_task_contract_failed)", "脚本出错")
+	writeFile(t, filepath.Join(agents, "scripts/compact.py"), []byte("print('not json')\n"))
+	resetLongTaskCache()
+	eq(t, state("codex/m", true), "disabled(long_task_contract_failed)", "输出不是 JSON")
 	writeLongTask(t, agents, full)
 
 	// 项目或额外来源的副本：存在即 disabled，且不执行它（逐字节相同也一样）；可信安装照常列出。
@@ -565,6 +573,8 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "转义写法无法确定")
 	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: long-task\ndescription: x\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "frontmatter 未闭合")
+	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("\ufeff---\nname: long-task\ndescription: x\n---\n"))
+	untrusted("codex/m", proj, "BOM 开头的 frontmatter", filepath.Join(realPath(proj), ".agents/skills/compactor"))
 	writeFile(t, filepath.Join(named, "SKILL.md"), []byte("---\nname: compactor\ndescription: x\n---\n"))
 	eq(t, state("codex/m", true), "enabled", "不可读用例的对照")
 	os.Chmod(filepath.Join(named, "SKILL.md"), 0)
@@ -651,6 +661,10 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "enabled", "无关选择器带注释")
 	writeFile(t, cfg, []byte("[[skills.config]]\npath = \"/x/hatch-pet/SKILL.md\nenabled = false\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "无法确定的 path 值")
+	writeFile(t, cfg, []byte("[skills]\nconfig = [{ path = \""+only+"/SKILL.md\", enabled = false }]\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "内联表里的 path 选择器")
+	writeFile(t, cfg, []byte("# config = [{ path = \"/x\" }]\n"))
+	eq(t, state("codex/m", true), "enabled", "注释掉的内联表")
 	os.RemoveAll(filepath.Join(home, "elsewhere"))
 	os.RemoveAll(only)
 	writeLongTask(t, agents, full)
@@ -787,4 +801,25 @@ func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {
 	eq(t, e.count("agent", "prompt"), n, "门内零输入")
 	writeFile(t, paneText, nil)
 	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000", "--wait-idle", "2s"), "delivery=SENT", "空闲后补投")
+}
+
+// 扫描上限按根计数：cwd 子树超限只让子树未证实，不把用户级根一并带成未证实。
+func TestAutoCompactScanBudgetPerRoot(t *testing.T) {
+	home, proj := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"NAKAMA_LONG_TASK_DIR", "CLAUDE_CONFIG_DIR", "ORCA_TERMINAL_HANDLE"} {
+		t.Setenv(k, "")
+	}
+	isolateAdminSkillRoots(t, t.TempDir())
+	os.Mkdir(filepath.Join(proj, ".git"), 0o755)
+	for i := 0; i < 10; i++ {
+		os.MkdirAll(filepath.Join(proj, "target", strconv.Itoa(i)), 0o755)
+	}
+	writeLongTask(t, filepath.Join(home, ".claude/skills/long-task"), `{"input_lock": 1, "agents": ["claude"]}`)
+	defer func(n int) { ltScanLimit = n }(ltScanLimit)
+	ltScanLimit = 5
+	c := longTaskCandidates("claude", proj)
+	if len(c.trusted) != 1 || len(c.unproven) != 1 || !strings.HasPrefix(c.unproven[0], realPath(proj)) {
+		t.Fatalf("trusted=%v unproven=%v", c.trusted, c.unproven)
+	}
 }
