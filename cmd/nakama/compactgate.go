@@ -240,6 +240,12 @@ func within(p, root string) bool {
 	}
 }
 
+func sameFile(a, b string) bool {
+	sa, err1 := os.Stat(a)
+	sb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
+}
+
 type ltCandidates struct {
 	trusted   []string // 可信安装（真实路径），参与交集
 	untrusted []string // 项目或额外来源中的副本，以及真实位置落在项目或额外来源里的可信入口：存在即 disabled，从不执行
@@ -276,10 +282,13 @@ func isLongTaskDir(dir string) (yes, unknown bool) {
 	if err != nil {
 		return false, true
 	}
+	defer f.Close()
+	if fst, err := f.Stat(); err != nil || !fst.Mode().IsRegular() {
+		return false, true // 初查与打开之间被换成了别的对象
+	}
 	b := make([]byte, 64<<10)
 	m, err := io.ReadFull(f, b)
-	f.Close()
-	if fst, _ := f.Stat(); err != nil && err != io.EOF && err != io.ErrUnexpectedEOF || fst != nil && !fst.Mode().IsRegular() {
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false, true
 	}
 	lines := strings.Split(string(b[:m]), "\n")
@@ -403,10 +412,12 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 		controlled = append(controlled, gitRoot)
 	}
 	var projRoots []string
-	// 项目级根与某个可信根是同一目录时：二者本就是同一路径（cwd 为 HOME），或目录实体在项目目录 d 之外（项目入口指回用户安装），
+	// 项目级根与某个可信根是同一目录时：二者本就是同一路径（cwd 为 HOME），或目录实体在项目目录 d、编组 cwd 与 Git 根之外（项目入口指回用户安装），
 	// 才算用户安装；用户级根链接进项目里的实体目录时，该目录归项目。
 	addProj := func(d, r string) {
-		if trustedPath[filepath.Clean(r)] || trustedRoot[realPath(r)] && !within(realPath(r), d) {
+		rp := realPath(r)
+		ours := within(rp, d) || within(rp, dirs[0]) || gitRoot != "" && within(rp, gitRoot)
+		if trustedPath[filepath.Clean(r)] || trustedRoot[rp] && !ours {
 			return
 		}
 		projRoots = append(projRoots, r)
@@ -536,10 +547,16 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 			c.untrusted = append(c.untrusted, h.path)
 		}
 	}
+	// path 选择器按配置层目录解析相对路径（与 Codex 一致），按 SKILL.md 文件或其目录的身份比较。
 	for _, ps := range pathSel {
-		sel, err := os.Stat(filepath.Dir(ps[1]))
+		sel := ps[1]
+		if strings.HasPrefix(sel, "~/") {
+			sel = filepath.Join(os.Getenv("HOME"), sel[2:])
+		} else if !filepath.IsAbs(sel) {
+			sel = filepath.Join(filepath.Dir(ps[0]), sel)
+		}
 		for _, t := range c.trusted {
-			if st, e := os.Stat(t); err == nil && e == nil && os.SameFile(sel, st) {
+			if sameFile(sel, filepath.Join(t, "SKILL.md")) || sameFile(filepath.Dir(sel), t) || sameFile(sel, t) {
 				unproven(ps[0]) // 可能停用了这份可信安装
 			}
 		}

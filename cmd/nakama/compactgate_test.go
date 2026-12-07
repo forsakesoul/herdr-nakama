@@ -636,6 +636,16 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "enabled", "按 name 识别的唯一可信安装")
 	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+only+"/SKILL.md\"\nenabled = false\n"))
 	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "path 选择器可能停用唯一安装")
+	// 相对路径按配置层目录解析（编组 cwd 不同）；指向 SKILL.md 的文件链接按文件身份比较。
+	rel, _ := filepath.Rel(filepath.Dir(cfg), filepath.Join(only, "SKILL.md"))
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+rel+"\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "相对路径选择器")
+	link := filepath.Join(home, "elsewhere/SKILL.md")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	os.Symlink(filepath.Join(only, "SKILL.md"), link)
+	writeFile(t, cfg, []byte("[[skills.config]]\npath = \""+link+"\"\nenabled = false\n"))
+	eq(t, state("codex/m", true), "disabled(long_task_coverage_unproven)", "选择器经文件链接指向安装")
+	os.RemoveAll(filepath.Join(home, "elsewhere"))
 	os.RemoveAll(only)
 	writeLongTask(t, agents, full)
 	os.Remove(cfg)
@@ -681,6 +691,10 @@ func TestAutoCompactCandidates(t *testing.T) {
 	os.Rename(userRoot, userRoot+".bak")
 	os.Symlink(filepath.Join(owned, ".claude/skills"), userRoot)
 	untrusted("cc", owned, "用户级根链接进项目", filepath.Join(userRoot, "long-task"))
+	os.Remove(userRoot)
+	// 整个用户级根链接到编组内由子项目共用的 shared-skills（实体在子项目之外、编组 cwd 之内）。
+	os.Symlink(filepath.Join(loose, "shared-skills"), userRoot)
+	untrusted("cc", loose, "用户级根链接到编组内共享目录", filepath.Join(userRoot, "b"))
 	os.Remove(userRoot)
 	os.Rename(userRoot+".bak", userRoot)
 	// 大小写不敏感的卷上，同一项目目录的另一种拼写仍是项目内。

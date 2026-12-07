@@ -68,16 +68,16 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 参考实现按下表展开 Skill 根（`compactgate.go` `engineSkillRoots` / `longTaskCandidates`），裁决规则见 GATE-7。
 
 - 可信安装另含显式覆盖目录 `NAKAMA_LONG_TASK_DIR`（不限位置）。
-- 项目级目录从 cwd 逐级向上，有 Git 根时止于根，否则到文件系统根；真实路径等于某个可信根的跳过。
+- 项目级目录从 cwd 逐级向上，有 Git 根时止于根，否则到文件系统根。项目级根与可信根是同一目录时的归属、副本裁决、`path` 选择器与威胁模型均以 GATE-7 为准。
 - 每个根都递归发现，跟随目录符号链接（按真实路径防环），跳过 `.git` 与 `node_modules`；累计超过 20000 个目录即判覆盖未证实。Codex 自身对 User/Repo/Admin 根同样递归、跟随链接（codex-rs `ext/skills/src/loader/host.rs`）；对其他引擎递归只会多发现，不会少判。
 - 宁可多列：多列可信根只会让交集更严，多列项目或额外来源只会更多判为 disabled，都不会误判 enabled。
 
 | 引擎 | 可信根（用户级、管理员） | 项目级根 | 额外根与配置 | 证据 |
 |---|---|---|---|---|
 | Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills`（含 `synced/`）、企业托管 `/Library/Application Support/ClaudeCode/.claude/skills`（Linux 为 `/etc/claude-code/.claude/skills`） | `.claude/skills`；cwd 子树中的每个 `.claude/skills`（子目录按需加载） | 插件 `${CLAUDE_CONFIG_DIR:-~/.claude}/plugins` | 官方文档 `code.claude.com/docs/en/skills.md`「Where skills live」列出 Enterprise、Personal、Project、Nested、Additional directory、Plugin、claude.ai 七类；`permissions.additionalDirectories` 不加载 Skill。`CLAUDE_CONFIG_DIR` 替换全部 `~/.claude` 路径（`claude-directory.md`） |
-| Codex | `${CODEX_HOME:-~/.codex}/skills`（含 `.system/`）、`~/.agents/skills`、系统配置层 `/etc/codex/skills` | `.agents/skills`、项目配置层 `.codex/skills` | 插件 `${CODEX_HOME}/plugins`；用户级、系统级与各级项目 `config.toml` 的非注释行提到 `project_root_markers` 或 `long-task`、或含 `\u`/`\U` 转义时覆盖未证实 | codex-rs `rust-v0.172.0`：`ext/skills/src/host_roots.rs`（配置层根：User 层 `skills`、`~/.agents/skills`、`.system`，Project 层 `.codex/skills`，System 层 `/etc/codex/skills`；cwd 至项目根的 `.agents/skills`，项目根由 `project_root_markers` 决定）、`config/src/skills_config.rs`（`[[skills.config]]` 只按 name/path 启停已发现的 Skill，可停用唯一安装）、`skills/src/parser.rs`（frontmatter 按 YAML 解析 `name`） |
+| Codex | `${CODEX_HOME:-~/.codex}/skills`（含 `.system/`）、`~/.agents/skills`、系统配置层 `/etc/codex/skills` | `.agents/skills`、项目配置层 `.codex/skills` | 插件 `${CODEX_HOME}/plugins`；用户级、系统级与各级项目 `config.toml` 的非注释行提到 `project_root_markers` 或 `long-task`、含 `\u`/`\U` 转义，或 `path =` 选择器（相对路径按配置文件所在目录解析）指向某份可信安装的 `SKILL.md` 或目录时，覆盖未证实 | codex-rs `rust-v0.172.0`：`ext/skills/src/host_roots.rs`（配置层根：User 层 `skills`、`~/.agents/skills`、`.system`，Project 层 `.codex/skills`，System 层 `/etc/codex/skills`；cwd 至项目根的 `.agents/skills`，项目根由 `project_root_markers` 决定）、`config/src/skills_config.rs`（`[[skills.config]]` 只按 name/path 启停已发现的 Skill，可停用唯一安装）、`skills/src/parser.rs`（frontmatter 按 YAML 解析 `name`） |
 | Pi | `${PI_CODING_AGENT_DIR:-~/.pi/agent}/skills`、`~/.agents/skills` | `.pi/skills`、`.agents/skills` | — | `@earendil-works/pi-coding-agent` 1.7.0 `docs/skills.md`「Add it to Pi」、`docs/cli.md`、`dist/core/package-manager.js` `collectAncestorAgentsSkillDirs`。Pi 的 idle 不可靠，判定在第 2 步 disabled，不展开候选集 |
 | agy | `~/.gemini/config/skills`、`~/.agents/skills` | `.agents/skills`、`_agents/skills`、`.gemini/skills`、`.claude/skills`、`.cursor/skills` | 插件 `~/.gemini/config/plugins`；`~/.agents/skills.json`、`~/.gemini/config/skills.json`、各级 `.agents/skills.json` 与 `.agents/plugins.json` 存在即覆盖未证实（可指向共享目录，格式无公开文档） | agy 二进制中的字符串（`~/.gemini/config/skills/`、`~/.agents/skills`、工作区 `.agents/skills`、`.agents/skills.json`、`plugins/<name>/`），无可引用文档 |
 | Qoder | — | — | — | 不支持原生压缩，第 2 步 disabled |
 
-保证范围之外（用户决定，见 GATE-7）：会话中手动 `/add-dir`，以及 `--add-dir`、`--plugin-dir` 等启动参数引入的来源。Nakama 启动成员时不传这类参数（`engine.go` `paneCommand` / `startArgs`）。Pi 的 `--skill`、settings 资源与包在 Pi 获得自动压缩资格（idle 可靠）之前不展开。
+保证范围之外（用户决定，见 GATE-7「保证范围」）：会话中手动 `/add-dir`，`--add-dir`、`--plugin-dir` 等启动参数引入的来源，以及只有完整 YAML/TOML 解析才能识破的刻意编码。Nakama 启动成员时不传这类参数（`engine.go` `paneCommand` / `startArgs`）。Pi 的 `--skill`、settings 资源与包在 Pi 获得自动压缩资格（idle 可靠）之前不展开。
