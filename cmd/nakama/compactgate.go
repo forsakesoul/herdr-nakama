@@ -172,6 +172,7 @@ type ltContract struct {
 	inputLock  int
 	agents     map[string]bool
 	unreadable bool // 目录在但 scripts/compact.py 不是可读文件
+	failed     bool // 脚本可读，但 contract 执行失败、超时或输出不是 JSON
 }
 
 // 缺少 agents 字段的旧 contract 视为只支持这三个引擎（GATE-6）；字段在但不是字符串数组（含 null）时不支持任何引擎。
@@ -190,8 +191,9 @@ var adminSkillRoots = map[string]string{
 	"codex": "/etc/codex/skills",
 }
 
-// 扫描的目录数上限：超出即视为覆盖未证实，避免 status 在巨大目录里卡住。
-const ltScanLimit = 20000
+// 每个根各自的扫描目录数上限：超出即视为覆盖未证实，避免 status 在巨大目录里卡住；
+// 分根计数，免得 cwd 子树耗尽额度后把其余根一并带成未证实。
+var ltScanLimit = 20000 // 测试可调小
 
 // 各引擎加载 Skill 的根（spec/v1/profiles/herdr.md「Skill 加载路径」），均按引擎规则递归发现：
 // trusted 是用户级与管理员目录，只有其中的 contract 会被执行；project 是 cwd 及其祖先（有 Git 根时止于根）下的相对目录；
@@ -308,7 +310,7 @@ func isLongTaskDir(dir string) (yes, unknown bool) {
 		return false, true
 	}
 	lines := strings.Split(string(b[:m]), "\n")
-	if strings.TrimSpace(lines[0]) != "---" {
+	if strings.TrimSpace(strings.TrimPrefix(lines[0], "\ufeff")) != "---" {
 		return false, false // 没有 frontmatter 的 SKILL.md 不会被加载为 Skill
 	}
 	named := false
@@ -468,6 +470,7 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 	visited := map[string]bool{}
 	scan := func(r string, from int) {
 		if r != "" && present(r) {
+			n, over = 0, false
 			walk(r, visited, func(d string) {
 				switch yes, unknown := isLongTaskDir(d); {
 				case unknown:
@@ -512,6 +515,11 @@ func longTaskCandidates(kind, cwd string) ltCandidates {
 					break
 				}
 				// [[skills.config]] 的 path 选择器可按路径停用某份安装，名称里不必出现 long-task。
+				// 内联表（config = [{ path = ... }]）里的 path 不在行首，不解析，直接按不透明处理。
+				if !strings.HasPrefix(ln, "#") && strings.Contains(ln, "{") && strings.Contains(ln, "path") {
+					opaque = append(opaque, f)
+					break
+				}
 				if k, v, ok := strings.Cut(ln, "="); ok && strings.Trim(strings.TrimSpace(k), `"'`) == "path" {
 					if sel, ok := tomlQuoted(strings.TrimSpace(v)); ok {
 						pathSel = append(pathSel, [2]string{f, sel})
@@ -608,13 +616,19 @@ func probeContract(dir string) ltContract {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	out, err := exec.CommandContext(ctx, "python3", "-I", script, "contract").Output()
+	timedOut := ctx.Err() != nil
 	cancel()
 	var c struct {
 		InputLock int             `json:"input_lock"`
 		Agents    json.RawMessage `json:"agents"` // 显式 null 也会落到这里（非 nil），与字段缺失区分
 	}
-	if err != nil || json.Unmarshal(out, &c) != nil {
+	// 旧版脚本没有 contract 子命令，argparse 以 2 退出：按旧版处理；超时、其他失败或输出不是 JSON 单独报出。
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 2 && !timedOut {
 		return ltContract{}
+	}
+	if err != nil || json.Unmarshal(out, &c) != nil {
+		return ltContract{failed: true}
 	}
 	cur := ltContract{inputLock: c.InputLock}
 	if c.Agents == nil {
@@ -675,6 +689,8 @@ func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 		switch {
 		case lt.unreadable:
 			return " auto_compact=disabled(long_task_unreadable)", dirs
+		case lt.failed:
+			return " auto_compact=disabled(long_task_contract_failed)", dirs
 		case lt.inputLock < 1:
 			return " auto_compact=disabled(long_task_outdated)", dirs
 		case !lt.agents[g.kind()]:

@@ -27,7 +27,7 @@
   - 收件人投递检查在登记之后、提交之前进行，漂移时追加 `NOT_SENT` 并给出原因（未发生提交）；
   - 编组操作中拒绝或保留 pending，见 `02-team.md` TEAM-9。
 - **ID-4 补全导致锁键变化**：如果在输入门内发生补全，导致锁键（见 `05-compaction-gate.md`）变化，实现 MUST 退出旧门，以补全后的固定身份进入新门，并重新检查窗口、身份、状态与输入框；否则就在本次提交前拒绝。实现 MUST NOT 在旧锁键下提交。
-  参考实现：`send.go` `deliver` 在门内补全后检测锁键变化，退出旧门并以补全后的身份重进一次（`identity_rekey` 为不应出现的兜底原因）。首次 init 与 TEAM_UPDATE 的门内都不补全：首次 init 在 prompt 提交成功、离开输入门之后才固定 session（见 ID-2），TEAM_UPDATE 在进门前完成身份复核与补全。fixture：`conformance/v1/herdr/gate_rekey.json`。
+  参考实现：`send.go` `deliver` 在门内补全后检测锁键变化，退出旧门并以补全后的身份重进一次（`identity_rekey` 为不应出现的兜底原因）。两次进门各自按输入门的等待上限计时，最坏等待为单次的两倍。首次 init 与 TEAM_UPDATE 的门内都不补全：首次 init 在 prompt 提交成功、离开输入门之后才固定 session（见 ID-2），TEAM_UPDATE 在进门前完成身份复核与补全。fixture：`conformance/v1/herdr/gate_rekey.json`。
 
 ## 调用者 `[impl]`
 
