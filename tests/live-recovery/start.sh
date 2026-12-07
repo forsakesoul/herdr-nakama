@@ -19,7 +19,11 @@ export HERDR_PLUGIN_CONFIG_DIR="$run/config" HERDR_PLUGIN_STATE_DIR="$run/state"
 export CODEX_HOME="$run/model"
 if [ "${engine%%/*}" = codex ]; then
     printf '%s\n' 'tool_output_token_limit = 50000' > "$CODEX_HOME/config.toml"
-    # Authenticate in the isolated home using the installed CLI's own flow.
+    # Authenticate in the isolated home using the installed CLI's own flow, or
+    # copy the operator's login when NAKAMA_TEST_CODEX_AUTH=copy (remove it after the run).
+    if [ "${NAKAMA_TEST_CODEX_AUTH:-}" = copy ]; then
+        cp "$HOME/.codex/auth.json" "$CODEX_HOME/auth.json"
+    fi
     codex login status || codex login
 fi
 python3 - "$engine" "$case_name" "$run" <<'PY'
@@ -65,5 +69,5 @@ script(run / "repo/nk", "exec " + shlex.quote(str(run / "candidate/bin/nakama"))
     "onboarding=false\n[terminal]\nshell_mode=\"non_login\"\ndefault_shell="
     + json.dumps(str(run / "shell")) + "\nnew_cwd=" + json.dumps(str(run / "repo")) + "\n")
 SETUP
-printf 'Candidate %s\nRun directory %s\nSession %s\nIn its anchor: cd "%s/repo" && ./nk up --cwd "$PWD"\n' "$rev" "$run" "$session" "$run"
+printf 'Candidate %s\nRun directory %s\nSession %s\nIn its anchor: cd "%s/repo" && ./nk up --cwd "$PWD"\nOr from another terminal: %s/tests/live-recovery/drive.sh %s\n' "$rev" "$run" "$session" "$run" "$src" "$run"
 exec herdr --session "$session"
