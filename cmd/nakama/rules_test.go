@@ -38,6 +38,7 @@ var rulesSuffix = map[string]string{"owner": "_design", "worker": "_execute", "a
 func runSplit(e *tenv, args ...string) (stdout, stderr string, ok bool) {
 	var out, errb syncBuf
 	a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
+	a.rt = herdrRuntime{a}
 	defer a.unlockAll()
 	err := a.dispatch(args)
 	return out.String(), errb.String(), err == nil
@@ -82,6 +83,7 @@ func TestMidTaskAndTeamUpdateBoundaries(t *testing.T) {
 			t.Setenv("NAKAMA_LANG", lc.lang)
 			e, id, _ := sendSetup(t, true)
 			a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
+			a.rt = herdrRuntime{a}
 			tm, err := a.st.load(id)
 			if err != nil {
 				t.Fatal(err)

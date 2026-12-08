@@ -224,6 +224,7 @@ func TestConformanceRebindSession(t *testing.T) {
 			}
 			var out bytes.Buffer
 			a := &app{stdout: &out, stderr: &out}
+			a.rt = herdrRuntime{a}
 			res := rebindResult{used: map[string]bool{}}
 			old := Ident{TerminalID: "t1", PaneID: "w1:p2", Kind: c.Kind, Session: c.Recorded}
 			cand := old
@@ -260,6 +261,7 @@ func TestConformanceRebindBinding(t *testing.T) {
 	}
 	e := newEnv(t)
 	a := &app{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, root: e.repoRoot, st: newStore()}
+	a.rt = herdrRuntime{a}
 	for i, c := range f.Cases {
 		pane := fmt.Sprintf("w9:p%d", i+1)
 		key := c.ObservedName

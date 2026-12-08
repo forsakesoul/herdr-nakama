@@ -29,6 +29,7 @@ func withTTY(t *testing.T, tty bool) {
 func (e *tenv) pick(in string) (bool, string) {
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader(in))}
+	a.rt = herdrRuntime{a}
 	defer a.unlockAll()
 	return a.cmdPick(nil) == nil, buf.String()
 }
@@ -46,6 +47,7 @@ func TestOpenPicker(t *testing.T) { // a
 	e := newEnv(t)
 	t.Setenv("HERDR_PLUGIN_CONTEXT_JSON", string(fixture(t, "plugin_context_invoke.json")))
 	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
+	a.rt = herdrRuntime{a}
 	if err := a.cmdOpenPicker(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +75,7 @@ func TestOpenPicker(t *testing.T) { // a
 	t.Setenv("HERDR_PLUGIN_CONTEXT_JSON", string(fixture(t, "plugin_context_invoke.json")))
 	t.Setenv("NAKAMA_FAKE_PANE_GET_FAIL", "1")
 	b := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e2.repoRoot, st: newStore()}
+	b.rt = herdrRuntime{b}
 	if b.cmdOpenPicker(nil) == nil {
 		t.Fatal("核验失败应拒绝")
 	}
@@ -82,6 +85,7 @@ func TestOpenPicker(t *testing.T) { // a
 	t.Setenv("NAKAMA_FAKE_PANE_GET_FAIL", "")
 	t.Setenv("NAKAMA_FAKE_PLUGIN_OPEN_FAIL", "1")
 	c := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e2.repoRoot, st: newStore()}
+	c.rt = herdrRuntime{c}
 	if c.cmdOpenPicker(nil) == nil {
 		t.Fatal("open 失败应非零")
 	}
@@ -207,6 +211,7 @@ func TestPickReleasesLocksBeforeResultPage(t *testing.T) {
 			pr, pw := io.Pipe()
 			var buf syncBuf
 			a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore(), in: bufio.NewReader(pr)}
+			a.rt = herdrRuntime{a}
 			done := make(chan error, 1)
 			go func() { done <- a.cmdPick(nil) }()
 			io.WriteString(pw, "\n\n\n\ny\n")
@@ -322,6 +327,7 @@ func TestPickSignalInLockReleaseWindow(t *testing.T) {
 	withTTY(t, true)
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader("\n\n\n\ny\n"))}
+	a.rt = herdrRuntime{a}
 	a.beforeUnlock = func() {
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		for i := 0; i < 200 && !a.stop.Load(); i++ {
@@ -346,6 +352,7 @@ func TestPickRefusesTeamCreatedDuringConfirm(t *testing.T) {
 	pr, pw := io.Pipe()
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore(), in: bufio.NewReader(pr)}
+	a.rt = herdrRuntime{a}
 	done := make(chan error, 1)
 	go func() { done <- a.cmdPick(nil) }()
 	io.WriteString(pw, "\n\n\n\n")

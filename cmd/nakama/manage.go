@@ -363,7 +363,7 @@ func (a *app) cmdResolve(args []string) error {
 	}
 	// Codex/agy 收到首条输入后才有 session：记录为空而现在观测到了，就是已送达的证据，不接受“未送达”。
 	if no && p.Step == "prompt" && r.Identity != nil {
-		if o, ok := a.agentGet(string(r.Pane)); ok {
+		if o, ok := a.rt.Agent(string(r.Pane)); ok {
 			if _, arrived := fillSession(*r.Identity, o.ident()); arrived {
 				return a.fail(L("%s 的 session 在这次投递后才出现，说明输入已送达；请核对其回复后用 --delivered。"), p.Role)
 			}
@@ -483,8 +483,8 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		if a.save(t) != nil {
 			return false
 		}
-		var res result
-		if why := a.withComposerGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt) }); why != "" {
+		var res submitOutcome
+		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(r.Name, prompt, submitOpts{Passthrough: true}) }); why != "" {
 			// 门内未提交：清 pending、保留标记，下次 init 补发。
 			t.Pending = nil
 			if a.save(t) != nil {
@@ -494,8 +494,8 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
 			continue
 		}
-		if !res.ok() {
-			if errorCode(res.stderr) == "agent_blocked" {
+		if res.Kind != submitSent {
+			if res.Kind == submitBlocked {
 				// 对话框前被拒，输入未发出：清 pending，保留标记。
 				t.Pending = nil
 				if a.save(t) != nil {
@@ -759,7 +759,7 @@ func (a *app) tasksIdle(t *Team) bool {
 		ws = append(ws, w{x.Name, true})
 	}
 	for _, x := range ws {
-		o, ok := a.agentGet(x.name)
+		o, ok := a.rt.Agent(x.name)
 		switch {
 		case !ok && !x.retired:
 			a.errf(L("无法确认 %s 的状态；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, t.TeamID)

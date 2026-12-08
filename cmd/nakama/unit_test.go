@@ -161,6 +161,7 @@ func TestPendingGuardAndStoreRoundTrip(t *testing.T) {
 	e.config("codex")
 	e.mustRun("up")
 	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
+	a.rt = herdrRuntime{a}
 	tm, err := a.st.load(e.teamID())
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +194,7 @@ printf '{"result":{"agent":{"name":"","pane_id":"w0:p2","terminal_id":"term_p2",
 	t.Setenv("HERDR_BIN_PATH", bin)
 	t.Setenv("NAKAMA_START_POLL_TRIES", "6")
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, st: store{dir: dir}}
+	a.rt = herdrRuntime{a}
 	tm := &Team{TeamID: "t1", Roles: map[string]*Role{"W1": {Name: "x_execute", Engine: "cc", Pane: "w0:p2"}}}
 	if !a.captureIdentity(tm, "W1") {
 		t.Fatal("captureIdentity 应成功")

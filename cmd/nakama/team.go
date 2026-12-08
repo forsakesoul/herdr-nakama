@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,10 +137,10 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 		return "", errExit
 	}
 	// 新 pane 只能开在锚点当前 tab 内：split 前核对 base（零副作用拒绝），split 后再核对新 pane（UNKNOWN 停止）。
-	if b := a.herdr("pane", "get", base); !b.ok() {
+	if b, ok := a.rt.Pane(base); !ok {
 		a.errf(L("无法读取 base pane %s 的 workspace/tab；拒绝 split。"), base)
 		return "", errExit
-	} else if msg := tabMismatch(t, parsePane(b.stdout)); msg != "" {
+	} else if msg := tabMismatch(t, b); msg != "" {
 		a.errf("%s", msg)
 		return "", errExit
 	}
@@ -148,11 +149,11 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 		return "", err
 	}
 	unknown := func() error { t.Pending.Delivery = "UNKNOWN"; _ = a.save(t); return errExit }
-	r := a.herdr("pane", "split", "--pane", base, "--direction", dir, "--cwd", a.anchor.CWD, "--no-focus")
-	if !r.ok() {
+	np, ok := a.rt.Split(base, dir, a.anchor.CWD)
+	if !ok {
 		return "", unknown()
 	}
-	pane := parsePane(r.stdout).PaneID
+	pane := np.PaneID
 	if pane == "" {
 		return "", unknown()
 	}
@@ -166,16 +167,16 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 		return "", errExit
 	}
 	// split 后记录该 pane 的 terminal_id，作为首次冻结的连续性证据，同时核对 tab。
-	g := a.herdr("pane", "get", pane)
-	if !g.ok() {
+	g, ok := a.rt.Pane(pane)
+	if !ok {
 		a.errf(L("split 后无法读取 pane %s 的 terminal_id"), pane)
 		return "", unknown()
 	}
-	if msg := tabMismatch(t, parsePane(g.stdout)); msg != "" {
+	if msg := tabMismatch(t, g); msg != "" {
 		a.errf("%s", msg)
 		return "", unknown()
 	}
-	term := parsePane(g.stdout).TerminalID
+	term := g.TerminalID
 	if term == "" {
 		a.errf(L("split 后 pane %s 缺少 terminal_id"), pane)
 		return "", unknown()
@@ -204,12 +205,13 @@ func (a *app) startAgent(name, kind, pane string, extra []string) error {
 		if attempt > 1 && a.interrupted() {
 			return errExit
 		}
-		args := append([]string{"agent", "start", name, "--kind", kind, "--pane", pane, "--"}, extra...)
-		r := a.herdrPass(args...)
-		if r.ok() || errorCode(r.stderr) == "agent_not_ready" {
+		switch a.rt.StartOnce(name, kind, pane, extra) {
+		case startStarted:
 			return nil
+		case startFailed:
+			return errExit
 		}
-		if attempt >= 6 || errorCode(r.stderr) != "agent_pane_busy" {
+		if attempt >= 6 {
 			return errExit
 		}
 		if attempt == 1 {
@@ -235,7 +237,7 @@ func (a *app) launch(raw, name, pane, kind string) (int, error) {
 		return eng.injectedPct(pct), a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
 	// env 文件路径会出现在 pane 命令文本中（不是密钥）；其内容绝不拼入命令/状态/prompt/日志。
-	if r := a.herdrPass("pane", "run", pane, eng.paneCommand(a.piProvider, a.ccEnvFor(eng), pct)); !r.ok() {
+	if !a.rt.Run(pane, eng.paneCommand(a.piProvider, a.ccEnvFor(eng), pct)) {
 		return 0, errExit
 	}
 	return eng.injectedPct(pct), nil
@@ -685,7 +687,7 @@ func (a *app) ensureRole(t *Team, key string) error {
 	}
 	if !r.Launched {
 		if !created {
-			if state, code := a.paneOccupancy(string(r.Pane)); state != "idle" {
+			if state, code := a.rt.Occupancy(string(r.Pane)); state != "idle" {
 				if code == "" {
 					code = "n/a"
 				}
@@ -778,7 +780,7 @@ func (a *app) cmdInit(args []string) error {
 			return a.fail("%s", msg)
 		}
 	}
-	a.herdr("agent", "list") // 触发 Herdr 刷新识别，结果不用
+	a.rt.Refresh()
 
 	overall := true
 	for _, rn := range t.initOrder() {
@@ -930,7 +932,7 @@ func (a *app) initRole(t *Team, rn string) int {
 			return 2
 		}
 		expected, firstFreeze = *r.LaunchIdentity, true
-		if _, taken := a.agentGet(r.Name); !taken {
+		if _, taken := a.rt.Agent(r.Name); !taken {
 			if a.interrupted() {
 				return 2
 			}
@@ -938,7 +940,7 @@ func (a *app) initRole(t *Team, rn string) int {
 			if a.save(t) != nil {
 				return 2
 			}
-			if res := a.herdrPass("agent", "rename", string(r.Pane), r.Name); !res.ok() {
+			if !a.rt.Rename(string(r.Pane), r.Name) {
 				t.Pending.Delivery = "UNKNOWN"
 				_ = a.save(t)
 				return 2
@@ -987,23 +989,25 @@ func (a *app) initRole(t *Team, rn string) int {
 		return 2
 	}
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
-	var res result
-	if why := a.withComposerGate(*r.Identity, func() { res = a.herdrPass("agent", "prompt", r.Name, prompt, "--wait", "--timeout", "60000") }); why != "" {
+	var res submitOutcome
+	if why := a.withComposerGate(*r.Identity, func() {
+		res = a.rt.Submit(r.Name, prompt, submitOpts{Wait: 60 * time.Second, Passthrough: true})
+	}); why != "" {
 		t.Pending = nil
 		_ = a.save(t)
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
 		return 2
 	}
-	if !res.ok() {
-		switch errorCode(res.stderr) {
-		case "timeout", "agent_prompt_stalled":
+	if res.Kind != submitSent {
+		switch res.Kind {
+		case submitTimeout, submitStalled:
 			// 提交后超时：视为已投递未确认，不重发。
-			a.warnf(L("%s 初始化已提交但未确认完成（%s）；不要重发，read 核对其回复。"), r.Name, errorCode(res.stderr))
+			a.warnf(L("%s 初始化已提交但未确认完成（%s）；不要重发，read 核对其回复。"), r.Name, res.Code)
 			t.Pending.Delivery = "UNKNOWN"
 			_ = a.save(t)
 			return 1
-		case "agent_blocked":
-			// Herdr 在对话框前拒绝且未发送任何输入：确证未送达，清掉 pending，处理对话框后可重试。
+		case submitBlocked:
+			// 宿主在对话框前拒绝且未发送任何输入：确证未送达，清掉 pending，处理对话框后可重试。
 			t.Pending = nil
 			if a.save(t) != nil {
 				return 2
@@ -1016,7 +1020,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	// codex/agy 收到首条输入后才上报 session：趁还持有编组锁把它固定为身份基准。
 	// send / rules 不取锁、不写状态，留空的话之后任何会话都能补全通过核验。
 	if r.Identity.Session == "" {
-		if o, ok := a.agentGet(string(r.Pane)); ok {
+		if o, ok := a.rt.Agent(string(r.Pane)); ok {
 			if filled, ok := fillSession(*r.Identity, o.ident()); ok {
 				r.Identity = &filled
 			}
@@ -1027,7 +1031,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	if a.save(t) != nil {
 		return 2
 	}
-	a.herdr("agent", "read", r.Name, "--source", "recent-unwrapped", "--lines", "120")
+	a.rt.Recent(r.Name, 120, io.Discard, io.Discard)
 	return 0
 }
 

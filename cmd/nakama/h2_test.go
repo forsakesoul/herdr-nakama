@@ -444,6 +444,7 @@ func TestSplitInterruptedBeforeTabVerificationStaysUnknown(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
+	a.rt = herdrRuntime{a}
 	a.hookAfterSplitPersist = func(string) bool { return true } // 模拟进程在 pane ID 落盘后、tab 核验前中断
 	if err := a.dispatch([]string{"add", "--team", id, "--role", "advisor", "--engine", "cc"}); err == nil {
 		t.Fatalf("中断窗口应返回非零：\n%s", out.String()+errb.String())

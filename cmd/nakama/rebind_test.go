@@ -114,6 +114,7 @@ func readState(t *testing.T, e *tenv) []byte {
 func (e *tenv) rebindInProc(hook func(a *app), args ...string) (error, string) {
 	var out, errb bytes.Buffer
 	a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader(""))}
+	a.rt = herdrRuntime{a}
 	if hook != nil {
 		hook(a)
 	}

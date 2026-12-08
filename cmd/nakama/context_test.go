@@ -110,6 +110,7 @@ func TestContextUsageLocatesFrozenSession(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	a := &app{}
+	a.rt = herdrRuntime{a}
 	role := func(kind, sess string) *Role {
 		return &Role{Name: "dm_x_execute", Engine: "cc/haiku", Identity: &Ident{TerminalID: "term1", PaneID: "w0:p2", Kind: kind, Session: sess}}
 	}
@@ -238,6 +239,7 @@ func TestContextWindowPriority(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	a := &app{}
+	a.rt = herdrRuntime{a}
 	write := func(sess string, ls ...string) {
 		writeFile(t, filepath.Join(home, ".codex/sessions/2026/11/29/rollout-2026-11-29T00-00-00-"+sess+".jsonl"), lines(ls...))
 	}
@@ -280,6 +282,7 @@ func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
 		t.Setenv("HERDR_PANE_ID", callerPane)
 		var out, errb syncBuf
 		a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
+		a.rt = herdrRuntime{a}
 		defer a.unlockAll()
 		if err := a.dispatch([]string{"status", "--team", id}); err != nil {
 			t.Fatalf("status: %v %s", err, errb.String())

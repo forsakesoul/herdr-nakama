@@ -23,15 +23,15 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 	if pane == "" {
 		pane = os.Getenv("HERDR_PANE_ID")
 	}
-	var r result
+	var p paneObj
+	var ok bool
 	if pane != "" {
-		if r = a.herdr("pane", "get", pane); !r.ok() {
+		if p, ok = a.rt.Pane(pane); !ok {
 			return a.fail(L("无法读取锚点 pane（%s）。拒绝继续。"), pane)
 		}
-	} else if r = a.herdr("pane", "current", "--current"); !r.ok() {
+	} else if p, ok = a.rt.CurrentPane(); !ok {
 		return a.fail(L("无法确定锚点 pane（无注入上下文且 pane current 失败）。拒绝继续。"))
 	}
-	p := parsePane(r.stdout)
 	if p.PaneID == "" {
 		return a.fail(L("锚点 pane 不可用（响应缺少 pane_id）。拒绝继续。"))
 	}
@@ -47,11 +47,10 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 
 // 首次建组：记录 anchor 的 terminal/workspace，以及可得的完整 agent 身份；get 失败或缺字段 → 拒绝。
 func (a *app) captureAnchorIdentity(t *Team) error {
-	r := a.herdr("pane", "get", a.anchor.PaneID)
-	if !r.ok() {
+	p, ok := a.rt.Pane(a.anchor.PaneID)
+	if !ok {
 		return a.fail(L("无法读取 anchor pane %s 的 terminal_id；拒绝继续。"), a.anchor.PaneID)
 	}
-	p := parsePane(r.stdout)
 	if p.TerminalID == "" {
 		return a.fail(L("anchor pane %s 缺少 terminal_id；拒绝继续。"), a.anchor.PaneID)
 	}
@@ -59,7 +58,7 @@ func (a *app) captureAnchorIdentity(t *Team) error {
 	if p.WorkspaceID != "" {
 		t.Anchor.WorkspaceID = p.WorkspaceID
 	}
-	if o, ok := a.agentGet(a.anchor.PaneID); ok && o.ident().complete() {
+	if o, ok := a.rt.Agent(a.anchor.PaneID); ok && o.ident().complete() {
 		id := o.ident()
 		t.Anchor.Identity = &id
 	}
@@ -72,11 +71,10 @@ func (a *app) checkAnchorServer(t *Team) error {
 	if an.PaneID == "" {
 		return nil
 	}
-	r := a.herdr("pane", "get", an.PaneID)
-	if !r.ok() {
+	p, ok := a.rt.Pane(an.PaneID)
+	if !ok {
 		return a.fail(L("无法读取 anchor pane %s；拒绝继续。"), an.PaneID)
 	}
-	p := parsePane(r.stdout)
 	if p.TerminalID == "" {
 		return a.fail(L("anchor pane %s 缺少 terminal_id；拒绝继续。"), an.PaneID)
 	}
@@ -87,7 +85,7 @@ func (a *app) checkAnchorServer(t *Team) error {
 		return a.fail(L("anchor terminal_id 不一致（记录 %s，当前 %s）；请人工核对，不继续。"), an.TerminalID, p.TerminalID)
 	}
 	if an.Identity != nil {
-		o, ok := a.agentGet(an.PaneID)
+		o, ok := a.rt.Agent(an.PaneID)
 		if !ok {
 			return a.fail(L("anchor pane agent get 失败；拒绝继续。"))
 		}
@@ -220,7 +218,7 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 	// codex/agy 要到首次 prompt 才有 session，不等。授权等待不计入这个轮询窗口，由 gate 的同一预算约束。
 	for tries := 1; !eng.sessionAfterPrompt() && ok && obj.ident().Session == "" && tries < pollTries(); tries++ {
 		sleepFor(a.poll)
-		if o, got := a.agentGet(string(r.Pane)); got {
+		if o, got := a.rt.Agent(string(r.Pane)); got {
 			obj = o
 		}
 		obj, ok = gate.settle(obj)
@@ -267,7 +265,7 @@ func (g *authGate) settle(obj agentObj) (agentObj, bool) {
 			return obj, false
 		}
 		sleepFor(g.a.poll)
-		o, ok := g.a.agentGet(g.pane)
+		o, ok := g.a.rt.Agent(g.pane)
 		if !ok {
 			g.a.errf(L("%s 在 pane %s 等待授权时无法读取状态；停止。"), g.rn, g.pane)
 			return obj, false

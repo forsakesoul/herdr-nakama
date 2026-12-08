@@ -77,6 +77,7 @@ func pkgRoot(t *testing.T, e *tenv, version string) string {
 func runAt(root, in string, args ...string) (bool, string) {
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: root, st: newStore(), in: bufio.NewReader(strings.NewReader(in))}
+	a.rt = herdrRuntime{a}
 	defer a.unlockAll()
 	return a.dispatch(args) == nil, buf.String()
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -307,7 +306,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	st, msg := settled()
 	if msg == "" && st == "working" {
-		a.herdr("agent", "wait", r.Name, "--timeout", "60000")
+		a.rt.Wait(r.Name, time.Minute)
 		st, msg = settled()
 	}
 	switch {
@@ -363,21 +362,21 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = "ledger"
 			return
 		}
-		args := []string{"agent", "prompt", r.Name, m.header() + "\nfile=" + m.File + "\n" + hint}
+		opts := submitOpts{}
 		if sync {
-			args = append(args, "--wait", "--timeout", "120000")
+			opts.Wait = 120 * time.Second
 		}
-		res := a.herdr(args...)
-		code := errorCode(res.stderr)
+		res := a.rt.Submit(r.Name, m.header()+"\nfile="+m.File+"\n"+hint, opts)
 		switch {
-		case res.ok():
+		case res.Kind == submitSent:
 			delivery = "SENT"
-		case code == "agent_blocked":
-			// Herdr 在对话框前拒绝且未发送任何输入：确证未送达。
+		case res.Kind == submitBlocked:
+			// 宿主在对话框前拒绝且未发送任何输入：确证未送达。
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
-		case sync && code == "timeout":
+		case sync && res.Kind == submitTimeout:
 			delivery, note = "SENT", "read_pending"
 		default:
+			code := res.Code
 			if code == "" {
 				code = "error"
 			}
@@ -453,14 +452,11 @@ func (w *tailBuffer) tail() ([]byte, bool) {
 
 // 同步答复的回读会进入发件人的上下文：只保留最后 16KB，并给出完整读取的命令。
 func (a *app) syncReadback(name string) {
-	args := []string{"agent", "read", name, "--source", "recent-unwrapped", "--lines", "120"}
 	out := &tailBuffer{max: maxReadback}
-	c := exec.Command(herdrBin(), args...)
-	c.Stdout, c.Stderr = out, a.stderr
-	_ = c.Run()
+	a.rt.Recent(name, 120, out, a.stderr)
 	b, cut := out.tail()
 	if cut {
-		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：herdr %s）\n"), strings.Join(args, " "))
+		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：herdr %s）\n"), a.rt.RecentCommand(name, 120))
 	}
 	a.stdout.Write(b)
 }
@@ -949,7 +945,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 		if err != nil {
 			return "compaction_state_unreadable"
 		}
-		o, found := a.agentGet(r.Name)
+		o, found := a.rt.Agent(r.Name)
 		switch {
 		case !found:
 			return "recipient_not_found"
@@ -971,18 +967,18 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			}
 		case o.AgentStatus == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
-			a.herdr("agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10))
+			a.rt.Wait(r.Name, time.Duration(ms)*time.Millisecond)
 		default: // blocked / unknown：等它自己变化，不代答
 			// --until 若包含当前状态会立即满足而忙循环，故排除当前状态。
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
-			args := []string{"agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10)}
+			var until []string
 			for _, s := range []string{"idle", "working", "blocked", "done", "unknown"} {
 				if s != o.AgentStatus {
-					args = append(args, "--until", s)
+					until = append(until, s)
 				}
 			}
 			start := time.Now()
-			if a.herdr(args...).code != 0 && time.Since(start) < time.Second {
+			if !a.rt.Wait(r.Name, time.Duration(ms)*time.Millisecond, until...) && time.Since(start) < time.Second {
 				// 旧 herdr 可能不认 --until 而立即失败：退回轮询，避免忙循环。
 				sleepFor(min(time.Until(deadline), 5*time.Second))
 			}
@@ -994,7 +990,7 @@ func (a *app) recipientBusy(r *Role, target Ident) bool {
 	if active, _, _ := compactionState(target); active {
 		return true
 	}
-	o, ok := a.agentGet(r.Name)
+	o, ok := a.rt.Agent(r.Name)
 	return ok && sameTarget(target, o.ident()) && o.AgentStatus == "working"
 }
 

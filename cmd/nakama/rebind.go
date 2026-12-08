@@ -282,11 +282,10 @@ func rebindApplicable(t *Team, skip map[string]bool) string {
 // rebindPaneCtx 只读核对 pane：pane get 必须完整，且 workspace/tab/cwd 与编组记录一致。
 // 返回 pane get 的结果（含 terminal）；缺少任何一项记录即视为证据不足。
 func (a *app) rebindPaneCtx(t *Team, pane string) (paneObj, string) {
-	r := a.herdr("pane", "get", pane)
-	if !r.ok() {
+	p, ok := a.rt.Pane(pane)
+	if !ok {
 		return paneObj{}, fmt.Sprintf(L("无法读取 pane %s"), pane)
 	}
-	p := parsePane(r.stdout)
 	if p.PaneID != pane || p.TerminalID == "" {
 		return p, fmt.Sprintf(L("pane %s 响应不完整"), pane)
 	}
@@ -297,22 +296,6 @@ func (a *app) rebindPaneCtx(t *Team, pane string) (paneObj, string) {
 		return p, fmt.Sprintf(L("pane %s 的 workspace/tab/cwd 与编组记录不一致"), pane)
 	}
 	return p, ""
-}
-
-// nameOwner 只读查询任务名归属：free（确证不存在）/ taken（返回占用 pane）/ unknown。
-func (a *app) nameOwner(name string) (string, string) {
-	r := a.herdrCombined("agent", "get", name)
-	if !r.ok() {
-		if errorCode(r.stdout) == "agent_not_found" {
-			return "", "free"
-		}
-		return "", "unknown"
-	}
-	o, ok := parseAgent(r.stdout)
-	if !ok {
-		return "", "unknown"
-	}
-	return o.PaneID, "taken"
 }
 
 type rebindResult struct {
@@ -501,7 +484,7 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 	case cur == r.Name:
 	case cur == "" || cur == bridgeAutoName(t.CWD, nid.TerminalID):
 		step.Rename = true
-		owner, st := a.nameOwner(r.Name)
+		owner, st := a.rt.NameOwner(r.Name)
 		switch {
 		case st == "unknown":
 			res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：无法确认任务名 %s 是否被占用，拒绝。"), rn, r.Name))
@@ -905,7 +888,7 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if obj.Name != "" && obj.Name != bridgeAutoName(t.CWD, s.New.TerminalID) {
 		return a.fail(L("角色 %s 当前名称 %q 不是可改回的名称；停止，计划保留。"), s.Role, obj.Name)
 	}
-	if owner, st := a.nameOwner(s.Name); st == "unknown" || (st == "taken" && owner != s.Pane) {
+	if owner, st := a.rt.NameOwner(s.Name); st == "unknown" || (st == "taken" && owner != s.Pane) {
 		return a.fail(L("角色 %s 的目标任务名 %s 当前不可用（%s）；零 rename，计划保留。"), s.Role, s.Name, st)
 	}
 	if a.hookBeforeRename != nil {
@@ -918,7 +901,7 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if err := a.save(t); err != nil {
 		return err
 	}
-	if res := a.herdrPass("agent", "rename", s.Pane, s.Name); !res.ok() {
+	if !a.rt.Rename(s.Pane, s.Name) {
 		return a.fail(L("角色 %s rename 失败；计划保留（started），重新执行 rebind 对账。"), s.Role)
 	}
 	if a.hookAfterRename != nil {
@@ -929,7 +912,7 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if !ok || o2.ident() != s.New || o2.Name != s.Name {
 		return a.fail(L("角色 %s rename 后复核失败（身份或名称不同）；计划保留，不提交。"), s.Role)
 	}
-	if owner, st := a.nameOwner(s.Name); st != "taken" || owner != s.Pane {
+	if owner, st := a.rt.NameOwner(s.Name); st != "taken" || owner != s.Pane {
 		return a.fail(L("角色 %s rename 后任务名未指向同一 pane；计划保留，不提交。"), s.Role)
 	}
 	s.Result = "done"
@@ -1015,7 +998,7 @@ func (a *app) rebindRoleBinding(r *Role) (string, agentObj) {
 		return "unverified", agentObj{}
 	}
 	pane := string(r.Pane)
-	o, ok := a.agentGet(pane)
+	o, ok := a.rt.Agent(pane)
 	if !ok {
 		return "unverified", agentObj{}
 	}
