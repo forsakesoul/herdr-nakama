@@ -1,0 +1,38 @@
+[
+ {
+  "screen": "  >_ OpenAI Codex (v0.174.0)\n     /tmp/ws\n  permissions: YOLO mode\n                                                       ⣀⣤⣤⣤⣀⣀\n                                                    ⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀\n                                                  ⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄\n                                                 ⣀⣾⣿⣿⠃ ⣀⣴⣾⣿⣿⡿⠟⠋ ⣀⡀ ⠈⠙⢿⣿⣿⣧\n                                              ⣀⣶⣿⣿⣿⣿⡇ ⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇\n                                             ⣰⣿⣿⡿⢿⣿⣿⡇ ⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷\n                                            ⢰⣿⣿⡟⠁⢸⣿⣿⡇ ⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀\n                                            ⣾⣿⣿⠃ ⢸⣿⣿⡇ ⢸⣿⣿⠋⠁  ⠈⠙⢻⣿⣿⣿⣶⣤⡀ ⠹⢿⣿⣷⡄\n                                            ⢸⣿⣿⣇ ⠸⣿⣿⣷⣦⣼⣿⣿      ⢸⣿⣿⠻⢿⣿⣿⡇ ⠘⣿⣿⣿\n                                            ⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀  ⢀⣠⣼⣿⣿  ⣿⣿⡇  ⣿⣿⣿⠇\n                                              ⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿  ⣿⣿⡇ ⣠⣿⣿⣿\n                                              ⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿  ⣿⣿⣷⣴⣿⣿⣿⠃\n                                              ⠘⣿⣿⣷ ⠈⠛⢿⣿⣿⣿⠿⠋⠉ ⣠⣴⣿⣿⣿  ⣿⣿⣿⣿⣿⠟⠁\n                                               ⠻⣿⣿⣿⣤⣀ ⠈⠉ ⢀⣤⣶⣿⣿⣿⠿⠟⠁ ⣰⣿⣿⡟⠋⠁\n                                                ⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁  ⣠⣼⣿⣿⡟\n                                                   ⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏\n                                                          ⠈⠙⠛⠿⠿⠿⠿⠛⠉\n› Ask Codex to do anything\n  5h[ quota ] | 7d[ quota ] | gpt-6.2-sol | ⚠️ BYPASS | ✓ statusline\n  ⤷ ws (no git) · v0.5.24\n  ⚙ effort:medium · fast:off\n  ← for agents · ? for shortcuts",
+  "draft": null,
+  "kind": "codex",
+  "label": "codex.empty"
+ },
+ {
+  "screen": "  >_ OpenAI Codex (v0.174.0)\n     /tmp/ws\n  permissions: YOLO mode\n› p0p draft not submitted\n  5h[ quota ] | 7d[ quota ] | gpt-6.2-sol | ⚠️ BYPASS | ✓ statusline\n  ⤷ ws (no git) · v0.5.24\n  ⚙ effort:medium · fast:off",
+  "draft": null,
+  "kind": "codex",
+  "label": "codex.draft"
+ },
+ {
+  "screen": "  >_ OpenAI Codex (v0.174.0)\n     /tmp/ws\n  permissions: YOLO mode\n›\n  5h[ quota ] | 7d[ quota ] | gpt-6.2-sol | ⚠️ BYPASS | ✓ statusline\n  ⤷ ws (no git) · v0.5.24\n  ⚙ effort:medium · fast:off",
+  "draft": null,
+  "kind": "codex",
+  "label": "codex.spaces"
+ },
+ {
+  "screen": " ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Opus 5.5 with medium effort · Claude Max\n ▝▝   ▝▝   /tmp/ws\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  [PONYTAIL] 5h quota │ 7d quota │ Opus 5.5 │ ❄ COLD\n  ws  ·  no git\n  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+  "draft": null,
+  "kind": "claude",
+  "label": "claude.empty"
+ },
+ {
+  "screen": " ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Opus 5.5 with medium effort · Claude Max\n ▝▝   ▝▝   /tmp/ws\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  [PONYTAIL] 5h quota │ 7d quota │ Opus 5.5 │ ❄ COLD\n  ws  ·  no git\n  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+  "draft": "p0p draft not submitted",
+  "kind": "claude",
+  "label": "claude.draft"
+ },
+ {
+  "screen": " ▐▛███▛█   Claude Code v2.1.337\n▝▜██████▀  Opus 5.5 with medium effort · Claude Max\n ▝▝   ▝▝   /tmp/ws\n                                                                                          ctrl+y to paste deleted text\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  [PONYTAIL] 5h quota │ 7d quota │ Opus 5.5 │ ❄ COLD\n  ws  ·  no git\n  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+  "draft": null,
+  "kind": "claude",
+  "label": "claude.spaces"
+ }
+]

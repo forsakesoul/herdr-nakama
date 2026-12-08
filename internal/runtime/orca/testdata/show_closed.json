@@ -1,0 +1,28 @@
+{
+ "id": "6fbc6a5a-92cf-464d-9540-137ee97d9946",
+ "ok": true,
+ "result": {
+  "terminal": {
+   "handle": "term_91be6e04-394a-4787-8c0d-b9d3cd28823b",
+   "ptyId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws@@c1690a7c",
+   "incarnationId": "a7fe5113-f4c7-4d7e-94bf-1b574ec81a3d",
+   "orphaned": true,
+   "recordedPaneKey": "31d97788-52fb-4d3d-ae27-f99873cbe9bf:896fc248-6891-4b90-be4c-2889cf97b652",
+   "worktreeId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws",
+   "worktreePath": "/tmp/ws",
+   "branch": "",
+   "tabId": "31d97788-52fb-4d3d-ae27-f99873cbe9bf",
+   "leafId": "896fc248-6891-4b90-be4c-2889cf97b652",
+   "title": "..p/ws/ws",
+   "connected": false,
+   "writable": false,
+   "lastOutputAt": null,
+   "exitCause": {
+    "kind": "operator_close"
+   },
+   "executionHostId": "local",
+   "paneRuntimeId": -1,
+   "rendererGraphEpoch": 0
+  }
+ }
+}
