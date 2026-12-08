@@ -405,9 +405,13 @@ func (r Runtime) RecentCommand(handle string, lines int) string {
 	return "terminal read --terminal " + handle
 }
 
-// 以下能力 Orca 没有对应命令，不模拟；Orca 的启动走 agent launch，由 P3c 设计。
+// 以下能力 Orca 没有对应命令，不模拟：Rename、Occupancy、NameOwner、StartOnce 由调用方在 Orca 下绕开（pane run 启动、不改名）。
 func (r Runtime) Rename(pane, name string) bool { return false }
-func (r Runtime) Run(pane, command string) bool { return false }
+func (r Runtime) Run(pane, command string) bool {
+	// 在终端的 shell 里键入命令并回车，不带 --wait-submit：此时终端上还没有 agent，没有 turn 可观测。
+	_, ok := r.call("terminal", "send", "--terminal", pane, "--text", command, "--enter")
+	return ok
+}
 func (r Runtime) Occupancy(pane string) (string, string) {
 	return "unknown", "orca_unsupported"
 }

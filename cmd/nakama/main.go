@@ -40,6 +40,10 @@ type app struct {
 	piProvider string
 	ccEnvFile  string
 	ccEnvFiles map[string]any
+
+	// Orca 调用者（Caller 读回）按进程缓存：status 逐角色比对 pane 时不重复调用 CLI。
+	callerH    string
+	callerDone bool
 }
 
 // errExit：信息已在产生处输出，调用方只需转成非零退出码。

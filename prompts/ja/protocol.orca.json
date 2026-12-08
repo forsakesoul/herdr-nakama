@@ -1,0 +1,18 @@
+[
+ {
+  "from": "herdr agent prompt を直接使いません",
+  "to": "orca terminal send を直接使いません"
+ },
+ {
+  "from": "例：herdr agent prompt \"<実際の Worker 名>\" '/compact' --wait --timeout 120000。",
+  "to": "例：orca terminal send --terminal <Worker handle> --text \"/compact\" --enter（handle はマッピングの pane）。"
+ },
+ {
+  "from": "まず herdr pane send-keys <pane> esc で現在の空転や誤ったツールを中断し",
+  "to": "まずユーザーに Orca で現在の空転や誤ったツールを手動で中断してもらい（Orca には自動の中断コマンドがありません）"
+ },
+ {
+  "from": "本文を herdr agent prompt にインラインで書き",
+  "to": "本文を orca terminal send の --text にインラインで書き"
+ }
+]

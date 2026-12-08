@@ -3,6 +3,8 @@ package main
 import (
 	"regexp"
 	"strings"
+
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/orca"
 )
 
 var (
@@ -86,6 +88,21 @@ func emptyComposer(kind, screen string) bool {
 
 // Herdr 0.9.5 has no atomic empty-input submit. Inspect immediately before the gated operation.
 func (a *app) composerVeto(id Ident) string {
+	if rt, ok := a.rt.(orca.Runtime); ok && a.isOrca() {
+		// Orca 只有纯文本屏幕与 draft 字段；读不到或不能证明为空一律 veto（fail-closed）。
+		pane, ok := rt.Pane(id.PaneID)
+		if !ok || pane.TerminalID != id.TerminalID {
+			return "pane_unreadable"
+		}
+		screen, draft, ok := rt.ScreenDraft(id.PaneID)
+		switch {
+		case !ok:
+			return "pane_unreadable"
+		case !orca.EmptyComposer(id.Kind, screen, draft):
+			return "input_draft_or_unknown"
+		}
+		return ""
+	}
 	pane, ok := a.rt.Pane(id.PaneID)
 	if !ok || pane.TerminalID != id.TerminalID || pane.ScrollOffset == nil {
 		return "pane_unreadable"

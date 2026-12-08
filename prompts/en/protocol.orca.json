@@ -1,0 +1,18 @@
+[
+ {
+  "from": "never with a direct herdr agent prompt:",
+  "to": "never with a direct orca terminal send:"
+ },
+ {
+  "from": "e.g. herdr agent prompt \"<actual Worker name>\" '/compact' --wait --timeout 120000;",
+  "to": "e.g. orca terminal send --terminal <Worker handle> --text \"/compact\" --enter (the handle is the pane in the mapping);"
+ },
+ {
+  "from": "first use herdr pane send-keys <pane> esc to interrupt the current idling or wrong tool",
+  "to": "first ask the user to interrupt the current idling or wrong tool manually in Orca (Orca has no automatic interrupt command)"
+ },
+ {
+  "from": "inline the body in herdr agent prompt,",
+  "to": "inline the body in the --text of orca terminal send,"
+ }
+]

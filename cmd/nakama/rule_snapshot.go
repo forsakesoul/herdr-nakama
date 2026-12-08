@@ -112,6 +112,9 @@ func (a *app) rulesFor(t *Team, role ...string) (ruleFiles, error) {
 	files, err := a.st.readRules(t)
 	if err == nil && files == nil {
 		files, err = readRuleFiles(filepath.Dir(a.protocolPath()), append([]string{"protocol"}, role...)...)
+		if err == nil {
+			files, err = renderRules(a.st.runtime, filepath.Dir(a.protocolPath()), files)
+		}
 	}
 	if err == nil {
 		err = files.checkProtocol(t)
@@ -142,6 +145,14 @@ func (a *app) cmdRestoreRules(args []string) error {
 		return a.fail("%v", err)
 	}
 	files, err := readRuleFiles(dir, ruleNames...)
+	if err == nil {
+		// 旧版本目录没有渲染表时用当前插件的同语言表。
+		swaps := dir
+		if _, serr := os.Stat(filepath.Join(dir, orcaSwapsFile)); serr != nil {
+			swaps = filepath.Dir(a.protocolPath())
+		}
+		files, err = renderRules(a.st.runtime, swaps, files)
+	}
 	if err != nil {
 		return a.fail("%v", err)
 	}

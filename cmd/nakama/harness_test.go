@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 		stdinIsTTY = func() bool { return os.Getenv("NAKAMA_TEST_TTY") != "" } // 子进程 stdin 是管道，按测试声明视作终端
 		os.Exit(run(os.Args[2:]))
 	}
+	if os.Getenv("NAKAMA_FAKE_ORCA_MODE") != "" { // fake orca 脚本 exec 测试二进制时设置
+		fakeOrca(os.Args[1:])
+		return
+	}
 	if os.Getenv("NAKAMA_FAKE_HERDR_LOG") != "" {
 		fakeHerdr(os.Args[1:])
 		return

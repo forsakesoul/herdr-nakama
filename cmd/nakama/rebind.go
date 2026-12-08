@@ -173,6 +173,9 @@ func (a *app) cmdRebind(args []string) error {
 	if !a.st.exists(o.team) {
 		return a.fail("%v", a.st.notFound(o.team))
 	}
+	if a.isOrca() {
+		return a.fail(L("Orca 编组不支持 rebind（Orca 重启后 handle 与终端实例都会变化）；请 down 后重新建组。"))
+	}
 	pre, err := a.st.load(o.team)
 	if err != nil {
 		return a.fail("%v", err)
@@ -1011,7 +1014,8 @@ func (a *app) rebindRoleBinding(r *Role) (string, runtime.Agent) {
 	switch {
 	case !id.complete() || id.PaneID != pane:
 		return "unverified", o
-	case id == old && o.Name == r.Name:
+	// Orca 没有任务名，身份完全一致即 bound。
+	case id == old && (a.isOrca() || o.Name == r.Name):
 		return "bound", o
 	case id == old:
 		return "unverified", o

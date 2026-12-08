@@ -89,7 +89,7 @@ func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 	if got := identOf(obs); obs.PaneID != "" {
 		sameButSession := got.TerminalID == frozen.TerminalID && got.PaneID == frozen.PaneID && got.Kind == frozen.Kind
 		switch filled, fill := fillSession(frozen, got); {
-		case obs.Name != r.Name || !sameButSession:
+		case (!a.isOrca() && obs.Name != r.Name) || !sameButSession:
 			return ctxReading{used: -1, why: "identity_drift"}
 		case s == "" && fill:
 			s = filled.Session
@@ -99,6 +99,10 @@ func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 	}
 	if s == "" {
 		return ctxReading{used: -1, why: "no_session"}
+	}
+	if a.isOrca() {
+		// Orca 只暴露自己的 session id，读不到 agent 原生 transcript，用量按未知显示。
+		return ctxReading{used: -1, why: "orca_unsupported"}
 	}
 	path, parse, why := sessionTranscript(r.Identity.Kind, s)
 	if why != "" {

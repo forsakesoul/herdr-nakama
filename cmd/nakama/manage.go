@@ -491,7 +491,7 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 			return false
 		}
 		var res runtime.SubmitOutcome
-		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(r.Name, prompt, runtime.SubmitOpts{Passthrough: true}) }); why != "" {
+		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Passthrough: true}) }); why != "" {
 			// 门内未提交：清 pending、保留标记，下次 init 补发。
 			t.Pending = nil
 			if a.save(t) != nil {
@@ -631,28 +631,42 @@ func (a *app) cmdClean(args []string) error {
 			return err
 		}
 	}
-	ids := a.st.list()
-	if id := first(v["--team"]); id != "" {
-		if !a.st.exists(id) {
-			return a.fail("%v", a.st.notFound(id))
+	teamArg := first(v["--team"])
+	if teamArg != "" {
+		if !a.st.exists(teamArg) {
+			return a.fail("%v", a.st.notFound(teamArg))
 		}
-		ids = []string{id}
 	} else if len(v["--task"]) > 0 {
 		return a.fail(L("--task 需要同时指定 --team。"))
 	}
 
-	type row struct{ team, task string }
+	// orca 记录该行所属运行时：同名编组可分居两个 store，之后的锁、读写与存活检查都要回到各自的运行时。
+	type row struct {
+		team, task string
+		orca       bool
+	}
 	var rows []row
-	for _, id := range ids {
-		t, err := a.st.load(id)
-		if err != nil {
-			a.errf("%v", err)
-			continue
+	collect := func(ids []string) {
+		for _, id := range ids {
+			t, err := a.st.load(id)
+			if err != nil {
+				a.errf("%v", err)
+				continue
+			}
+			for _, k := range a.listTasks(t) {
+				rows = append(rows, row{id, k.name, a.isOrca()})
+				tag := ""
+				if a.isOrca() {
+					tag = " runtime=orca"
+				}
+				a.outf("%3d  %s/%s  files=%d size=%s modified=%s%s\n", len(rows), id, k.name, k.files, humanSize(k.size), k.mod.Format("2006-01-02 15:04"), tag)
+			}
 		}
-		for _, k := range a.listTasks(t) {
-			rows = append(rows, row{id, k.name})
-			a.outf("%3d  %s/%s  files=%d size=%s modified=%s\n", len(rows), id, k.name, k.files, humanSize(k.size), k.mod.Format("2006-01-02 15:04"))
-		}
+	}
+	if teamArg != "" {
+		collect([]string{teamArg})
+	} else if err := a.forEachRuntime(func() error { collect(a.st.list()); return nil }); err != nil {
+		return err
 	}
 	if len(rows) == 0 {
 		a.outf("%s", L("（没有可清理的任务目录）\n"))
@@ -714,14 +728,22 @@ func (a *app) cmdClean(args []string) error {
 	}
 
 	failed := false
-	locked := map[string]*Team{}
+	origSt, origRt := a.st, a.rt
+	locked := map[row]*Team{}
 	done := map[row]bool{}
 	for _, r := range picked {
 		if done[r] {
 			continue
 		}
 		done[r] = true
-		t, seen := locked[r.team]
+		switch {
+		case r.orca && !a.isOrca():
+			a.useOrca()
+		case !r.orca && a.isOrca():
+			a.st, a.rt = origSt.base(), origRt
+		}
+		key := row{team: r.team, orca: r.orca}
+		t, seen := locked[key]
 		if !seen {
 			// 锁内重读：与正在 init / 变更的进程互斥；Worker / Advisor 仍在执行时目录是恢复依据，默认不删。
 			if a.lock("team-"+r.team, "clean") == nil {
@@ -733,7 +755,7 @@ func (a *app) cmdClean(args []string) error {
 			if t != nil && !force && !a.tasksIdle(t) {
 				t = nil
 			}
-			locked[r.team] = t
+			locked[key] = t
 		}
 		if t == nil {
 			failed = true
@@ -766,23 +788,28 @@ func (a *app) cmdClean(args []string) error {
 // 改名丢失）按忙碌处理；已停用实例的 pane 可能已被用户关闭，查不到视为已停止。Owner 正是执行 clean 的一方，不检查。
 func (a *app) tasksIdle(t *Team) bool {
 	type w struct {
-		name    string
-		retired bool
+		name, addr string
+		retired    bool
 	}
 	var ws []w
 	for _, key := range append(t.membersOf("worker"), t.membersOf("advisor")...) {
-		ws = append(ws, w{t.role(key).Name, false})
+		ws = append(ws, w{t.role(key).Name, a.addr(t.role(key)), false})
 	}
 	for _, x := range t.Retired {
-		ws = append(ws, w{x.Name, true})
+		addr := x.Name
+		if a.isOrca() {
+			addr = string(x.Pane)
+		}
+		ws = append(ws, w{x.Name, addr, true})
 	}
 	for _, x := range ws {
-		o, ok := a.rt.Agent(x.name)
+		o, ok := a.rt.Agent(x.addr)
 		switch {
 		case !ok && !x.retired:
 			a.errf(L("无法确认 %s 的状态；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, t.TeamID)
 			return false
-		case ok && (o.Status == "working" || o.Status == "blocked"):
+		// Orca 只能确证 done；其余（含 working）都报 unknown，按忙碌处理。
+		case ok && (o.Status == "working" || o.Status == "blocked" || (a.isOrca() && o.Status != "done" && o.Status != "idle")):
 			a.errf(L("%s 当前状态为 %s；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, o.Status, t.TeamID)
 			return false
 		}

@@ -302,7 +302,7 @@ func TestScreenDraftAndSplit(t *testing.T) {
 
 func TestUnsupportedCapabilities(t *testing.T) {
 	rt := Runtime{Exec: func(args ...string) ([]byte, int) { t.Fatalf("不应调用 orca：%v", args); return nil, 0 }}
-	if rt.Rename("h", "n") || rt.Run("h", "c") || rt.StartOnce("n", "k", "h", nil) != runtime.StartFailed {
+	if rt.Rename("h", "n") || rt.StartOnce("n", "k", "h", nil) != runtime.StartFailed {
 		t.Error("无对应能力的方法必须明确失败")
 	}
 	if s, _ := rt.Occupancy("h"); s != "unknown" {
@@ -312,4 +312,19 @@ func TestUnsupportedCapabilities(t *testing.T) {
 		t.Error("NameOwner 必须 unknown")
 	}
 	rt.Refresh()
+}
+
+func TestRunTypesCommandIntoShell(t *testing.T) {
+	rt, f := newRT(t, nil, map[string]string{"terminal send": `{"ok":true,"result":{"send":{"handle":"h","accepted":true}}}`})
+	if !rt.Run("h", "cc --model 'x'") {
+		t.Fatal("ok:true 即为 true")
+	}
+	want := []string{"terminal", "send", "--terminal", "h", "--text", "cc --model 'x'", "--enter", "--json"}
+	if got := f.calls[0]; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("argv = %q，want %q（不带 --wait-submit：终端上还没有 agent）", got, want)
+	}
+	rt, _ = newRT(t, nil, map[string]string{"terminal send": `{"ok":false,"error":{"code":"terminal_not_writable"}}`})
+	if rt.Run("h", "cc") {
+		t.Error("ok:false 必须为 false")
+	}
 }
