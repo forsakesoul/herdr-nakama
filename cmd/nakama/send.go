@@ -973,7 +973,19 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			a.herdr("agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10))
 		default: // blocked / unknown：等它自己变化，不代答
-			sleepFor(5 * a.poll)
+			// --until 若包含当前状态会立即满足而忙循环，故排除当前状态。
+			ms := min(time.Until(deadline), time.Minute).Milliseconds()
+			args := []string{"agent", "wait", r.Name, "--timeout", strconv.FormatInt(max(ms, 1), 10)}
+			for _, s := range []string{"idle", "working", "blocked", "done", "unknown"} {
+				if s != o.AgentStatus {
+					args = append(args, "--until", s)
+				}
+			}
+			start := time.Now()
+			if a.herdr(args...).code != 0 && time.Since(start) < time.Second {
+				// 旧 herdr 可能不认 --until 而立即失败：退回轮询，避免忙循环。
+				sleepFor(min(time.Until(deadline), 5*time.Second))
+			}
 		}
 	}
 }

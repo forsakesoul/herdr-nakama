@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -821,5 +822,49 @@ func TestAutoCompactScanBudgetPerRoot(t *testing.T) {
 	c := longTaskCandidates("claude", proj)
 	if len(c.trusted) != 1 || len(c.unproven) != 1 || !strings.HasPrefix(c.unproven[0], realPath(proj)) {
 		t.Fatalf("trusted=%v unproven=%v", c.trusted, c.unproven)
+	}
+}
+
+// blocked/unknown 的等待走 agent wait --until（排除当前状态），而不是每 5s 起一次 agent get。
+func TestResendWaitBlockedIsEventDriven(t *testing.T) {
+	for _, cur := range []string{"blocked", "unknown"} {
+		t.Run(cur, func(t *testing.T) {
+			e, id, body := ccSetup(t)
+			worker := id + "_execute"
+			status := filepath.Join(e.root, "status")
+			os.WriteFile(status, []byte(cur), 0o644)
+			t.Setenv("NAKAMA_FAKE_STATUS_FILE", status)
+			e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_e", "--to", "W1", "--title", "派单：事件", "--file", body)
+			before := len(e.prompts(worker))
+			t.Setenv("NAKAMA_FAKE_WAIT_UNTIL_SET", "idle") // 等待期间状态转为 idle
+			has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op_e/O1-000", "--wait-idle", "30s"), "delivery=SENT", "状态变化后补投")
+			eq(t, len(e.prompts(worker)), before+1, "恰好一次 prompt")
+			var until []string
+			for _, v := range e.argvs() {
+				if len(v) > 1 && v[0] == "agent" && v[1] == "wait" {
+					for i, s := range v {
+						if s == "--until" {
+							until = append(until, v[i+1])
+						}
+					}
+				}
+			}
+			eq(t, strings.Join(until, ","), strings.Join(slices.DeleteFunc([]string{"idle", "working", "blocked", "done", "unknown"}, func(s string) bool { return s == cur }), ","), "排除当前状态")
+			eq(t, e.count("agent", "wait"), 1, "只等待一次")
+		})
+	}
+}
+
+// 旧 herdr 不认 --until 而立即失败：退回轮询，不忙循环，仍按期限 timeout。
+func TestResendWaitBlockedFallsBackWithoutUntil(t *testing.T) {
+	e, id, body := ccSetup(t)
+	status := filepath.Join(e.root, "status")
+	os.WriteFile(status, []byte("blocked"), 0o644)
+	t.Setenv("NAKAMA_FAKE_STATUS_FILE", status)
+	e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_f", "--to", "W1", "--title", "派单：兜底", "--file", body)
+	t.Setenv("NAKAMA_FAKE_WAIT_NO_UNTIL", "1")
+	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op_f/O1-000", "--wait-idle", "2s"), "未投递（timeout）", "期限到仍 blocked")
+	if n := e.count("agent", "wait"); n < 1 || n > 3 {
+		t.Fatalf("agent wait 次数 %d 应有界（无忙循环）", n)
 	}
 }
