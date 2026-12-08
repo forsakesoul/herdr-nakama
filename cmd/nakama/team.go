@@ -230,7 +230,7 @@ func startWait() time.Duration {
 // 返回实际注入的原生自动压缩比例（0 表示未注入）。
 func (a *app) launch(raw, name, pane, kind string) (int, error) {
 	eng, _ := parseEngine(raw)
-	pct := launchCompactPct(thresholdKey(kind, raw))
+	pct := launchCompactPct(thresholdKey(kind, raw), raw)
 	if !eng.needsRename() {
 		return eng.injectedPct(pct), a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
@@ -340,6 +340,9 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		return a.fail("%v", err)
 	}
 	if _, err := cfg.compactPct(); err != nil {
+		return a.fail("%v", err)
+	}
+	if _, err := cfg.modelWindows(); err != nil {
 		return a.fail("%v", err)
 	}
 	if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {

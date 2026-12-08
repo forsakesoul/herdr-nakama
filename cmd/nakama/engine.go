@@ -159,12 +159,12 @@ func (g engine) startArgs(pct int) []string {
 
 // 角色在启动时注入的原生自动压缩比例：Worker 用自身阈值；Owner/Advisor 平时经 long-task 在安全停点整理，
 // 启动时只注入更高的兜底比例。
-func launchCompactPct(kind string) int {
+func launchCompactPct(kind, engineRaw string) int {
 	switch kind {
 	case "worker", "worker_codex":
-		return compactThreshold(kind)
+		return compactThreshold(kind, engineRaw)
 	case "owner", "advisor":
-		return compactThreshold("fallback")
+		return compactThreshold("fallback", engineRaw)
 	}
 	return 0
 }

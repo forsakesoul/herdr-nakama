@@ -151,16 +151,16 @@ func TestStateDirFallbackToPluginDir(t *testing.T) {
 // default_profile.compact_pct：按角色覆盖整理比例；status 每次读取配置，up 拒绝不合法的值。
 func TestCompactPctConfig(t *testing.T) {
 	e, _, _ := ccSetup(t)
-	eq(t, compactThreshold("owner"), 35, "缺省 Owner 35%")
-	eq(t, compactThreshold("worker_codex"), 60, "缺省 Codex Worker 60%")
-	eq(t, compactThreshold("advisor"), 30, "缺省 Advisor 30%")
-	eq(t, compactThreshold("worker"), 40, "缺省 Worker 40%")
-	eq(t, compactThreshold("fallback"), 50, "缺省兜底 50%")
+	eq(t, compactThreshold("owner", ""), 35, "缺省 Owner 35%")
+	eq(t, compactThreshold("worker_codex", ""), 60, "缺省 Codex Worker 60%")
+	eq(t, compactThreshold("advisor", ""), 30, "缺省 Advisor 30%")
+	eq(t, compactThreshold("worker", ""), 40, "缺省 Worker 40%")
+	eq(t, compactThreshold("fallback", ""), 50, "缺省兜底 50%")
 
 	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "cc", "compact_pct": { "owner": 15, "advisor": 25 } }, "projects": {} }`)
-	eq(t, compactThreshold("owner"), 15, "配置覆盖 Owner")
-	eq(t, compactThreshold("advisor"), 25, "配置覆盖 Advisor")
-	eq(t, compactThreshold("worker"), 40, "未写的角色用缺省")
+	eq(t, compactThreshold("owner", ""), 15, "配置覆盖 Owner")
+	eq(t, compactThreshold("advisor", ""), 25, "配置覆盖 Advisor")
+	eq(t, compactThreshold("worker", ""), 40, "未写的角色用缺省")
 	eq(t, ctxReading{used: 160_000, window: 1_000_000}.String("owner"), "ctx=160k/1M(16%) OVER", "status 按配置判定 OVER，无需重新建组")
 
 	for _, bad := range []string{`"compact_pct": 20`, `"compact_pct": {"owner": 0}`, `"compact_pct": {"owner": 95}`, `"compact_pct": {"owner": 12.5}`, `"compact_pct": {"boss": 20}`, `"compact_pct": {"owner": "20"}`, `"compact_pct": {"fallback": 30}`, `"compact_pct": {"owner": 60}`} {
@@ -168,7 +168,7 @@ func TestCompactPctConfig(t *testing.T) {
 		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
 		has(t, e2.mustFail("up"), "compact_pct", "up 拒绝不合法配置："+bad)
 		eq(t, e2.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
-		eq(t, compactThreshold("owner"), 35, "不合法时回落缺省："+bad)
+		eq(t, compactThreshold("owner", ""), 35, "不合法时回落缺省："+bad)
 	}
 
 	e3 := newEnv(t)
@@ -176,4 +176,60 @@ func TestCompactPctConfig(t *testing.T) {
 	e3.mustRun("up")
 	has(t, e3.argvOf("pane", "run", e3.str("roles", "W1", "pane"))[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=30 cc", "Worker 原生阈值取配置值")
 	has(t, e3.argvOf("pane", "run", e3.str("roles", "O1", "pane"))[3], "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=70 cc", "Owner 兜底取配置值")
+}
+
+// compact_pct_by_engine：最长引擎前缀胜出，条目角色键 > compact_pct > 缺省；Owner/Advisor 的兜底按自身引擎。
+func TestCompactPctByEngine(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc/haiku", "worker": "codex/gpt-6-luna:max", "advisor": "none",
+		"compact_pct": { "worker_codex": 55 },
+		"compact_pct_by_engine": { "codex/": {"worker": 45}, "codex/gpt-6-luna": {"worker": 25}, "cc/haiku": {"owner": 20, "fallback": 70}, "agy/": {"advisor": 10} } }, "projects": {} }`)
+	eq(t, compactThreshold("worker_codex", "codex/gpt-6-luna:max"), 25, "最长前缀胜出")
+	eq(t, compactThreshold("worker_codex", "codex/gpt-6.2-sol:high"), 45, "较短前缀命中，条目 worker 对应 Codex Worker")
+	eq(t, compactThreshold("worker", "cc/sonnet"), 40, "未命中回落缺省")
+	eq(t, compactThreshold("owner", "cc/haiku"), 20, "Owner 条目")
+	eq(t, compactThreshold("owner", "cc/sonnet"), 35, "未命中的 Owner 回落缺省")
+	eq(t, launchCompactPct("owner", "cc/haiku"), 70, "Owner 注入 fallback 取自身引擎条目")
+	eq(t, launchCompactPct("advisor", "agy/gemini-4-x"), 50, "条目没写 fallback 时回落缺省")
+	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max"}, "worker"), 25, "status 用解析后的阈值")
+	eq(t, ctxReading{used: 70_000, window: 258_400}.format(ctxReading{used: 70_000, window: 258_400}.overAt(roleThreshold(&Role{Engine: "codex/gpt-6-luna:max"}, "worker"))), "ctx=70k/258k(27%) OVER", "OVER 按条目 25%")
+
+	e2 := newEnv(t)
+	e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "codex/gpt-6-luna:max", "advisor": "none", "compact_pct": { "worker_codex": 55 }, "compact_pct_by_engine": { "codex/": {"worker": 45} } }, "projects": {} }`)
+	eq(t, compactThreshold("worker_codex", "codex/x"), 45, "条目覆盖 worker_codex")
+	e3 := newEnv(t)
+	e3.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct_by_engine": { "codex/": {"owner": 20} } }, "projects": {} }`)
+	eq(t, compactThreshold("worker_codex", "codex/x"), 60, "条目没写 worker 时回落 worker_codex")
+	e3.mustRun("up")
+
+	for _, bad := range []string{`"compact_pct_by_engine": 1`, `"compact_pct_by_engine": {"cc": 1}`, `"compact_pct_by_engine": {"cc": {"worker_codex": 50}}`,
+		`"compact_pct_by_engine": {"cc": {"worker": 0}}`, `"compact_pct_by_engine": {"cc": {"worker": 91}}`, `"compact_pct_by_engine": {"cc": {"worker": 12.5}}`,
+		`"compact_pct_by_engine": {"": {"worker": 20}}`, `"compact_pct_by_engine": {"cc": {"fallback": 30}}`, `"compact_pct_by_engine": {"cc": {"owner": 60}}`} {
+		e4 := newEnv(t)
+		e4.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
+		has(t, e4.mustFail("up"), "compact_pct_by_engine", "up 拒绝："+bad)
+		eq(t, e4.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
+		eq(t, compactThreshold("owner", "cc"), 35, "不合法时回落缺省："+bad)
+	}
+}
+
+// model_windows：配置前缀优先于内置表，引擎后缀 [1M] 仍最优先；不合法时 up 拒绝，status 忽略。
+func TestModelWindowsConfig(t *testing.T) {
+	e := newEnv(t)
+	eq(t, engineWindow("cc/foo-x", "foo-x"), 0, "缺省未知")
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "model_windows": { "foo-": 300000, "foo-long-": 700000, "gpt-6-luna": 400000 } }, "projects": {} }`)
+	eq(t, engineWindow("cc/foo-x", "foo-x"), 300_000, "配置登记未知模型")
+	eq(t, engineWindow("cc/foo-long-x", "foo-long-x"), 700_000, "最长前缀")
+	eq(t, engineWindow("codex/gpt-6-luna:max", "gpt-6-luna"), 400_000, "配置胜过内置表")
+	eq(t, engineWindow("cc/foo-x[1M]", "foo-x"), 1_000_000, "引擎后缀优先")
+	lu, _ := parseEngine("codex/gpt-6-luna:max")
+	eq(t, codexCompactLimit(lu, 40), 160_000, "Codex 注入随配置窗口")
+
+	for _, bad := range []string{`"model_windows": 5`, `"model_windows": {"": 100000}`, `"model_windows": {"a": 0}`, `"model_windows": {"a": 1.5}`, `"model_windows": {"a": "9"}`} {
+		e2 := newEnv(t)
+		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
+		has(t, e2.mustFail("up"), "model_windows", "up 拒绝："+bad)
+		eq(t, e2.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
+		eq(t, engineWindow("codex/gpt-6-luna:max", "gpt-6-luna"), 258_400, "不合法时忽略配置："+bad)
+	}
 }
