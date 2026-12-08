@@ -279,6 +279,12 @@ func fakeHerdr(args []string) {
 		}
 		fmt.Printf(`{"result":{"agent":{"name":"%s","pane_id":"%s","terminal_id":"%s","agent":"%s","agent_session":%s,"agent_status":"%s"}}}`+"\n", name, r.pane, r.term, r.kind, sess, status)
 	case "agent wait":
+		if os.Getenv("NAKAMA_FAKE_WAIT_NO_UNTIL") != "" && strings.Contains(strings.Join(args, " "), "--until") {
+			errOut("invalid_argument") // 模拟不认 --until 的旧 herdr
+		}
+		if to := os.Getenv("NAKAMA_FAKE_WAIT_UNTIL_SET"); to != "" && strings.Contains(strings.Join(args, " "), "--until") {
+			os.WriteFile(os.Getenv("NAKAMA_FAKE_STATUS_FILE"), []byte(to), 0o644) // 带 --until 的等待期间状态变化
+		}
 		if d := os.Getenv("NAKAMA_FAKE_WAIT_MKDIR"); d != "" { // 等待期间 long-task 建压缩锁，角色随即 idle
 			os.MkdirAll(d, 0o700)
 			if f := os.Getenv("NAKAMA_FAKE_STATUS_FILE"); f != "" {

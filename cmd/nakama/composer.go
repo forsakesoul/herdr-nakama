@@ -9,6 +9,7 @@ var (
 	composerSGR             = regexp.MustCompile("\x1b\\[[0-9;]*m")
 	dimPlaceholder          = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
 	defaultCodexPlaceholder = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›\x1b\\[0m \x1b\\[0m\x1b\\[2m[^\x1b]+\x1b\\[0m$")
+	codexBorderedEmpty      = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›(?: \x1b\\[0m|\x1b\\[0m \x1b\\[0m)\x1b\\[2m[^\x1b]+\x1b\\[0m$")
 	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>\x1b\\[0m \x1b\\[0m\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
 	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
 	editorBorder            = regexp.MustCompile("^─{3,}$")
@@ -31,6 +32,10 @@ func emptyComposer(kind, screen string) bool {
 		if kind == "codex" {
 			if !strings.HasPrefix(plain(i), "›") {
 				continue
+			}
+			// codex 0.174 draws a full-width rule above and below the prompt row; the placeholder is dim, typed text is not.
+			if i+1 < len(rows) && editorBorder.MatchString(plain(i-1)) && editorBorder.MatchString(plain(i+1)) {
+				return codexBorderedEmpty.MatchString(rows[i]) && statusFooter(i+2)
 			}
 			if i+1 >= len(rows) || strings.TrimSpace(plain(i-1)) != "" || strings.TrimSpace(plain(i+1)) != "" {
 				return false

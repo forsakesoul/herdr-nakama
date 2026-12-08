@@ -4,7 +4,13 @@
     "draft": "\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\r\n\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m local-draft-53      \u001b[0m\r\n\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m",
     "spaces": "\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\r\n\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\r\n\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m",
     "empty_default": " \r\n\u001b[0m\u001b[1m›\u001b[0m \u001b[0m\u001b[2mAsk Codex to do anything\u001b[0m\r\n ",
-    "typed_placeholder": " \r\n\u001b[0m\u001b[1m›\u001b[0m Ask Codex to do anything\r\n "
+    "typed_placeholder": " \r\n\u001b[0m\u001b[1m›\u001b[0m Ask Codex to do anything\r\n ",
+    "empty_v0174": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m› \u001b[0m\u001b[2mAsk Codex to do anything\u001b[0m\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[38;2;120;125;132m⤷ \u001b[0m\u001b[38;2;238;235;224mrepo\u001b[0m",
+    "draft_v0174": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m› \u001b[0mlocal-draft-53\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[38;2;120;125;132m⤷ \u001b[0m\u001b[38;2;238;235;224mrepo\u001b[0m",
+    "spaces_v0174": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m›\u001b[0m\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[38;2;120;125;132m⤷ \u001b[0m\u001b[38;2;238;235;224mrepo\u001b[0m",
+    "empty_v0174_native": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m›\u001b[0m \u001b[0m\u001b[2mAsk Codex to do anything\u001b[0m\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[1m?\u001b[0m for shortcuts",
+    "draft_v0174_native": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m›\u001b[0m local-draft-53\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[1m?\u001b[0m for shortcuts",
+    "spaces_v0174_native": "\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n\u001b[0m\u001b[1m›\u001b[0m\r\n\u001b[0m\u001b[38;2;128;128;128m────────────────────\u001b[0m\r\n  \u001b[0m\u001b[1m?\u001b[0m for shortcuts"
   },
   "claude": {
     "empty": "\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\r\n❯ \u001b[0m\u001b[7m \u001b[0m\r\n\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m",
