@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -77,7 +78,7 @@ func pkgRoot(t *testing.T, e *tenv, version string) string {
 func runAt(root, in string, args ...string) (bool, string) {
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: root, st: newStore(), in: bufio.NewReader(strings.NewReader(in))}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	return a.dispatch(args) == nil, buf.String()
 }

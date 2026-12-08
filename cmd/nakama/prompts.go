@@ -315,7 +315,7 @@ func (a *app) cmdRules(args []string) error {
 			return a.fail(L("当前实例没有可读取的初始化请求。"))
 		}
 		if obj, msg := a.verifyIdentity(t, key, r.Identity, false); msg != "" {
-			if _, ok := fillSession(*r.Identity, obj.ident()); !ok || obj.Name != r.Name {
+			if _, ok := fillSession(*r.Identity, identOf(obj)); !ok || obj.Name != r.Name {
 				return a.fail("%s", msg)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"io"
 	"os"
 	"os/exec"
@@ -187,7 +188,7 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 }
 
 // tabMismatch：pane 必须与锚点记录处于同一 workspace/tab；记录缺失即拒绝（不因无记录而放行）。空串表示通过。
-func tabMismatch(t *Team, p paneObj) string {
+func tabMismatch(t *Team, p runtime.Pane) string {
 	if t.Anchor.WorkspaceID == "" || t.Anchor.TabID == "" {
 		return L("编组缺少锚点 workspace/tab 记录，无法证明新 pane 位于锚点 tab 内；拒绝。")
 	}
@@ -206,9 +207,9 @@ func (a *app) startAgent(name, kind, pane string, extra []string) error {
 			return errExit
 		}
 		switch a.rt.StartOnce(name, kind, pane, extra) {
-		case startStarted:
+		case runtime.StartStarted:
 			return nil
-		case startFailed:
+		case runtime.StartFailed:
 			return errExit
 		}
 		if attempt >= 6 {
@@ -795,7 +796,7 @@ func (a *app) cmdInit(args []string) error {
 			}
 			obj, msg := a.verifyIdentity(t, rn, r.Identity, false)
 			if msg != "" {
-				if filled, ok := fillSession(*r.Identity, obj.ident()); ok {
+				if filled, ok := fillSession(*r.Identity, identOf(obj)); ok {
 					r.Identity, msg = &filled, ""
 				}
 			}
@@ -893,7 +894,7 @@ func (a *app) verifyCallerRole(t *Team, pane string) string {
 	case r.Identity != nil:
 		obj, m := a.verifyIdentity(t, rn, r.Identity, false)
 		if m != "" && r.Inited {
-			if _, ok := fillSession(*r.Identity, obj.ident()); ok {
+			if _, ok := fillSession(*r.Identity, identOf(obj)); ok {
 				m = ""
 			}
 		}
@@ -958,7 +959,7 @@ func (a *app) initRole(t *Team, rn string) int {
 		a.errf("%s", msg)
 		return 2
 	}
-	frozen := obj.ident()
+	frozen := identOf(obj)
 	r.Identity = &frozen
 	if a.save(t) != nil {
 		return 2
@@ -989,24 +990,24 @@ func (a *app) initRole(t *Team, rn string) int {
 		return 2
 	}
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
-	var res submitOutcome
+	var res runtime.SubmitOutcome
 	if why := a.withComposerGate(*r.Identity, func() {
-		res = a.rt.Submit(r.Name, prompt, submitOpts{Wait: 60 * time.Second, Passthrough: true})
+		res = a.rt.Submit(r.Name, prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
 	}); why != "" {
 		t.Pending = nil
 		_ = a.save(t)
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
 		return 2
 	}
-	if res.Kind != submitSent {
+	if res.Kind != runtime.SubmitSent {
 		switch res.Kind {
-		case submitTimeout, submitStalled:
+		case runtime.SubmitTimeout, runtime.SubmitStalled:
 			// 提交后超时：视为已投递未确认，不重发。
 			a.warnf(L("%s 初始化已提交但未确认完成（%s）；不要重发，read 核对其回复。"), r.Name, res.Code)
 			t.Pending.Delivery = "UNKNOWN"
 			_ = a.save(t)
 			return 1
-		case submitBlocked:
+		case runtime.SubmitBlocked:
 			// 宿主在对话框前拒绝且未发送任何输入：确证未送达，清掉 pending，处理对话框后可重试。
 			t.Pending = nil
 			if a.save(t) != nil {
@@ -1021,7 +1022,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	// send / rules 不取锁、不写状态，留空的话之后任何会话都能补全通过核验。
 	if r.Identity.Session == "" {
 		if o, ok := a.rt.Agent(string(r.Pane)); ok {
-			if filled, ok := fillSession(*r.Identity, o.ident()); ok {
+			if filled, ok := fillSession(*r.Identity, identOf(o)); ok {
 				r.Identity = &filled
 			}
 		}
@@ -1087,8 +1088,8 @@ func (a *app) statusTeam(t *Team) {
 		}
 		st := "unknown"
 		label, o := a.rebindRoleBinding(r)
-		if o.AgentStatus != "" {
-			st = o.AgentStatus
+		if o.Status != "" {
+			st = o.Status
 		}
 		candidate = candidate || label == "candidate"
 		upd := ""

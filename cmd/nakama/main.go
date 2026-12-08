@@ -5,6 +5,8 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"io"
 	"os"
 	"os/signal"
@@ -17,8 +19,8 @@ import (
 
 type app struct {
 	stdout, stderr io.Writer
-	rt             hostRuntime // 宿主终端复用器
-	root           string      // 插件根：prompts/ 所在目录
+	rt             runtime.Host // 宿主终端复用器
+	root           string       // 插件根：prompts/ 所在目录
 	st             store
 	locks          lockSet
 	stop           atomic.Bool   // 收到信号后置位
@@ -158,7 +160,7 @@ func (a *app) dispatch(args []string) error {
 // 遗留锁按「不自动接管」fail-closed。
 func run(args []string) int {
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, root: pluginRoot(), st: newStore(), poll: time.Second, in: bufio.NewReader(os.Stdin)}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	// pick 的输入阶段不持锁、无副作用，让默认信号处理直接终止；执行阶段由 pick 自己启用。
 	if len(args) == 0 || args[0] != "pick" {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -353,7 +354,7 @@ func (a *app) cmdResolve(args []string) error {
 			return a.fail(L("角色 %s 缺少冻结身份，不能记为已初始化。"), p.Role)
 		}
 		obj, msg := a.verifyIdentity(t, p.Role, r.Identity, false)
-		if filled, ok := fillSession(*r.Identity, obj.ident()); msg != "" && ok {
+		if filled, ok := fillSession(*r.Identity, identOf(obj)); msg != "" && ok {
 			r.Identity, msg = &filled, ""
 		}
 		if msg != "" {
@@ -364,7 +365,7 @@ func (a *app) cmdResolve(args []string) error {
 	// Codex/agy 收到首条输入后才有 session：记录为空而现在观测到了，就是已送达的证据，不接受“未送达”。
 	if no && p.Step == "prompt" && r.Identity != nil {
 		if o, ok := a.rt.Agent(string(r.Pane)); ok {
-			if _, arrived := fillSession(*r.Identity, o.ident()); arrived {
+			if _, arrived := fillSession(*r.Identity, identOf(o)); arrived {
 				return a.fail(L("%s 的 session 在这次投递后才出现，说明输入已送达；请核对其回复后用 --delivered。"), p.Role)
 			}
 		}
@@ -463,12 +464,12 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		}
 		obj, msg := a.verifyIdentity(t, rn, r.Identity, false)
 		if msg != "" {
-			if filled, ok := fillSession(*r.Identity, obj.ident()); ok {
+			if filled, ok := fillSession(*r.Identity, identOf(obj)); ok {
 				r.Identity, msg = &filled, ""
 			}
 		}
-		if msg == "" && obj.AgentStatus != "idle" && obj.AgentStatus != "done" {
-			msg = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, obj.AgentStatus)
+		if msg == "" && obj.Status != "idle" && obj.Status != "done" {
+			msg = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, obj.Status)
 		}
 		if msg != "" {
 			all = false
@@ -483,8 +484,8 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		if a.save(t) != nil {
 			return false
 		}
-		var res submitOutcome
-		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(r.Name, prompt, submitOpts{Passthrough: true}) }); why != "" {
+		var res runtime.SubmitOutcome
+		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(r.Name, prompt, runtime.SubmitOpts{Passthrough: true}) }); why != "" {
 			// 门内未提交：清 pending、保留标记，下次 init 补发。
 			t.Pending = nil
 			if a.save(t) != nil {
@@ -494,8 +495,8 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
 			continue
 		}
-		if res.Kind != submitSent {
-			if res.Kind == submitBlocked {
+		if res.Kind != runtime.SubmitSent {
+			if res.Kind == runtime.SubmitBlocked {
 				// 对话框前被拒，输入未发出：清 pending，保留标记。
 				t.Pending = nil
 				if a.save(t) != nil {
@@ -764,8 +765,8 @@ func (a *app) tasksIdle(t *Team) bool {
 		case !ok && !x.retired:
 			a.errf(L("无法确认 %s 的状态；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, t.TeamID)
 			return false
-		case ok && (o.AgentStatus == "working" || o.AgentStatus == "blocked"):
-			a.errf(L("%s 当前状态为 %s；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, o.AgentStatus, t.TeamID)
+		case ok && (o.Status == "working" || o.Status == "blocked"):
+			a.errf(L("%s 当前状态为 %s；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, o.Status, t.TeamID)
 			return false
 		}
 	}

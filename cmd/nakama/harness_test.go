@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -463,7 +464,7 @@ func (e *tenv) rawConfig(s string) {
 func (e *tenv) run(args ...string) (bool, string) {
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore()} // poll 零值=不等待
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	err := a.dispatch(args)
 	return err == nil, buf.String()

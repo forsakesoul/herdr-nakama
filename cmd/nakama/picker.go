@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"sort"
 	"strconv"
@@ -22,11 +23,11 @@ func (a *app) cmdOpenPicker(args []string) error {
 	if err := a.normalizeAnchor("", ""); err != nil {
 		return err
 	}
-	r := a.herdr("plugin", "pane", "open", "--plugin", pluginID, "--entrypoint", "picker", "--placement", "overlay",
+	r := a.plugin().Exec("plugin", "pane", "open", "--plugin", pluginID, "--entrypoint", "picker", "--placement", "overlay",
 		"--env", "NAKAMA_ANCHOR_PANE="+a.anchor.PaneID, "--env", "NAKAMA_ANCHOR_CWD="+a.anchor.CWD)
-	if !r.ok() {
-		a.stderr.Write(r.stderr)
-		a.stderr.Write(r.stdout)
+	if !r.OK() {
+		a.stderr.Write(r.Stderr)
+		a.stderr.Write(r.Stdout)
 		return a.fail(L("打开引擎选择界面失败。"))
 	}
 	a.outf(L("已打开引擎选择界面（锚点 pane %s）。\n"), a.anchor.PaneID)
@@ -455,3 +456,6 @@ func (a *app) teamMenu(cfg *config, id string) error {
 	}
 	return a.guarded(run, L("\n编组变更已执行。\n"), L("\n编组变更未完成，见上方信息。\n"))
 }
+
+// plugin 子命令是 Herdr 插件宿主专属，不属于 runtime.Host。
+func (a *app) plugin() herdr.Runtime { return herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr} }

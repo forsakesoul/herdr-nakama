@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,54 +112,50 @@ func TestContextUsageLocatesFrozenSession(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	a := &app{}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	role := func(kind, sess string) *Role {
 		return &Role{Name: "dm_x_execute", Engine: "cc/haiku", Identity: &Ident{TerminalID: "term1", PaneID: "w0:p2", Kind: kind, Session: sess}}
 	}
 
 	writeFile(t, filepath.Join(home, ".claude/projects/-proj/s1.jsonl"), lines(claudeUsage))
 	writeFile(t, filepath.Join(home, ".claude/projects/-other/s9.jsonl"), lines(claudeUsage))
-	eq(t, a.contextUsage(role("claude", "s1"), agentObj{}).String("worker"), "ctx=412k/1M(41%) OVER", "按冻结 session 找到 Claude 记录")
-	eq(t, a.contextUsage(role("claude", "s2"), agentObj{}).why, "transcript_0", "没有该 session 的记录时不挑别的文件")
+	eq(t, a.contextUsage(role("claude", "s1"), runtime.Agent{}).String("worker"), "ctx=412k/1M(41%) OVER", "按冻结 session 找到 Claude 记录")
+	eq(t, a.contextUsage(role("claude", "s2"), runtime.Agent{}).why, "transcript_0", "没有该 session 的记录时不挑别的文件")
 	writeFile(t, filepath.Join(home, ".claude/projects/-dup/s1.jsonl"), lines(claudeUsage))
-	eq(t, a.contextUsage(role("claude", "s1"), agentObj{}).why, "transcript_2", "多个同名记录时拒绝猜")
-	eq(t, a.contextUsage(role("claude", "../s9"), agentObj{}).why, "bad_session", "session 不能带路径")
-	eq(t, a.contextUsage(role("qodercli", "q1"), agentObj{}).why, "unsupported_engine", "无读数能力的引擎")
+	eq(t, a.contextUsage(role("claude", "s1"), runtime.Agent{}).why, "transcript_2", "多个同名记录时拒绝猜")
+	eq(t, a.contextUsage(role("claude", "../s9"), runtime.Agent{}).why, "bad_session", "session 不能带路径")
+	eq(t, a.contextUsage(role("qodercli", "q1"), runtime.Agent{}).why, "unsupported_engine", "无读数能力的引擎")
 
 	// codex 首条 prompt 后才上报 session：冻结值为空时只在其余字段与名称一致时采用观测值。
 	writeFile(t, filepath.Join(home, ".codex/sessions/2026/11/29/rollout-2026-11-29T18-48-03-c1.jsonl"), lines(codexUsage))
 	cx := role("codex", "")
-	obs := agentObj{Name: cx.Name, PaneID: "w0:p2", TerminalID: "term1", Agent: "codex"}
-	obs.AgentSession = &struct {
-		Value string `json:"value"`
-	}{"c1"}
+	obs := runtime.Agent{Name: cx.Name, PaneID: "w0:p2", TerminalID: "term1", Kind: "codex"}
+	obs.Session = "c1"
 	eq(t, a.contextUsage(cx, obs).String("advisor"), "ctx=136k/258k(52%) OVER", "空 session 按单向补全采用观测")
 	obs.TerminalID = "term-other"
 	eq(t, a.contextUsage(cx, obs).why, "identity_drift", "terminal 不一致时报身份漂移")
 	obs.TerminalID, obs.Name = "term1", "someone_else"
 	eq(t, a.contextUsage(cx, obs).why, "identity_drift", "名称不一致时报身份漂移")
-	obs.Name, obs.AgentSession = cx.Name, nil
+	obs.Name, obs.Session = cx.Name, ""
 	eq(t, a.contextUsage(cx, obs).why, "no_session", "冻结与观测都还没有 session")
 
 	// 已冻结 session 的角色换了会话：不再展示旧会话的读数。
 	cl := role("claude", "s1")
 	os.Remove(filepath.Join(home, ".claude/projects/-dup/s1.jsonl"))
-	same := agentObj{Name: cl.Name, PaneID: "w0:p2", TerminalID: "term1", Agent: "claude"}
-	same.AgentSession = &struct {
-		Value string `json:"value"`
-	}{"s1"}
+	same := runtime.Agent{Name: cl.Name, PaneID: "w0:p2", TerminalID: "term1", Kind: "claude"}
+	same.Session = "s1"
 	eq(t, a.contextUsage(cl, same).used, 412004, "观测与冻结一致时照常读")
-	same.AgentSession.Value = "s-new"
+	same.Session = "s-new"
 	eq(t, a.contextUsage(cl, same).why, "identity_drift", "换了会话时报身份漂移")
 
 	// Herdr 对 pi 上报会话文件的绝对路径。
 	pf := filepath.Join(home, ".pi/agent/sessions/--proj--/2026-11-26T11-57-31-612Z_p1.jsonl")
 	writeFile(t, pf, lines(piUsage))
-	eq(t, a.contextUsage(role("pi", pf), agentObj{}).used, 212114, "pi 绝对路径")
+	eq(t, a.contextUsage(role("pi", pf), runtime.Agent{}).used, 212114, "pi 绝对路径")
 	outside := filepath.Join(home, "elsewhere/x.jsonl")
 	writeFile(t, outside, lines(piUsage))
-	eq(t, a.contextUsage(role("pi", outside), agentObj{}).why, "bad_session", "pi 路径须在 sessions 目录下")
-	eq(t, a.contextUsage(role("pi", "p1"), agentObj{}).used, 212114, "pi 裸 session id")
+	eq(t, a.contextUsage(role("pi", outside), runtime.Agent{}).why, "bad_session", "pi 路径须在 sessions 目录下")
+	eq(t, a.contextUsage(role("pi", "p1"), runtime.Agent{}).used, 212114, "pi 裸 session id")
 
 	// agy 固定在 ~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl。
 	agyUUID := "5f669d45-4ec9-42ec-bf6d-d11e34583d8d"
@@ -165,16 +163,14 @@ func TestContextUsageLocatesFrozenSession(t *testing.T) {
 		return &Role{Name: "dm_x_execute", Engine: "agy/gemini-4-hydrogen-low", Identity: &Ident{TerminalID: "term1", PaneID: "w0:p2", Kind: "agy", Session: sess}}
 	}
 	writeFile(t, filepath.Join(home, ".gemini/antigravity-cli/brain", agyUUID, ".system_generated/logs/transcript.jsonl"), lines(agyUsage))
-	eq(t, a.contextUsage(agyRole(agyUUID), agentObj{}).String("worker"), "ctx=166k/1049k(15%)", "agy 按冻结 UUID 读数")
-	eq(t, a.contextUsage(agyRole("00000000-0000-0000-0000-000000000000"), agentObj{}).why, "transcript_0", "agy 无记录时不猜别的文件")
-	eq(t, a.contextUsage(agyRole("not-a-uuid"), agentObj{}).why, "bad_session", "agy 只接受 UUID")
-	eq(t, a.contextUsage(agyRole("../"+agyUUID), agentObj{}).why, "bad_session", "agy 拒绝路径穿越")
-	agyObs := agentObj{Name: "dm_x_execute", PaneID: "w0:p2", TerminalID: "term1", Agent: "agy"}
-	agyObs.AgentSession = &struct {
-		Value string `json:"value"`
-	}{agyUUID}
+	eq(t, a.contextUsage(agyRole(agyUUID), runtime.Agent{}).String("worker"), "ctx=166k/1049k(15%)", "agy 按冻结 UUID 读数")
+	eq(t, a.contextUsage(agyRole("00000000-0000-0000-0000-000000000000"), runtime.Agent{}).why, "transcript_0", "agy 无记录时不猜别的文件")
+	eq(t, a.contextUsage(agyRole("not-a-uuid"), runtime.Agent{}).why, "bad_session", "agy 只接受 UUID")
+	eq(t, a.contextUsage(agyRole("../"+agyUUID), runtime.Agent{}).why, "bad_session", "agy 拒绝路径穿越")
+	agyObs := runtime.Agent{Name: "dm_x_execute", PaneID: "w0:p2", TerminalID: "term1", Kind: "agy"}
+	agyObs.Session = agyUUID
 	eq(t, a.contextUsage(agyRole(""), agyObs).used, 166054, "agy 首条 prompt 后按单向补全读数")
-	agyObs.AgentSession.Value = "11111111-1111-1111-1111-111111111111"
+	agyObs.Session = "11111111-1111-1111-1111-111111111111"
 	eq(t, a.contextUsage(agyRole(agyUUID), agyObs).why, "identity_drift", "agy 换会话报身份漂移")
 }
 
@@ -239,7 +235,7 @@ func TestContextWindowPriority(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	a := &app{}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	write := func(sess string, ls ...string) {
 		writeFile(t, filepath.Join(home, ".codex/sessions/2026/11/29/rollout-2026-11-29T00-00-00-"+sess+".jsonl"), lines(ls...))
 	}
@@ -249,14 +245,14 @@ func TestContextWindowPriority(t *testing.T) {
 	noWin := `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":110000}}}}`
 
 	write("c1", `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":136000},"model_context_window":475000}}}`)
-	eq(t, a.contextUsage(role("codex/gpt-6.1-sol[1M]:high", "c1"), agentObj{}).String("advisor"), "ctx=136k/475k(28%)", "会话自报窗口优先于引擎后缀")
+	eq(t, a.contextUsage(role("codex/gpt-6.1-sol[1M]:high", "c1"), runtime.Agent{}).String("advisor"), "ctx=136k/475k(28%)", "会话自报窗口优先于引擎后缀")
 
 	write("c2", noWin)
-	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c2"), agentObj{}).String("worker"), "ctx=110k/258k(42%) OVER", "缺自报窗口时用配置模型查表")
-	eq(t, a.contextUsage(role("codex/gpt-6-luna[1M]:max", "c2"), agentObj{}).String("worker"), "ctx=110k/1M(11%)", "缺自报窗口时引擎后缀优先于查表")
+	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c2"), runtime.Agent{}).String("worker"), "ctx=110k/258k(42%) OVER", "缺自报窗口时用配置模型查表")
+	eq(t, a.contextUsage(role("codex/gpt-6-luna[1M]:max", "c2"), runtime.Agent{}).String("worker"), "ctx=110k/1M(11%)", "缺自报窗口时引擎后缀优先于查表")
 
 	write("c3", `{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}`, noWin)
-	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c3"), agentObj{}).String("worker"), "ctx=110k/475k(23%)", "记录中的实际模型优先于配置模型")
+	eq(t, a.contextUsage(role("codex/gpt-6-luna:max", "c3"), runtime.Agent{}).String("worker"), "ctx=110k/475k(23%)", "记录中的实际模型优先于配置模型")
 }
 
 // 调用方自己的 OVER 写到 stderr，grep 过滤 stdout 也看得到；其他角色和未到阈值时不写（#42）。
@@ -282,7 +278,7 @@ func TestStatusWarnsOwnOverOnStderr(t *testing.T) {
 		t.Setenv("HERDR_PANE_ID", callerPane)
 		var out, errb syncBuf
 		a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
-		a.rt = herdrRuntime{a}
+		a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 		defer a.unlockAll()
 		if err := a.dispatch([]string{"status", "--team", id}); err != nil {
 			t.Fatalf("status: %v %s", err, errb.String())

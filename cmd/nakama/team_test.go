@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -766,7 +767,7 @@ func TestPromptAssemblyShape(t *testing.T) { // prompts 正文与组装顺序
 	// init 顺序 worker → advisor → owner：Advisor 初始化时 Owner 尚未 inited，不带 mid-task 块。
 	hasNot(t, e.prompts(e.str("roles", "A1", "name"))[0], "任务已在进行中加入", "Owner 未 inited 时无 mid-task 块")
 	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	tm, err := a.st.load(e.teamID())
 	if err != nil {
 		t.Fatal(err)
@@ -885,7 +886,7 @@ func TestAnchorFromRealInvokeContext(t *testing.T) {
 	t.Setenv("HERDR_PLUGIN_CONTEXT_JSON", string(fixture(t, "plugin_context_invoke.json")))
 	t.Setenv("HERDR_PANE_ID", "w9:p9")
 	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	if err := a.normalizeAnchor("", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -987,7 +988,7 @@ func TestSharedAuthorizationDeadline(t *testing.T) { // R2：同一角色的授�
 	t.Setenv("NAKAMA_FAKE_LATE_SESSION", "sess-after-authorization")
 	var out syncBuf
 	a := &app{stdout: &out, stderr: &out, root: e.repoRoot, st: newStore(), poll: 200 * time.Millisecond}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	start := time.Now()
 	err := a.cmdUp(nil, nil)
@@ -1073,7 +1074,7 @@ printf '{"result":{"agent":{"name":"","pane_id":"w0:p2","terminal_id":"term_p2",
 			t.Setenv("NAKAMA_START_POLL_TRIES", "3")
 			var out syncBuf
 			a := &app{stdout: &out, stderr: &out, st: store{dir: dir}}
-			a.rt = herdrRuntime{a}
+			a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 			tm := &Team{TeamID: "t1", Roles: map[string]*Role{"W1": {Name: "x_execute", Engine: "cc", Pane: "w0:p2"}}}
 			if !a.captureIdentity(tm, "W1") {
 				t.Fatal(out.String())

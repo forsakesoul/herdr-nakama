@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 func (e *tenv) runIn(in string, args ...string) (bool, string) {
 	var buf syncBuf
 	a := &app{stdout: &buf, stderr: &buf, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader(in))}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	return a.dispatch(args) == nil, buf.String()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ var rulesSuffix = map[string]string{"owner": "_design", "worker": "_execute", "a
 func runSplit(e *tenv, args ...string) (stdout, stderr string, ok bool) {
 	var out, errb syncBuf
 	a := &app{stdout: &out, stderr: &errb, root: e.repoRoot, st: newStore()}
-	a.rt = herdrRuntime{a}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	err := a.dispatch(args)
 	return out.String(), errb.String(), err == nil
@@ -83,7 +84,7 @@ func TestMidTaskAndTeamUpdateBoundaries(t *testing.T) {
 			t.Setenv("NAKAMA_LANG", lc.lang)
 			e, id, _ := sendSetup(t, true)
 			a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
-			a.rt = herdrRuntime{a}
+			a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 			tm, err := a.st.load(id)
 			if err != nil {
 				t.Fatal(err)

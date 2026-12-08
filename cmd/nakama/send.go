@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"io"
 	"os"
 	"path/filepath"
@@ -200,15 +201,15 @@ func (a *app) verifiedSender(t *Team, cliFrom string) (string, error) {
 		return "", a.fail(L("发件人 %s 尚未初始化。"), from)
 	}
 	if obj, msg := a.verifyIdentity(t, from, sr.Identity, false); msg != "" {
-		if _, ok := fillSession(*sr.Identity, obj.ident()); !ok {
+		if _, ok := fillSession(*sr.Identity, identOf(obj)); !ok {
 			return "", a.fail("%s", a.messageIdentityError(t, from, L("发件人"), *sr.Identity, obj, msg))
 		}
 	}
 	return from, nil
 }
 
-func (a *app) messageIdentityError(t *Team, key, party string, expected Ident, obj agentObj, reason string) string {
-	r, observed := t.role(key), obj.ident()
+func (a *app) messageIdentityError(t *Team, key, party string, expected Ident, obj runtime.Agent, reason string) string {
+	r, observed := t.role(key), identOf(obj)
 	if observed.complete() && obj.Name == r.Name &&
 		expected.Session != "" && observed.Session != "" && observed.Session != expected.Session {
 		expected.PaneID = string(r.Pane)
@@ -281,7 +282,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	check := func() (string, string) {
 		obj, msg := a.verifyIdentity(t, m.To, &base, false)
-		if filled, ok := fillSession(base, obj.ident()); ok {
+		if filled, ok := fillSession(base, identOf(obj)); ok {
 			base, msg = filled, ""
 		} else if msg != "" {
 			msg = a.messageIdentityError(t, m.To, L("收件人"), base, obj, msg)
@@ -293,7 +294,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		if msg == "" {
 			msg = a.nativeInputVeto(obj, base)
 		}
-		return obj.AgentStatus, msg
+		return obj.Status, msg
 	}
 	// 空闲要连续观测到两次才算数：Herdr 对一轮进行中的 agent 偶尔会短暂报出 idle/done。
 	settled := func() (string, string) {
@@ -362,18 +363,18 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = "ledger"
 			return
 		}
-		opts := submitOpts{}
+		opts := runtime.SubmitOpts{}
 		if sync {
 			opts.Wait = 120 * time.Second
 		}
 		res := a.rt.Submit(r.Name, m.header()+"\nfile="+m.File+"\n"+hint, opts)
 		switch {
-		case res.Kind == submitSent:
+		case res.Kind == runtime.SubmitSent:
 			delivery = "SENT"
-		case res.Kind == submitBlocked:
+		case res.Kind == runtime.SubmitBlocked:
 			// 宿主在对话框前拒绝且未发送任何输入：确证未送达。
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
-		case sync && res.Kind == submitTimeout:
+		case sync && res.Kind == runtime.SubmitTimeout:
 			delivery, note = "SENT", "read_pending"
 		default:
 			code := res.Code
@@ -949,15 +950,15 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 		switch {
 		case !found:
 			return "recipient_not_found"
-		case !sameTarget(target, o.ident()):
+		case !sameTarget(target, identOf(o)):
 			return "identity_changed"
 		case active:
 			// 压缩窗口内角色多半是 idle，agent wait 会立即返回，只能轮询锁。
 			sleepFor(2 * a.poll)
-		case o.AgentStatus == "idle" || o.AgentStatus == "done":
-			reason := a.nativeInputVeto(o, o.ident())
+		case o.Status == "idle" || o.Status == "done":
+			reason := a.nativeInputVeto(o, identOf(o))
 			if reason == "" {
-				reason = a.composerVeto(o.ident())
+				reason = a.composerVeto(identOf(o))
 			}
 			switch reason {
 			case "codex_active", "input_draft_or_unknown":
@@ -965,7 +966,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			default:
 				return reason
 			}
-		case o.AgentStatus == "working":
+		case o.Status == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			a.rt.Wait(r.Name, time.Duration(ms)*time.Millisecond)
 		default: // blocked / unknown：等它自己变化，不代答
@@ -973,7 +974,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			var until []string
 			for _, s := range []string{"idle", "working", "blocked", "done", "unknown"} {
-				if s != o.AgentStatus {
+				if s != o.Status {
 					until = append(until, s)
 				}
 			}
@@ -991,7 +992,7 @@ func (a *app) recipientBusy(r *Role, target Ident) bool {
 		return true
 	}
 	o, ok := a.rt.Agent(r.Name)
-	return ok && sameTarget(target, o.ident()) && o.AgentStatus == "working"
+	return ok && sameTarget(target, identOf(o)) && o.Status == "working"
 }
 
 func (a *app) resendHint(t *Team, req string, m message) string {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	hostrt "github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"io"
 	"io/fs"
 	"os"
@@ -730,6 +731,6 @@ func (a *app) contextFull(r *Role, m *message) bool {
 	if r.NativeCompactPct > 0 {
 		return false
 	}
-	c := a.contextUsage(r, agentObj{})
+	c := a.contextUsage(r, hostrt.Agent{})
 	return c.used >= 0 && c.window > 0 && c.used*100/c.window >= 90
 }
