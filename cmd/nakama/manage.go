@@ -329,6 +329,9 @@ func (a *app) cmdResolve(args []string) error {
 	if id == "" || yes == no {
 		return a.fail(L("resolve 必须指定 --team <id>，并在 --delivered 与 --not-delivered 中选一个。"))
 	}
+	if err := a.bindTeam(id); err != nil {
+		return err
+	}
 	if !a.st.exists(id) {
 		return a.fail("%v", a.st.notFound(id))
 	}
@@ -395,6 +398,9 @@ func (a *app) cmdDown(args []string) error {
 	id := first(v["--team"])
 	if id == "" {
 		return a.fail(L("down 必须指定 --team <id>"))
+	}
+	if err := a.bindTeam(id); err != nil {
+		return err
 	}
 	if !a.st.exists(id) {
 		return a.fail("%v", a.st.notFound(id))
@@ -521,9 +527,15 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 
 // ---- 任务目录 ----
 // <cwd>/.nakama/<team_id>/<task_id>/：编组层由插件创建并记录在状态里，任务层由 Owner 创建。
-// .nakama/.gitignore 写 "*"，整个目录不进 git status / diff。
+// Orca 编组用 <cwd>/.nakama-orca/<team_id>，使同一 cwd 下两种运行时的 team_id 即使相同也不会互相覆盖或误删。
+// 任务目录的父目录里写 .gitignore "*"，整个目录不进 git status / diff。
 
-func taskDirFor(t *Team) string { return filepath.Join(t.CWD, ".nakama", t.TeamID) }
+func taskDirFor(t *Team) string {
+	if t.Runtime == "orca" {
+		return filepath.Join(t.CWD, ".nakama-orca", t.TeamID)
+	}
+	return filepath.Join(t.CWD, ".nakama", t.TeamID)
+}
 
 func (a *app) createTaskDir(t *Team) error {
 	dir := taskDirFor(t)
@@ -537,7 +549,7 @@ func (a *app) createTaskDir(t *Team) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return a.fail(L("无法创建任务目录 %s：%v"), dir, err)
 	}
-	gi := filepath.Join(t.CWD, ".nakama", ".gitignore")
+	gi := filepath.Join(filepath.Dir(dir), ".gitignore")
 	if _, err := os.Lstat(gi); errors.Is(err, os.ErrNotExist) {
 		if err := os.WriteFile(gi, []byte("*\n"), 0o600); err != nil {
 			return a.fail(L("无法创建任务目录 %s：%v"), dir, err)
@@ -562,7 +574,7 @@ func realDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// 只认状态里记录、且等于 <cwd>/.nakama/<team_id> 的目录；路径上任何一级是符号链接都不列出。
+// 只认状态里记录、且等于 taskDirFor(t) 的目录；路径上任何一级是符号链接都不列出。
 func (a *app) listTasks(t *Team) []taskInfo {
 	if t.TaskDir == "" || t.TaskDir != taskDirFor(t) || !realDir(filepath.Dir(t.TaskDir)) || !realDir(t.TaskDir) {
 		return nil
@@ -614,6 +626,11 @@ func (a *app) cmdClean(args []string) error {
 	_, all := v["--all"]
 	_, yes := v["--yes"]
 	_, force := v["--force"]
+	if id := first(v["--team"]); id != "" {
+		if err := a.bindTeam(id); err != nil {
+			return err
+		}
+	}
 	ids := a.st.list()
 	if id := first(v["--team"]); id != "" {
 		if !a.st.exists(id) {

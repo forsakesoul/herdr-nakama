@@ -1,0 +1,86 @@
+{
+ "_doc": "Orca lock key = sha256_hex(JCS({\"incarnation_id\": identity.terminal_id, \"runtime\": \"orca\", \"terminal_handle\": identity.pane_id})); keys already sorted by UTF-16 code units, strings escaped per JCS (only \\\" \\\\ and U+0000-U+001F, short forms for \\b \\f \\n \\r \\t, lowercase \\u00xx otherwise; non-ASCII emitted as UTF-8), no whitespace. session does not participate. Empty strings and invalid UTF-8 are errors (error:true). See spec/v1/profiles/orca.md.",
+ "cases": [
+  {
+   "name": "ascii",
+   "identity": {
+    "pane_id": "term_9d21d886-0798-4edc-b689-9a81942311d3",
+    "terminal_id": "f87dba95-95ef-4f99-a5af-4d3de14833c2",
+    "session": "s-1"
+   },
+   "key": "7c20503b2bef950cb3ce840625459ea6cf17a8ae999ce0f4a6aa67cb808cb336"
+  },
+  {
+   "name": "session_not_part_of_key",
+   "identity": {
+    "pane_id": "term_9d21d886-0798-4edc-b689-9a81942311d3",
+    "terminal_id": "f87dba95-95ef-4f99-a5af-4d3de14833c2",
+    "session": ""
+   },
+   "key": "7c20503b2bef950cb3ce840625459ea6cf17a8ae999ce0f4a6aa67cb808cb336"
+  },
+  {
+   "name": "session_not_part_of_key_other",
+   "identity": {
+    "pane_id": "term_9d21d886-0798-4edc-b689-9a81942311d3",
+    "terminal_id": "f87dba95-95ef-4f99-a5af-4d3de14833c2",
+    "session": "other-session"
+   },
+   "key": "7c20503b2bef950cb3ce840625459ea6cf17a8ae999ce0f4a6aa67cb808cb336"
+  },
+  {
+   "name": "quote_backslash_control",
+   "identity": {
+    "pane_id": "t\"q\\b\nc\td\re\u0001f\u001fg",
+    "terminal_id": "i\"\\\b\f\u001e",
+    "session": ""
+   },
+   "key": "2ad7ba8c3a7ef2b52645311d9a4dd7f31169696906ee8a7f1fd32a1a6e2153f8"
+  },
+  {
+   "name": "non_ascii",
+   "identity": {
+    "pane_id": "终端_é",
+    "terminal_id": "实例-ß",
+    "session": ""
+   },
+   "key": "fd3ec1e84d1207415eb04d1ae03fd148845734db9c82ca655156742c1549f5fd"
+  },
+  {
+   "name": "emoji_astral",
+   "identity": {
+    "pane_id": "term_😀",
+    "terminal_id": "inc_𝔘",
+    "session": ""
+   },
+   "key": "645ee232a034b2149ac0a4e172f5bd92cffeecce44f28593bf8f38461cb8053a"
+  },
+  {
+   "name": "separator_chars",
+   "identity": {
+    "pane_id": "a b c",
+    "terminal_id": "x",
+    "session": ""
+   },
+   "key": "5125d164ddbb9b67dee5348dc691fb2e4a4f4885588d87c3d3c00749181729b0"
+  },
+  {
+   "name": "empty_handle",
+   "identity": {
+    "pane_id": "",
+    "terminal_id": "inc-1",
+    "session": ""
+   },
+   "error": true
+  },
+  {
+   "name": "empty_incarnation",
+   "identity": {
+    "pane_id": "term_1",
+    "terminal_id": "",
+    "session": ""
+   },
+   "error": true
+  }
+ ]
+}

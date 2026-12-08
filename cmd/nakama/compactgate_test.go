@@ -785,7 +785,7 @@ func TestCodexActivityAppearsWhileQueuedForInput(t *testing.T) {
 	}
 	var c *exec.Cmd
 	var out *bytes.Buffer
-	reason := withInputGate(target, func() {
+	reason := (&app{st: newStore()}).withInputGate(target, func() {
 		c, out = e.proc("send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", "test", "--file", e.ctx)
 		deadline := time.Now().Add(6 * time.Second)
 		for readCount() != "2" && time.Now().Before(deadline) {

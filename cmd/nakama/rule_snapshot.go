@@ -131,6 +131,9 @@ func (a *app) cmdRestoreRules(args []string) error {
 	if id == "" || safeName(id) != id || dir == "" || len(v["--team"]) != 1 || len(v["--from"]) != 1 {
 		return a.fail("%s", restoreRulesUsage)
 	}
+	if err := a.bindTeam(id); err != nil {
+		return err
+	}
 	if err := a.lock("team-"+id, "restore-rules"); err != nil {
 		return err
 	}

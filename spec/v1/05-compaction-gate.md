@@ -13,7 +13,7 @@
 - **GATE-2** 输入锁 = 对 `input/<lock_key>.lock` 持有 flock（文件不删除，由内核在进程退出时释放）。“开始压缩（创建窗口）”与“提交外部输入（在门内确认没有窗口）”在同一身份的输入锁内互斥。
 - **GATE-3** 外部输入包括 send、init、TEAM_UPDATE、rename 之后的提示等。它们 MUST 在输入锁内确认没有窗口后再提交。窗口状态无法读取时拒绝，原因记为 `compaction_state_unreadable`；锁长时间被占用时拒绝，原因记为 `input_busy`。
 - **GATE-4 控制器例外**：已原子认领某个 request 的控制器，只能对**同一身份、该请求当前阶段**提交原生压缩命令和恢复 prompt 这两类输入，这两类输入可以在自己的窗口内提交。控制器仍须核对身份、cwd、输入框为空和原生事件。普通调用者没有任何绕过闸门的开关。
-- **GATE-5** 锁键 `lock_key(identity)` 由档案定义。Herdr 使用 D0，永久冻结（见 `profiles/herdr.md`）。
+- **GATE-5** 锁键 `lock_key(identity)` 由档案定义。Herdr 使用 D0，永久冻结（见 `profiles/herdr.md`）；Orca 见 `profiles/orca.md`。
 
 ## 能力契约 `[client:compact]` `[impl]`
 

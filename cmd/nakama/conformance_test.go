@@ -627,3 +627,39 @@ func TestConformanceSyncReadback(t *testing.T) {
 		})
 	}
 }
+
+func TestConformanceOrcaLockKey(t *testing.T) {
+	var f struct {
+		Cases []struct {
+			Name     string
+			Identity Ident
+			Key      string
+			Error    bool
+		}
+	}
+	loadFixture(t, "orca/lock_key.json", &f)
+	if len(f.Cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range f.Cases {
+		got, err := lockKeyFor("orca", c.Identity)
+		if c.Error {
+			if err == nil {
+				t.Errorf("%s: want error, got %s", c.Name, got)
+			}
+			continue
+		}
+		if err != nil || got != c.Key {
+			t.Errorf("%s: got %q %v, want %s", c.Name, got, err, c.Key)
+		}
+	}
+	// Herdr 路径不受影响：同一身份仍是 D0。
+	id := Ident{TerminalID: "term_1", PaneID: "w1:p2", Session: "s-1"}
+	if got, err := lockKeyFor("", id); err != nil || got != ltDigest(id) {
+		t.Errorf("herdr lock key must stay D0: %q %v", got, err)
+	}
+	// JSON 无法携带非法 UTF-8，直接构造。
+	if _, err := lockKeyFor("orca", Ident{PaneID: "t\xff", TerminalID: "i"}); err == nil {
+		t.Error("invalid UTF-8 must error")
+	}
+}

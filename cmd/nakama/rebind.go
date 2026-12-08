@@ -167,6 +167,9 @@ func (a *app) cmdRebind(args []string) error {
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	if err := a.bindTeam(o.team); err != nil {
+		return err
+	}
 	if !a.st.exists(o.team) {
 		return a.fail("%v", a.st.notFound(o.team))
 	}

@@ -351,7 +351,13 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 			return
 		}
-		if ltDigest(base) != ltDigest(held) {
+		bk, berr := a.lockKey(base)
+		hk, herr := a.lockKey(held)
+		if berr != nil || herr != nil {
+			note = "compaction_state_unreadable"
+			return
+		}
+		if bk != hk {
 			rekey = true
 			return
 		}
@@ -384,11 +390,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			delivery, note = "UNKNOWN", code
 		}
 	}
-	reason := withInputGate(held, gated)
+	reason := a.withInputGate(held, gated)
 	if reason == "" && rekey {
 		// 退出旧门，以补全后的固定身份进新门，窗口、身份、状态与输入框全部重查。补全只发生一次，第二次不会再换键。
 		held, rekey, note = base, false, ""
-		reason = withInputGate(held, gated)
+		reason = a.withInputGate(held, gated)
 		if reason == "" && rekey {
 			note = "identity_rekey"
 		}
@@ -942,7 +948,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 		case !time.Now().Before(deadline):
 			return "timeout"
 		}
-		active, _, err := compactionState(target)
+		active, _, err := a.compactionState(target)
 		if err != nil {
 			return "compaction_state_unreadable"
 		}
@@ -988,7 +994,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 }
 
 func (a *app) recipientBusy(r *Role, target Ident) bool {
-	if active, _, _ := compactionState(target); active {
+	if active, _, _ := a.compactionState(target); active {
 		return true
 	}
 	o, ok := a.rt.Agent(r.Name)

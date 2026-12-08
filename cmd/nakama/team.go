@@ -855,7 +855,11 @@ func (a *app) cmdInit(args []string) error {
 // --team 优先；否则按锚点或角色 pane 定位，多个命中须用 --team 消歧，避免误选。
 func (a *app) resolveTeam(cliTeam, cliPane, cliCwd string) (string, error) {
 	id := cliTeam
-	if id == "" {
+	if id != "" {
+		if err := a.bindTeam(id); err != nil {
+			return "", err
+		}
+	} else {
 		if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 			return "", err
 		}
@@ -1051,6 +1055,11 @@ func (a *app) cmdStatus(args []string) error {
 			return a.fail(L("未知参数：%s"), args[i])
 		}
 	}
+	if cliTeam != "" {
+		if err := a.bindTeam(cliTeam); err != nil {
+			return err
+		}
+	}
 	ids := a.st.list()
 	if cliTeam != "" {
 		ids = []string{cliTeam}
@@ -1105,7 +1114,7 @@ func (a *app) statusTeam(t *Team) {
 		if kind == "worker" && reading.nativeCompactions >= 2 {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)
 		}
-		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, compactionMark(r), ac)
+		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, a.compactionMark(r), ac)
 		if len(ltDirs) > 0 {
 			a.outf("          long_task=%s\n", strings.Join(ltDirs, ","))
 		}
