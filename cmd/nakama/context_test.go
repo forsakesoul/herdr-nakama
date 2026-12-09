@@ -392,6 +392,12 @@ func TestStatusShowsIdleAndCold(t *testing.T) {
 	os.Chtimes(f, old, old)
 	st := e.mustRun("status", "--team", id)
 	has(t, st, " idle=90m cold", "超过 TTL 且 ctx≥10%")
+	// working 时不显示 idle/cold。
+	t.Setenv("FAKE_WORKING_SUFFIX", "_advisor")
+	wk := e.mustRun("status", "--team", id)
+	has(t, wk, "status=working", "advisor 处于 working")
+	hasNot(t, wk, "idle=90m", "working 不显示 idle")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
 	for _, l := range strings.Split(st, "\n") {
 		if strings.Contains(l, "ctx=unknown(") && strings.Contains(l, "idle=") {
 			t.Errorf("无记录的角色不显示 idle：%s", l)

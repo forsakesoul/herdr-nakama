@@ -136,7 +136,7 @@ func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 		return ctxReading{used: -1, why: "unreadable"}
 	}
 	c := parse(tail)
-	if fi, err := os.Lstat(path); err == nil {
+	if fi, err := os.Stat(path); err == nil {
 		c.mtime = fi.ModTime()
 	}
 	// 窗口优先级：会话自报 → 引擎写法后缀 → 型号表（记录里的实际模型，缺失时用配置模型）。

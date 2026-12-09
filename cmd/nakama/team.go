@@ -1195,8 +1195,8 @@ func (a *app) statusTeam(t *Team) {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)
 		}
 		mark := a.compactionMark(r)
-		if mark == "" && r.Identity != nil {
-			ctx += reading.idleSuffix(r.Identity.Kind, time.Now()) // 压缩中的记录 mtime 不代表闲置
+		if mark == "" && r.Identity != nil && (st == "idle" || st == "done") {
+			ctx += reading.idleSuffix(r.Identity.Kind, time.Now()) // 压缩中、工作中的记录 mtime 不代表闲置
 		}
 		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, mark, ac)
 		if len(ltDirs) > 0 {
