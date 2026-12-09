@@ -244,6 +244,16 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 **不会自动发生。** `init` 与 `up` 不执行重绑；`init` 在检测到“仅 terminal、名称或 session 变化的候选”时只提示 `可能需要显式 rebind --team <id>`，
 不标 stale、不写状态。`status` 只读，按记录 pane 观测，输出 `binding=bound|candidate|unverified`，并区分生命周期 `status` 与绑定是否有效。`bound` 还要求当前任务名等于记录的角色名；名称为他人名或为空时至多 `unverified`。`candidate` 只是候选（同 pane 与 kind，terminal、名称或 session 已变；运行期 session 漂移也属于候选），不保证 `rebind` 能通过预检，需先 `--preflight` 核对。
 
+## 在 Orca 上运行（首版）
+
+Nakama 可以把编组跑在 Orca 终端里，而不只是 Herdr pane。宿主按命令选择：
+
+- **`NAKAMA_RUNTIME=herdr|orca`** 显式指定。带 `--team <id>` 的命令只在所选运行时中查找编组；未设置时用持有该编组的状态目录，同一个 id 两边都有时拒绝并要求设置该变量。新建编组（`up`）无法从上下文推断宿主时，也用它选择。
+- **双上下文拒绝。** 同时存在 Herdr 上下文（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`）与 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时，按 pane 定位编组的命令会停下并要求设置 `NAKAMA_RUNTIME`；上下文存在但读回核验失败同样拒绝，不会回退到另一个宿主。完全没有上下文时仍按 Herdr，与以前一致。
+- **首版支持范围：** `codex` 与 `cc`/`ccenv`（claude）成员，其余引擎在任何 split 之前拒绝。没有自动压缩（`status` 显示 `auto_compact=disabled(orca_unsupported)` 与 `ctx=unknown(orca_unsupported)`）；没有 `rebind`（Orca 重启后 handle 与终端实例都会变化，请 `down` 后新建）；没有自动中断：规则让 Owner 请用户手动中断。半组恢复会被拒绝，因为 Orca 无法证明 pane 空闲。
+- **存放位置：** 状态在 `<状态根>/runtimes/orca/`（schema 7），任务目录在 `<cwd>/.nakama-orca/<team_id>/`；Herdr 状态与 `<cwd>/.nakama/` 不受影响，同一个 id 的 Herdr 编组与 Orca 编组不会互相覆盖。`status` 与 `clean --all` 同时列出两边，Orca 行带 `runtime=orca`。
+- **寻址：** 成员用已核实的 Orca 终端 handle 寻址，而不是名字。成员通过向新终端键入引擎命令来启动，`init` 时直接绑定，不改名。Orca 的规则由同一套模板渲染，`protocol.md` 中的 4 处 Herdr 命令换成对应的 `orca terminal send`；规则快照与哈希针对渲染后的文本。
+
 ## 协议来源
 
 `prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，建组时保存到本组快照；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。

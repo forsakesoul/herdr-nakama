@@ -112,6 +112,10 @@ func (a *app) requireEngine(raw string) bool {
 	if !ok {
 		return false
 	}
+	if a.isOrca() && !eng.orcaSupported() {
+		a.errf(L("Orca 首版只支持 codex 与 cc/ccenv（claude）引擎：%s。"), raw)
+		return false
+	}
 	switch eng.launcher {
 	case "pi":
 		if a.piProvider == "" {
@@ -234,7 +238,7 @@ func startWait() time.Duration {
 func (a *app) launch(raw, name, pane, kind string) (int, error) {
 	eng, _ := parseEngine(raw)
 	pct := launchCompactPct(thresholdKey(kind, raw), raw)
-	if !eng.needsRename() {
+	if !a.manualLaunch(eng) {
 		return eng.injectedPct(pct), a.startAgent(name, eng.kind(), pane, eng.startArgs(pct))
 	}
 	// env 文件路径会出现在 pane 命令文本中（不是密钥）；其内容绝不拼入命令/状态/prompt/日志。
@@ -348,6 +352,12 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	if _, err := cfg.modelWindows(); err != nil {
 		return a.fail("%v", err)
 	}
+	// pick 的锚点已由选择界面按 Herdr 核验；Orca 不经 pick 建组。
+	if pickedScope == nil {
+		if err := a.selectHost(); err != nil {
+			return err
+		}
+	}
 	if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 		return err
 	}
@@ -448,6 +458,14 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 
 	// 名称先行：唯一生成点 + 任何 split 之前的 NAME 校验（失败零副作用）。
 	prefix, err := genPrefix(proj.short)
+	// 编组 id 在两个 store 间也必须唯一，否则 --team 无法定位（bindTeam 对同名拒绝）。
+	for i := 0; err == nil && (a.st.base().exists(prefix) || a.st.base().orca().exists(prefix)); i++ {
+		if i >= 5 {
+			err = errExit
+			break
+		}
+		prefix, err = genPrefix(proj.short)
+	}
 	if err != nil {
 		return a.fail(L("无法生成 run id。"))
 	}
@@ -464,6 +482,9 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	}
 
 	files, err := readRuleFiles(filepath.Dir(a.protocolPath()), ruleNames...)
+	if err == nil {
+		files, err = renderRules(a.st.runtime, filepath.Dir(a.protocolPath()), files)
+	}
 	if err != nil {
 		return a.fail("%v", err)
 	}
@@ -471,6 +492,7 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		TeamID: prefix, Prefix: prefix,
 		Anchor: Anchor{PaneID: a.anchor.PaneID, WorkspaceID: a.anchor.WorkspaceID, TabID: a.anchor.TabID, CWD: a.anchor.CWD},
 		CWD:    a.anchor.CWD, TeamRev: 1, ProtocolVersion: files.protocolSHA(), RulesSHA256: files.digest(), Phase: "starting",
+		Runtime: a.st.runtime,
 	}
 	t.addRole(ownerKey, &Role{Name: roleName(prefix, "owner", 1), Engine: ownerEng, Instance: 1})
 	for i := 1; i <= nWorkers; i++ {
@@ -613,7 +635,7 @@ func (a *app) verifyBuiltRoles(t *Team) bool {
 		}
 		eng, _ := parseEngine(r.Engine)
 		var msg string
-		if eng.needsRename() {
+		if a.manualLaunch(eng) {
 			msg = a.verifyFirstFreeze(t, rn)
 		} else {
 			_, msg = a.verifyIdentity(t, rn, r.Identity, false)
@@ -855,7 +877,14 @@ func (a *app) cmdInit(args []string) error {
 // --team 优先；否则按锚点或角色 pane 定位，多个命中须用 --team 消歧，避免误选。
 func (a *app) resolveTeam(cliTeam, cliPane, cliCwd string) (string, error) {
 	id := cliTeam
-	if id == "" {
+	if id != "" {
+		if err := a.bindTeam(id); err != nil {
+			return "", err
+		}
+	} else {
+		if err := a.selectHost(); err != nil {
+			return "", err
+		}
 		if err := a.normalizeAnchor(cliPane, cliCwd); err != nil {
 			return "", err
 		}
@@ -899,7 +928,7 @@ func (a *app) verifyCallerRole(t *Team, pane string) string {
 			}
 		}
 		msg = m
-	case eng.needsRename():
+	case a.manualLaunch(eng):
 		msg = a.verifyFirstFreeze(t, rn)
 	default:
 		msg = fmt.Sprintf(L("角色 %s 缺少冻结身份（native）"), rn)
@@ -920,7 +949,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	switch {
 	case r.Identity != nil:
 		expected = *r.Identity
-	case !eng.needsRename():
+	case !a.manualLaunch(eng):
 		a.errf(L("角色 %s 缺少冻结身份（native）；拒绝认领当前实例，请人工核对后处理。"), rn)
 		return 2
 	case r.LaunchIdentity == nil:
@@ -933,7 +962,12 @@ func (a *app) initRole(t *Team, rn string) int {
 			return 2
 		}
 		expected, firstFreeze = *r.LaunchIdentity, true
-		if _, taken := a.rt.Agent(r.Name); !taken {
+		// Orca 没有 rename：verifyFirstFreeze 已核实的 handle 本身就是可再次寻址的稳定 ref。
+		taken := a.isOrca()
+		if !taken {
+			_, taken = a.rt.Agent(r.Name)
+		}
+		if !taken {
 			if a.interrupted() {
 				return 2
 			}
@@ -992,7 +1026,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
 	var res runtime.SubmitOutcome
 	if why := a.withComposerGate(*r.Identity, func() {
-		res = a.rt.Submit(r.Name, prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
+		res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
 	}); why != "" {
 		t.Pending = nil
 		_ = a.save(t)
@@ -1032,7 +1066,7 @@ func (a *app) initRole(t *Team, rn string) int {
 	if a.save(t) != nil {
 		return 2
 	}
-	a.rt.Recent(r.Name, 120, io.Discard, io.Discard)
+	a.rt.Recent(a.addr(r), 120, io.Discard, io.Discard)
 	return 0
 }
 
@@ -1051,22 +1085,35 @@ func (a *app) cmdStatus(args []string) error {
 			return a.fail(L("未知参数：%s"), args[i])
 		}
 	}
-	ids := a.st.list()
-	if cliTeam != "" {
-		ids = []string{cliTeam}
-	}
 	any := false
-	for _, id := range ids {
-		if !a.st.exists(id) {
-			a.errf("%v", a.st.notFound(id))
-			continue
+	show := func() error {
+		ids := a.st.list()
+		if cliTeam != "" {
+			ids = []string{cliTeam}
 		}
-		t, err := a.st.load(id)
-		if err != nil {
-			return a.fail("%v", err)
+		for _, id := range ids {
+			if !a.st.exists(id) {
+				a.errf("%v", a.st.notFound(id))
+				continue
+			}
+			t, err := a.st.load(id)
+			if err != nil {
+				return a.fail("%v", err)
+			}
+			any = true
+			a.statusTeam(t)
 		}
-		any = true
-		a.statusTeam(t)
+		return nil
+	}
+	if cliTeam != "" {
+		if err := a.bindTeam(cliTeam); err != nil {
+			return err
+		}
+		if err := show(); err != nil {
+			return err
+		}
+	} else if err := a.forEachRuntime(show); err != nil {
+		return err
 	}
 	if !any {
 		a.outf("%s", L("（暂无编组）\n"))
@@ -1075,7 +1122,11 @@ func (a *app) cmdStatus(args []string) error {
 }
 
 func (a *app) statusTeam(t *Team) {
-	a.outf(L("== 编组 %s（phase=%s）==\n"), t.TeamID, t.Phase)
+	phase := t.Phase
+	if a.isOrca() {
+		phase += " runtime=orca"
+	}
+	a.outf(L("== 编组 %s（phase=%s）==\n"), t.TeamID, phase)
 	a.outf("anchor=%s cwd=%s binding=%s\n", t.Anchor.PaneID, t.Anchor.CWD, a.rebindAnchorBinding(t))
 	a.outf("protocol_sha256=%s\n", t.ProtocolVersion)
 	// status 只读：生命周期 status 取自记录 pane 的观测；binding 说明记录身份是否仍有效（bound/candidate/unverified）。
@@ -1099,13 +1150,20 @@ func (a *app) statusTeam(t *Team) {
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
 		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		// 本角色终端：调用方 pane 即记录 pane，且该 pane 上仍是冻结身份（防 pane 被另一会话复用）。
-		own := label == "bound" && string(r.Pane) == os.Getenv("HERDR_PANE_ID")
+		own := label == "bound" && string(r.Pane) == a.callerPane()
 		ac, ltDirs := autoCompactState(r, kind, t.CWD, own)
+		if a.isOrca() {
+			// Orca 首版不宣告自动压缩：读不到原生 transcript，也不执行 long-task contract 探测。
+			ac, ltDirs = "", nil
+			if kind == "owner" || kind == "advisor" {
+				ac = " auto_compact=disabled(orca_unsupported)"
+			}
+		}
 		ctx := reading.format(over)
 		if kind == "worker" && reading.nativeCompactions >= 2 {
 			ctx += fmt.Sprintf(" native_compactions_seen=%d", reading.nativeCompactions)
 		}
-		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, compactionMark(r), ac)
+		a.outf("  %-7s %-3s name=%s pane=%s engine=%s inited=%t stale=%t status=%s binding=%s%s %s%s%s\n", kind, rn, r.Name, pane, r.Engine, r.Inited, r.Stale, st, label, upd, ctx, a.compactionMark(r), ac)
 		if len(ltDirs) > 0 {
 			a.outf("          long_task=%s\n", strings.Join(ltDirs, ","))
 		}

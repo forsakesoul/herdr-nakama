@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 		stdinIsTTY = func() bool { return os.Getenv("NAKAMA_TEST_TTY") != "" } // 子进程 stdin 是管道，按测试声明视作终端
 		os.Exit(run(os.Args[2:]))
 	}
+	if os.Getenv("NAKAMA_FAKE_ORCA_MODE") != "" { // fake orca 脚本 exec 测试二进制时设置
+		fakeOrca(os.Args[1:])
+		return
+	}
 	if os.Getenv("NAKAMA_FAKE_HERDR_LOG") != "" {
 		fakeHerdr(os.Args[1:])
 		return
@@ -417,7 +421,7 @@ func newEnv(t *testing.T) *tenv {
 		"NAKAMA_FAKE_HERDR_LOG": e.log, "FAKE_ANCHOR_PANE": "w0:p1", "FAKE_ANCHOR_CWD": e.proj,
 		"HERDR_PANE_ID": "", "HERDR_PLUGIN_CONTEXT_JSON": "",
 		// 自动压缩判定读取的宿主变量：不继承运行测试者的 Orca 上下文与引擎配置目录，由用例显式设置。
-		"ORCA_TERMINAL_HANDLE": "", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "PI_CODING_AGENT_DIR": "", "NAKAMA_LONG_TASK_DIR": "",
+		"ORCA_TERMINAL_HANDLE": "", "NAKAMA_RUNTIME": "", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": "", "PI_CODING_AGENT_DIR": "", "NAKAMA_LONG_TASK_DIR": "",
 	} {
 		t.Setenv(k, v)
 	}

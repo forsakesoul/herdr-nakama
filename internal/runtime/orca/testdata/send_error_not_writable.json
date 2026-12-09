@@ -1,0 +1,11 @@
+{
+ "id": "13519a9d-a0db-4020-a324-b47f79a09830",
+ "ok": false,
+ "error": {
+  "code": "terminal_not_writable",
+  "message": "terminal_not_writable",
+  "data": {
+   "effectsApplied": false
+  }
+ }
+}

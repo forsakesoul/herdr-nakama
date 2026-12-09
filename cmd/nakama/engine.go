@@ -118,6 +118,13 @@ func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
 		env = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + strconv.Itoa(pct) + " "
 	}
 	switch g.launcher {
+	case "codex":
+		// Orca 没有 agent start：codex 也经 pane run 启动，参数与 startArgs 一致。
+		c := "codex"
+		for _, x := range g.startArgs(pct) {
+			c += " " + posixQuote(x)
+		}
+		return c
 	case "agy":
 		c := "agy --model " + posixQuote(g.model) + " --dangerously-skip-permissions"
 		if pct > 0 {
@@ -137,6 +144,11 @@ func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
 		return "set -a; . " + posixQuote(ccEnv) + " || exit 1; set +a; " + env + "cc --model " + posixQuote(g.model)
 	}
 	return "pi --approve --provider " + posixQuote(piProvider) + " --model " + posixQuote(g.model) + " --thinking " + posixQuote(g.effort)
+}
+
+// Orca 首版只支持的引擎：codex 与 cc/ccenv（claude）。
+func (g engine) orcaSupported() bool {
+	return g.launcher == "codex" || g.launcher == "cc" || g.launcher == "ccenv"
 }
 
 // 首条 prompt 之后才上报 session 的引擎（codex、agy）：启动取证不轮询等待，init 时再固定。

@@ -1,0 +1,13 @@
+{
+ "id": "84b3734a-e9a9-4e53-805a-2ad101cc0736",
+ "ok": true,
+ "result": {
+  "wait": {
+   "handle": "term_cd6dd625-578c-4876-8bd8-dc35d9429b61",
+   "condition": "tui-idle",
+   "satisfied": true,
+   "status": "running",
+   "exitCode": null
+  }
+ }
+}

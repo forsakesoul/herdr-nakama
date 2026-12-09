@@ -54,6 +54,10 @@ func (a *app) nativeInputVeto(o runtime.Agent, id Ident) string {
 	if codexPaneWorking([]byte(screen)) {
 		return "codex_active"
 	}
+	if a.isOrca() {
+		// Orca 的 session id 对应不到 codex rollout：只用屏幕判断，不读 transcript；状态未证实 done 时本函数不会被走到。
+		return ""
+	}
 	return codexTranscriptVeto(id.Session, time.Now())
 }
 

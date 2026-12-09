@@ -1,0 +1,26 @@
+{
+ "id": "347b326f-724e-4565-ac98-d4c82f25a2ea",
+ "ok": true,
+ "result": {
+  "terminal": {
+   "handle": "term_9d21d886-0798-4edc-b689-9a81942311d3",
+   "ptyId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws@@521c5845",
+   "incarnationId": "f87dba95-95ef-4f99-a5af-4d3de14833c2",
+   "orphaned": true,
+   "recordedPaneKey": "31d97788-52fb-4d3d-ae27-f99873cbe9bf:bd3b2885-805c-42fb-b93f-f96b4ca60ac7",
+   "worktreeId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws",
+   "worktreePath": "/tmp/ws",
+   "branch": "",
+   "tabId": "31d97788-52fb-4d3d-ae27-f99873cbe9bf",
+   "leafId": "bd3b2885-805c-42fb-b93f-f96b4ca60ac7",
+   "title": "..p/ws/ws",
+   "connected": true,
+   "writable": true,
+   "lastOutputAt": null,
+   "executionHostId": "local",
+   "paneRuntimeId": -1,
+   "rendererGraphEpoch": 0,
+   "agentWait": null
+  }
+ }
+}

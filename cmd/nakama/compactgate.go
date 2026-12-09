@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // 与 long-task（awesome-skills/long-task/scripts/compact.py）共享的跨进程契约：
@@ -77,9 +78,66 @@ func pyJSONString(s string) string {
 	return b.String()
 }
 
+// 压缩锁键：Herdr 用 D0（字节与 compact.py 一致），Orca 用 §4.10 的 JCS 键。键算不出来时调用方按状态不可读 fail-closed。
+func lockKeyFor(runtime string, id Ident) (string, error) {
+	if runtime == "orca" {
+		return orcaLockKey(id)
+	}
+	return ltDigest(id), nil
+}
+
+func (a *app) lockKey(id Ident) (string, error) { return lockKeyFor(a.st.runtime, id) }
+
+// Orca 锁键 = sha256_hex(JCS({"incarnation_id": TerminalID, "runtime": "orca", "terminal_handle": PaneID}))。
+// 只为这个固定对象编码：键按 UTF-16 码元序已排好，字符串按 JCS 转义（只转义 " \ 与控制字符，非 ASCII 原样）。
+// session 不参与，所以首轮后补全 session 不会换键。
+func orcaLockKey(id Ident) (string, error) {
+	for _, s := range []string{id.TerminalID, id.PaneID} {
+		if s == "" || !utf8.ValidString(s) {
+			return "", errors.New("orca lock key needs non-empty valid UTF-8 incarnation id and terminal handle")
+		}
+	}
+	s := `{"incarnation_id":` + jcsString(id.TerminalID) + `,"runtime":"orca","terminal_handle":` + jcsString(id.PaneID) + `}`
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func jcsString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // 压缩锁状态：active 表示该身份处于 long-task 压缩窗口；err 非空表示状态不可读（不能当作"没有压缩"）。
-func compactionState(id Ident) (active bool, since time.Time, err error) {
-	st, err := os.Lstat(filepath.Join(ltRoot(), "locks", ltDigest(id)))
+func (a *app) compactionState(id Ident) (active bool, since time.Time, err error) {
+	key, err := a.lockKey(id)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	st, err := os.Lstat(filepath.Join(ltRoot(), "locks", key))
 	switch {
 	case err == nil:
 		return true, st.ModTime(), nil
@@ -97,12 +155,16 @@ var inputLockWait = 10 * time.Second
 // 输入门：在该身份的输入锁内重验压缩状态并执行 fn（落盘与提交）。返回非空 reason 表示未执行 fn：
 // input_busy（锁被长时间占用）、compacting、compaction_state_unreadable、input_lock_unavailable。
 // 等收件人空闲应在门外完成，持锁时间只覆盖重验与提交。
-func withInputGate(id Ident, fn func()) string {
+func (a *app) withInputGate(id Ident, fn func()) string {
+	key, err := a.lockKey(id)
+	if err != nil {
+		return "compaction_state_unreadable"
+	}
 	dir := filepath.Join(ltRoot(), "input")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "input_lock_unavailable"
 	}
-	f, err := os.OpenFile(filepath.Join(dir, ltDigest(id)+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(filepath.Join(dir, key+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return "input_lock_unavailable"
 	}
@@ -111,7 +173,7 @@ func withInputGate(id Ident, fn func()) string {
 		return "input_busy"
 	}
 	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	switch active, _, err := compactionState(id); {
+	switch active, _, err := a.compactionState(id); {
 	case err != nil:
 		return "compaction_state_unreadable"
 	case active:
@@ -123,7 +185,7 @@ func withInputGate(id Ident, fn func()) string {
 
 func (a *app) withComposerGate(id Ident, submit func()) string {
 	var veto string
-	reason := withInputGate(id, func() {
+	reason := a.withInputGate(id, func() {
 		veto = a.composerVeto(id)
 		if veto == "" {
 			submit()
@@ -705,11 +767,11 @@ func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 	return " auto_compact=enabled", dirs
 }
 
-func compactionMark(r *Role) string {
+func (a *app) compactionMark(r *Role) string {
 	if r.Identity == nil {
 		return ""
 	}
-	switch active, since, err := compactionState(*r.Identity); {
+	switch active, since, err := a.compactionState(*r.Identity); {
 	case err != nil:
 		return " compaction=unreadable"
 	case active && time.Since(since) > compactionStuckAfter:

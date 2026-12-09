@@ -244,6 +244,16 @@ CLI では Herdr サーバーの名前空間を証明できません。アンカ
 **自動では行われないこと。** `init` と `up` は再バインドを行いません。`init` は「terminal、名前または session だけが変わった候補」を検出すると `明示的な rebind --team <id> が必要な可能性` を案内するだけで、
 stale にせず状態も書き込みません。`status` は読み取り専用で、記録された pane に基づいて観測し、`binding=bound|candidate|unverified` を出力して、ライフサイクルの `status` とバインドの有効性を区別します。`bound` は現在のタスク名が記録されたロール名と一致することも要求し、他者の名前や空の場合は最大でも `unverified` です。`candidate` は候補（同じ pane と kind で terminal、名前または session が変化。実行中の session 漂移も候補です）にすぎず、`rebind` がプリフライトを通過する保証はないため、まず `--preflight` で確認してください。
 
+## Orca 上での実行（初版）
+
+Nakama はチームを Herdr の pane ではなく Orca のターミナルで動かせます。ホストはコマンドごとに選ばれます。
+
+- **`NAKAMA_RUNTIME=herdr|orca`** で明示します。`--team <id>` を取るコマンドは選んだランタイムの中だけでチームを探します。未設定ならそのチームを持つ状態ディレクトリを使い、同じ id が両方にある場合は拒否してこの変数の設定を求めます。チームの新規作成（`up`）でも、ホストをコンテキストから推定できないときはこの変数で選びます。
+- **二重コンテキストは拒否します。** Herdr のコンテキスト（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`）と Orca のコンテキスト（`ORCA_TERMINAL_HANDLE`）が両方あると、pane でチームを特定するコマンドは停止して `NAKAMA_RUNTIME` を求めます。コンテキストがあっても読み戻し検証に失敗した場合も拒否し、もう一方のホストへはフォールバックしません。コンテキストがまったくなければ従来どおり Herdr です。
+- **初版の対応範囲：** `codex` と `cc`/`ccenv`（claude）のメンバーのみ。他のエンジンは pane を分割する前に拒否します。自動コンパクションはありません（`status` は `auto_compact=disabled(orca_unsupported)` と `ctx=unknown(orca_unsupported)` を表示）。`rebind` もありません（Orca の再起動で handle もターミナル実体も変わるため、`down` して作り直してください）。自動中断もなく、ルールは Owner にユーザーへ手動での中断を依頼させます。Orca では pane が idle であることを証明できないため、作りかけチームの再開は拒否します。
+- **保存場所：** 状態は `<状態ルート>/runtimes/orca/`（schema 7）、タスクディレクトリは `<cwd>/.nakama-orca/<team_id>/` です。Herdr の状態と `<cwd>/.nakama/` には触れないため、同じ id の Herdr チームと Orca チームが互いを上書きすることはありません。`status` と `clean --all` は両方を一覧し、Orca の行には `runtime=orca` が付きます。
+- **宛先指定：** メンバーは名前ではなく、検証済みの Orca ターミナル handle で指定します。メンバーは新しいターミナルにエンジンのコマンドを入力して起動し、`init` で改名せずにバインドします。Orca 用のルールは同じテンプレートから生成し、`protocol.md` の Herdr コマンド 4 か所を対応する `orca terminal send` に置き換えます。スナップショットとそのハッシュは置換後のテキストが対象です。
+
 ## プロトコルの出典
 
 `prompts/<lang>/{protocol,owner,worker,advisor}.md` は共有プロトコルとロール本文の唯一の正本で、編組時にチームのスナップショットに保存されます。`protocol_version` は選択した言語の `protocol.md` の sha256 です。中国語が原文で、英語と日本語は翻訳です。同じ `<!-- … -->` マーカーを保つ必要があります（テストで検査）。下流でこれらのテンプレートを再利用する場合は、このディレクトリから同期し、出典バージョンを各自で検証してください。手動 Skill の許可はプロジェクトのコンテキストファイルまたは依頼内容に記述し、プロトコル自体は Skill の許可リストを持ちません。

@@ -55,7 +55,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 
   其中 `<base>` 为 `$XDG_STATE_HOME`，未设置时为 `$HOME/.local/state`。编组状态在状态目录的 `teams/` 中，规则快照在 `rule-snapshots/` 中。
 - 任务目录根为 `<cwd>/.nakama/<team_id>/`。
-- 编组状态当前为 schema 5，读取上限为 6。
+- 编组状态当前为 schema 5，读取上限为 6；schema 7 属于 Orca 编组，Herdr 状态目录不读写（见 `profiles/orca.md`）。
 
 ## 输入框判定
 

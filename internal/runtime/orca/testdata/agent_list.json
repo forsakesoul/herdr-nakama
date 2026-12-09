@@ -1,0 +1,43 @@
+{
+ "id": "bc6c1ae8-72bd-4647-a68d-d19479842ac6",
+ "ok": true,
+ "result": {
+  "agents": [
+   {
+    "orcaSessionId": "eb5a747f-20f2-480d-93b4-08c98ef4015a",
+    "kind": "terminal",
+    "agent": "codex",
+    "state": "done",
+    "worktreeId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws",
+    "workspace": "ws",
+    "repo": "ws",
+    "hostId": "local",
+    "paneKey": "ff8dd9d2-1761-484c-a8eb-8bd41d82643c:39ade239-49e3-40a0-b2fc-e807e844df17",
+    "title": "Reply with exactly: OK-CX",
+    "lastAssistantMessage": null,
+    "updatedAt": 1796722589119
+   },
+   {
+    "orcaSessionId": "5bff9196-3228-4bce-885c-7df5e5ba5202",
+    "kind": "terminal",
+    "agent": "claude",
+    "state": "done",
+    "worktreeId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws",
+    "workspace": "ws",
+    "repo": "ws",
+    "hostId": "local",
+    "paneKey": "ce0322b7-9b6e-4fef-b0d7-db46d840878d:80983d74-cf1e-4bd1-b0fe-157dcd3c5bfa",
+    "title": "OK-CL",
+    "lastAssistantMessage": "SLOW-OK",
+    "updatedAt": 1796722645468
+   }
+  ],
+  "truncated": false,
+  "hostScope": {
+   "hostIds": [
+    "local"
+   ],
+   "omittedHostIds": []
+  }
+ }
+}

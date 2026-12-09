@@ -112,6 +112,9 @@ func (a *app) rulesFor(t *Team, role ...string) (ruleFiles, error) {
 	files, err := a.st.readRules(t)
 	if err == nil && files == nil {
 		files, err = readRuleFiles(filepath.Dir(a.protocolPath()), append([]string{"protocol"}, role...)...)
+		if err == nil {
+			files, err = renderRules(a.st.runtime, filepath.Dir(a.protocolPath()), files)
+		}
 	}
 	if err == nil {
 		err = files.checkProtocol(t)
@@ -131,6 +134,9 @@ func (a *app) cmdRestoreRules(args []string) error {
 	if id == "" || safeName(id) != id || dir == "" || len(v["--team"]) != 1 || len(v["--from"]) != 1 {
 		return a.fail("%s", restoreRulesUsage)
 	}
+	if err := a.bindTeam(id); err != nil {
+		return err
+	}
 	if err := a.lock("team-"+id, "restore-rules"); err != nil {
 		return err
 	}
@@ -139,6 +145,14 @@ func (a *app) cmdRestoreRules(args []string) error {
 		return a.fail("%v", err)
 	}
 	files, err := readRuleFiles(dir, ruleNames...)
+	if err == nil {
+		// 旧版本目录没有渲染表时用当前插件的同语言表。
+		swaps := dir
+		if _, serr := os.Stat(filepath.Join(dir, orcaSwapsFile)); serr != nil {
+			swaps = filepath.Dir(a.protocolPath())
+		}
+		files, err = renderRules(a.st.runtime, swaps, files)
+	}
 	if err != nil {
 		return a.fail("%v", err)
 	}

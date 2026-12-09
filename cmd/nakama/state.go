@@ -18,8 +18,9 @@ import (
 // schema 4 把 roles 改为成员键（O1/W1/A1）到角色的 map，支持多 Worker 与多 Advisor。
 // schema 5 显式保存旧版本隐含的引擎默认值，使它们与本地默认值区分开。
 // schema 6 预览版记录各项目上下文及其工作树。
+// schema 7 只用于 Orca 运行时的编组（runtime="orca"、spec_version="1"），存放在 <状态根>/runtimes/orca/ 下，Herdr 的状态目录从不写它。
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
-const schemaVersion = schemaVersionV6
+const schemaVersion = schemaVersionV7
 
 // 旧角色布局保存时迁移到 schema 5，预览版编组仍可读取 schema 6。
 const (
@@ -29,6 +30,7 @@ const (
 	schemaVersionV4 = 4
 	schemaVersionV5 = 5
 	schemaVersionV6 = 6
+	schemaVersionV7 = 7
 )
 
 // 每类在册人数上限；只限制同时在册的人数，不限制实例号的最大值。
@@ -125,6 +127,8 @@ type Team struct {
 	Rebinds         []RebindRecord   `json:"rebinds,omitempty"`
 	TaskDir         string           `json:"task_dir,omitempty"`
 	Retired         []RetiredRole    `json:"retired,omitempty"`
+	Runtime         string           `json:"runtime,omitempty"`
+	SpecVersion     string           `json:"spec_version,omitempty"`
 }
 
 // RetiredRole：被移除或替换的角色实例。实例号不复用（请求号 req 含实例号），pane 保留给用户处理。
@@ -355,7 +359,24 @@ func (t *Team) migrateLegacy(lr legacyRoles) error {
 	return nil
 }
 
-type store struct{ dir string }
+// runtime 为空是 Herdr 的状态根；"orca" 是其下 runtimes/orca/ 的独立根。两者互不读取对方的文件。
+type store struct{ dir, runtime string }
+
+// orca 由当前解析出的状态根派生；已是 Orca store 时返回自身。
+func (s store) orca() store {
+	if s.runtime == "orca" {
+		return s
+	}
+	return store{dir: filepath.Join(s.dir, "runtimes", "orca"), runtime: "orca"}
+}
+
+// base 是 Herdr 的状态根（Orca store 向上两级）。
+func (s store) base() store {
+	if s.runtime == "orca" {
+		return store{dir: filepath.Dir(filepath.Dir(s.dir))}
+	}
+	return s
+}
 
 // 插件 id 与 herdr-plugin.toml:1 一致；Herdr 发布版把插件状态放在 <base>/herdr/plugins/<id>。
 const pluginStateID = "forsakesoul.nakama"
@@ -480,7 +501,7 @@ func (s store) load(id string) (*Team, error) {
 		return nil, fmt.Errorf(L("状态文件校验失败：%s（schema/字段/身份不合法，请人工检查，不自动接管）"), id)
 	}
 	var t Team
-	if err := json.Unmarshal(b, &t); err != nil {
+	if err := json.Unmarshal(b, &t); err != nil || t.Runtime != s.runtime {
 		return nil, fmt.Errorf(L("状态文件校验失败：%s（schema/字段/身份不合法，请人工检查，不自动接管）"), id)
 	}
 	if t.SchemaVersion <= schemaVersionV4 {
@@ -510,8 +531,14 @@ func migrateLegacyEngine(raw string) string {
 }
 
 func (s store) save(t *Team) error {
+	if t.Runtime != s.runtime {
+		return fmt.Errorf("team runtime %q does not match store runtime %q", t.Runtime, s.runtime)
+	}
 	if err := mkdirSecure(s.teamsDir()); err != nil {
 		return err
+	}
+	if t.Runtime == "orca" {
+		t.SchemaVersion, t.SpecVersion = schemaVersionV7, "1"
 	}
 	// A snapshot uses the original context_file contract. Preserve format 6 only for teams already using it.
 	if t.SchemaVersion < schemaVersionV5 {
@@ -658,6 +685,16 @@ func validateTeam(raw []byte) error {
 				return bad
 			}
 		}
+	}
+	// schema 7 ⇔ runtime=="orca" ⇔ spec_version=="1"；低版本出现这两个字段即损坏。
+	rt, hasRT := t["runtime"]
+	sv, hasSV := t["spec_version"]
+	if v == schemaVersionV7 {
+		if rt != "orca" || sv != "1" {
+			return bad
+		}
+	} else if hasRT || hasSV {
+		return bad
 	}
 	if v < schemaVersionV3 && (t["task_dir"] != nil || t["retired"] != nil) {
 		return bad

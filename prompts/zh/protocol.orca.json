@@ -1,0 +1,18 @@
+[
+ {
+  "from": "不直接 herdr agent prompt：",
+  "to": "不直接 orca terminal send："
+ },
+ {
+  "from": "可用 herdr agent prompt \"<实际 Worker 名称>\" '/compact' --wait --timeout 120000",
+  "to": "可用 orca terminal send --terminal <Worker handle> --text \"/compact\" --enter（handle 即映射中的 pane）"
+ },
+ {
+  "from": "先用 herdr pane send-keys <pane> esc 中断当前空转或错误工具",
+  "to": "先请用户在 Orca 中手动中断当前空转或错误工具（Orca 下没有自动中断命令）"
+ },
+ {
+  "from": "正文内联在 herdr agent prompt 中",
+  "to": "正文内联在 orca terminal send 的 --text 中"
+ }
+]

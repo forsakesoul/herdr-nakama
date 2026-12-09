@@ -14,6 +14,12 @@ import (
 // 锚点：来自注入上下文/显式参数，并用只读 pane get/current 核对；不得以插件根 $PWD 当项目目录。
 func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 	pane := cliPane
+	if pane == "" && a.isOrca() {
+		// Orca 锚点只来自 Caller 读回核对的终端；--pane 视为 Orca handle。
+		if pane = a.callerPane(); pane == "" {
+			return a.fail(L("无法确认 Orca 调用者终端（上下文缺失或读回核对失败）。拒绝继续。"))
+		}
+	}
 	if pane == "" {
 		var ctx struct {
 			Pane string `json:"focused_pane_id"`
@@ -21,7 +27,7 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 		_ = json.Unmarshal([]byte(os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")), &ctx)
 		pane = ctx.Pane
 	}
-	if pane == "" {
+	if pane == "" && !a.isOrca() {
 		pane = os.Getenv("HERDR_PANE_ID")
 	}
 	var p runtime.Pane
@@ -117,7 +123,7 @@ func fillSession(frozen, observed Ident) (Ident, bool) {
 // 返回非空错误信息表示失败，由调用方决定是否输出。
 func (a *app) verifyIdentity(t *Team, rn string, expected *Ident, firstFreeze bool) (runtime.Agent, string) {
 	r := t.role(rn)
-	obj, ok := a.observeAgent(r.Name)
+	obj, ok := a.observeAgent(a.addr(r))
 	if !ok {
 		return obj, fmt.Sprintf(L("角色 %s 无法观测（agent get 失败）：%s"), rn, r.Name)
 	}
@@ -205,9 +211,9 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 	gate := &authGate{a: a, rn: rn, pane: string(r.Pane), deadline: time.Now().Add(startWait())}
 	var obj runtime.Agent
 	var ok bool
-	if eng.needsRename() {
+	if a.manualLaunch(eng) {
 		obj, ok = a.observeLaunch(string(r.Pane))
-	} else if obj, ok = a.observeAgent(r.Name); !ok {
+	} else if obj, ok = a.observeAgent(a.addr(r)); !ok {
 		// native 身份一律用有界 agent get（结构见 tests/fixtures/agent_get.json）。
 		obj, ok = a.observeAgent(string(r.Pane))
 	}
@@ -235,7 +241,7 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 		return false
 	}
 	r.LaunchIdentity = &id
-	if !eng.needsRename() {
+	if !a.manualLaunch(eng) {
 		frozen := id
 		r.Identity = &frozen
 	}

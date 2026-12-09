@@ -148,7 +148,7 @@ func (a *app) memberRef(t *Team, s string) (string, error) {
 
 // 发件人：当前 pane 对应的成员；拿不到 pane 时才用 --from，两者都有则必须一致。
 func (a *app) senderKey(t *Team, cliFrom string) (string, error) {
-	byPane, pane := "", os.Getenv("HERDR_PANE_ID")
+	byPane, pane := "", a.callerPane()
 	for _, k := range t.members() {
 		if pane != "" && string(t.role(k).Pane) == pane {
 			byPane = k
@@ -307,7 +307,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	st, msg := settled()
 	if msg == "" && st == "working" {
-		a.rt.Wait(r.Name, time.Minute)
+		a.rt.Wait(a.addr(r), time.Minute)
 		st, msg = settled()
 	}
 	switch {
@@ -351,7 +351,13 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 			return
 		}
-		if ltDigest(base) != ltDigest(held) {
+		bk, berr := a.lockKey(base)
+		hk, herr := a.lockKey(held)
+		if berr != nil || herr != nil {
+			note = "compaction_state_unreadable"
+			return
+		}
+		if bk != hk {
 			rekey = true
 			return
 		}
@@ -367,7 +373,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		if sync {
 			opts.Wait = 120 * time.Second
 		}
-		res := a.rt.Submit(r.Name, m.header()+"\nfile="+m.File+"\n"+hint, opts)
+		res := a.rt.Submit(a.addr(r), m.header()+"\nfile="+m.File+"\n"+hint, opts)
 		switch {
 		case res.Kind == runtime.SubmitSent:
 			delivery = "SENT"
@@ -384,11 +390,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			delivery, note = "UNKNOWN", code
 		}
 	}
-	reason := withInputGate(held, gated)
+	reason := a.withInputGate(held, gated)
 	if reason == "" && rekey {
 		// 退出旧门，以补全后的固定身份进新门，窗口、身份、状态与输入框全部重查。补全只发生一次，第二次不会再换键。
 		held, rekey, note = base, false, ""
-		reason = withInputGate(held, gated)
+		reason = a.withInputGate(held, gated)
 		if reason == "" && rekey {
 			note = "identity_rekey"
 		}
@@ -457,7 +463,7 @@ func (a *app) syncReadback(name string) {
 	a.rt.Recent(name, 120, out, a.stderr)
 	b, cut := out.tail()
 	if cut {
-		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：herdr %s）\n"), a.rt.RecentCommand(name, 120))
+		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：%s %s）\n"), map[bool]string{false: "herdr", true: "orca"}[a.isOrca()], a.rt.RecentCommand(name, 120))
 	}
 	a.stdout.Write(b)
 }
@@ -477,7 +483,7 @@ func (a *app) reportSend(t *Team, m *message, sync bool) error {
 		return a.fail(L("已投递，但 120 秒内未取得答复（READ_PENDING）：按协议 get/read 补读，不重发。"))
 	case m.Delivery == "SENT":
 		if sync {
-			a.syncReadback(t.role(m.To).Name)
+			a.syncReadback(a.addr(t.role(m.To)))
 		}
 		return nil
 	case m.Delivery == "UNKNOWN":
@@ -942,11 +948,11 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 		case !time.Now().Before(deadline):
 			return "timeout"
 		}
-		active, _, err := compactionState(target)
+		active, _, err := a.compactionState(target)
 		if err != nil {
 			return "compaction_state_unreadable"
 		}
-		o, found := a.rt.Agent(r.Name)
+		o, found := a.rt.Agent(a.addr(r))
 		switch {
 		case !found:
 			return "recipient_not_found"
@@ -968,7 +974,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 			}
 		case o.Status == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
-			a.rt.Wait(r.Name, time.Duration(ms)*time.Millisecond)
+			a.rt.Wait(a.addr(r), time.Duration(ms)*time.Millisecond)
 		default: // blocked / unknown：等它自己变化，不代答
 			// --until 若包含当前状态会立即满足而忙循环，故排除当前状态。
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
@@ -979,7 +985,7 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 				}
 			}
 			start := time.Now()
-			if !a.rt.Wait(r.Name, time.Duration(ms)*time.Millisecond, until...) && time.Since(start) < time.Second {
+			if !a.rt.Wait(a.addr(r), time.Duration(ms)*time.Millisecond, until...) && time.Since(start) < time.Second {
 				// 旧 herdr 可能不认 --until 而立即失败：退回轮询，避免忙循环。
 				sleepFor(min(time.Until(deadline), 5*time.Second))
 			}
@@ -988,10 +994,10 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 }
 
 func (a *app) recipientBusy(r *Role, target Ident) bool {
-	if active, _, _ := compactionState(target); active {
+	if active, _, _ := a.compactionState(target); active {
 		return true
 	}
-	o, ok := a.rt.Agent(r.Name)
+	o, ok := a.rt.Agent(a.addr(r))
 	return ok && sameTarget(target, identOf(o)) && o.Status == "working"
 }
 

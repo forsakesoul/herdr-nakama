@@ -1,0 +1,34 @@
+{
+ "id": "2018cec9-d589-4267-a21a-eaecc1ad8ccd",
+ "ok": true,
+ "result": {
+  "send": {
+   "handle": "term_cd6dd625-578c-4876-8bd8-dc35d9429b61",
+   "accepted": true,
+   "bytesWritten": 60,
+   "prompt": {
+    "requestId": "765fbb86-cfd7-465f-b17f-514b69bb8bc7",
+    "stages": [
+     "input_accepted",
+     "turn_started"
+    ],
+    "provider": "claude",
+    "observation": "supported",
+    "processIncarnation": "fa267da7-c0b0-467e-9578-dffa7d71b1ae",
+    "generation": 15,
+    "baselineWorkingSequence": 1,
+    "baselineExplicitWorkingStartedAt": null,
+    "baselinePermissionSequence": 0,
+    "submit": {
+     "pastedAt": 1796722605864,
+     "renderWait": "cap",
+     "enteredAt": 1796722613866
+    }
+   }
+  },
+  "mutation": {
+   "requestId": "765fbb86-cfd7-465f-b17f-514b69bb8bc7",
+   "replayed": false
+  }
+ }
+}
