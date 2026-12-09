@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-Turn several coding agents in [Herdr](https://herdr.dev) into a team with clear roles: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is a native Herdr plugin that creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart.
+Turn several coding agents in [Herdr](https://herdr.dev) into a team with clear roles: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is a native Herdr plugin that creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. It can also run natively in [Orca](https://orca.dev) as a preview, for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
 https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
@@ -110,6 +110,18 @@ If a Worker or Advisor cannot be recovered (its pane was closed, or its session 
 
 You can also press `prefix+u` in any pane of the team and choose `b`: it shows the same preflight and, once you confirm, rebinds with the values it observed.
 
+## Running on Orca (preview)
+
+Nakama can also create and run a team in Orca terminals. The first release supports Codex and Claude Code members only.
+
+- **Get `nakama`.** Orca has no Herdr plugin or key bindings, so you use the command line. Get the executable the same way as in [Install](#install): the [release package](#without-go-use-a-release-package) or `go build ./cmd/nakama`.
+- **Create and initialize.** In an Orca terminal opened in your project directory, run `nakama up --owner <cc/model> --worker <codex/model:effort>` with engines you can actually use, wait until the agents show up in Orca, then run `nakama init --team <id>`. Always write the Codex model explicitly: Orca's default Codex model is not available on some accounts.
+- **Limits of the first release.** Only `codex` and `cc`/`ccenv` (Claude Code) are supported. There is no automatic compaction (`status` shows `auto_compact=disabled(orca_unsupported)`). There is no `rebind`: after Orca restarts, run `nakama down` and create the team again. Interrupting a member is manual.
+- **Where data lives.** Team state is under `runtimes/orca/` in the state directory, and task records are in `.nakama-orca/<team id>/` inside the project. Both are separate from Herdr teams, so a Herdr team and an Orca team never overwrite each other.
+- **Using Herdr and Orca together.** If you start Herdr inside an Orca terminal, or a Herdr team and an Orca team share an id, choose the host with `NAKAMA_RUNTIME=herdr` or `NAKAMA_RUNTIME=orca`.
+
+Details and refusal conditions: [Running on Orca in the reference](docs/reference.md#running-on-orca-first-release).
+
 ## Task records
 
 Each team has a `.nakama/<team id>/` directory inside the project that holds handoffs, reports and review conclusions; it is kept out of Git by default. Nothing is deleted when a task finishes: the Owner cleans up only after you say so, or you can do it yourself with `c` in the management menu or `nakama clean`. Members exchange messages through `nakama send`, which numbers each message, stores its body here and records delivery in a ledger; `nakama status` lists requests still waiting for an answer and messages that were not delivered.
@@ -164,6 +176,7 @@ Teams created with 0.0.16 keep their shared protocol and role templates across u
 ## Acknowledgements
 
 - [Herdr](https://herdr.dev) ([herdrdev/herdr](https://github.com/herdrdev/herdr), Apache-2.0) — the terminal multiplexer for coding agents that Nakama plugs into; every pane, agent and rename goes through its CLI.
+- [Orca](https://orca.dev) ([stablyai/orca](https://github.com/stablyai/orca), MIT) — the agent terminal workspace that Nakama can also run on (preview); members are driven through its CLI.
 - [motion-use](https://github.com/leeguooooo/motion-use) (MIT) — used to direct and render the usage video, including its subtitle, text and narration checks.
 - [Azure AI Speech](https://azure.microsoft.com/products/ai-services/ai-speech) — neural text-to-speech for the video narration.
 

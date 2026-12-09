@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | 日本語
 
-[Herdr](https://herdr.dev) 上の複数のコーディングエージェントを、役割のはっきりしたチームにまとめます。Owner 1 名が設計と受け入れを担い、Worker 1〜4 名が実装し、任意の Advisor 0〜4 名が独立してレビューします。Nakama は Herdr ネイティブプラグインで、チームの作成、初期化、タスク途中のメンバー追加・削除を行い、コンピューターや Herdr の再起動後には同じチームを復元します。
+[Herdr](https://herdr.dev) 上の複数のコーディングエージェントを、役割のはっきりしたチームにまとめます。Owner 1 名が設計と受け入れを担い、Worker 1〜4 名が実装し、任意の Advisor 0〜4 名が独立してレビューします。Nakama は Herdr ネイティブプラグインで、チームの作成、初期化、タスク途中のメンバー追加・削除を行い、コンピューターや Herdr の再起動後には同じチームを復元します。Orca 上でもネイティブに動作します（プレビュー、Codex と Claude Code のメンバーのみ）。[Orca での実行（プレビュー）](#orca-での実行プレビュー) を参照してください。
 
 https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
@@ -110,6 +110,18 @@ Worker または Advisor を取り戻せない場合（pane が閉じられた�
 
 チームの任意の pane で `prefix+u` を押して `b` を選ぶこともできます。同じプリフライトを表示し、確認後に観測した値で再バインドします。
 
+## Orca での実行（プレビュー）
+
+Nakama は Orca のターミナルでもチームを作成して動かせます。初版が対応するのは Codex と Claude Code のメンバーのみです。
+
+- **`nakama` の入手。** Orca には Herdr のプラグインやキー割り当てがないため、コマンドラインから使います。入手方法は[インストール](#インストール)と同じで、[リリースパッケージ](#go-なしでリリースパッケージを使う)か `go build ./cmd/nakama` です。
+- **作成と初期化。** プロジェクトのディレクトリで開いた Orca のターミナルで、実際に使えるエンジンを指定して `nakama up --owner <cc/モデル> --worker <codex/モデル:effort>` を実行し、Orca に agent が現れたら `nakama init --team <id>` を実行します。Orca の既定の Codex モデルは一部のアカウントで使えないため、Codex のモデルは必ず明示してください。
+- **初版の制限。** 対応は `codex` と `cc`/`ccenv`（Claude Code）のみです。自動圧縮は行いません（`status` は `auto_compact=disabled(orca_unsupported)` と表示します）。`rebind` は使えず、Orca の再起動後は `nakama down` してからチームを作り直します。メンバーの中断は手動です。
+- **データの場所。** チームの状態は状態ディレクトリの `runtimes/orca/`、タスク記録はプロジェクト内の `.nakama-orca/<team id>/` にあります。どちらも Herdr のチームとは分離されており、同名の Herdr チームと Orca チームが互いを上書きすることはありません。
+- **Herdr と Orca の併用。** Orca のターミナル内で Herdr も起動した場合や、Herdr と Orca に同名のチームがある場合は、`NAKAMA_RUNTIME=herdr` または `NAKAMA_RUNTIME=orca` でホストを指定します。
+
+詳細と拒否条件はリファレンスの [Orca 上での実行（初版）](docs/reference.ja.md#orca-上での実行初版) を参照してください。
+
 ## タスク記録
 
 各チームはプロジェクト内に `.nakama/<チームID>/` ディレクトリを持ち、引き継ぎ、報告、レビュー結論を保存します。既定で Git の対象外です。タスクが終わっても自動では削除されません。あなたが許可したときだけ Owner が削除し、管理メニューの `c` や `nakama clean` で自分で削除することもできます。 メンバー同士は `nakama send` でメッセージをやり取りします。このコマンドが各メッセージに番号を付け、本文をここに保存し、届いたかどうかを台帳に記録します。`nakama status` は、まだ回答のないリクエストと届いていないメッセージを一覧します。
@@ -164,6 +176,7 @@ nakama update [--check] [--yes]
 ## 謝辞
 
 - [Herdr](https://herdr.dev)（[herdrdev/herdr](https://github.com/herdrdev/herdr)、Apache-2.0）：Nakama が動作するコーディングエージェント向けターミナルマルチプレクサ。pane、エージェント、改名の操作はすべてその CLI を経由します。
+- [Orca](https://orca.dev)（[stablyai/orca](https://github.com/stablyai/orca)、MIT）：Nakama がプレビューとして動作できるエージェント向けターミナルワークスペース。メンバーはその CLI 経由で操作します。
 - [motion-use](https://github.com/leeguooooo/motion-use)（MIT）：使い方動画の構成とレンダリングに使用。字幕・画面テキスト・ナレーションの検査も含みます。
 - [Azure AI Speech](https://azure.microsoft.com/products/ai-services/ai-speech)：動画ナレーションのニューラル音声合成。
 
