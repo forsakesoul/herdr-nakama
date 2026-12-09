@@ -300,3 +300,16 @@ func TestOrcaRulesRender(t *testing.T) {
 		}
 	}
 }
+
+func TestOrcaUpNextHintMentionsOrca(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(orcaCfg)
+	e.fakeOrca()
+	t.Setenv("HERDR_BIN_PATH", "/nonexistent/herdr")
+	ok, out := e.run("up")
+	if !ok {
+		t.Fatalf("up 失败：\n%s", out)
+	}
+	has(t, out, "orca agent list", "Orca 措辞")
+	hasNot(t, out, "herdr agent list", "不带 Herdr 措辞")
+}

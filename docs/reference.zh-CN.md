@@ -137,10 +137,10 @@ nakama update [--check] [--yes]
 - **入口**：在锚点或任一角色 pane 按 `prefix+u`，已有编组时显示管理菜单（`a` 添加 Advisor、`n` 添加 Worker、`x` 移除 Advisor、`r` 移除 Worker（不可移除最后一个）、`v` 替换 Advisor、`w` 替换 Worker、`c` 清理任务目录；同类有多个成员时菜单输入成员键如 `W2`，命令行 `--instance` 则用数字如 `2`），选引擎并确认后执行。命令行等价为 `nakama add / drop / swap --team <id>`。
 - **重绑与解散**：同一个菜单里，`b`（重绑）只在锚点或某个成员看起来是重绑候选（重启后，或运行期 session 变化后）、或有未完成的重绑计划时显示；`d`（解散）始终显示。见“电脑或 Herdr 重启后恢复编组”和“解散编组”。
 - **两步完成**：`add` / `swap` 只创建 pane 并启动新实例；核对新实例的模型与授权后按 `prefix+i`，`init` 初始化新角色，再向其余在册角色各投递一次 `[TEAM_UPDATE]`（最新映射加该角色的新分工规则）。`drop` 没有新实例，直接投递。
-- **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。
+- **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。待投的 `[TEAM_UPDATE]` 不拖住 phase：成员全部初始化即为 `initialized`，`init` 仍非零退出并提示重跑。
 - **旧实例**：被替换或移除的实例记入状态的 `retired`，其 pane 不关闭、不改名、不再收到插件输入。替换 Worker 前请确认旧 Worker 已停止写入，之后自行处理该 pane。
 - **实例号不复用**：新实例为 `W2`、`A2`…，任务名为 `<prefix>_execute2`、`<prefix>_advisor2`…；首个实例沿用原名。
-- **前置条件**：编组处于 `initialized`、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
+- **前置条件**：编组处于 `initialized`（或 `launched` 且全部成员已初始化、冻结了身份、未 stale；`drop` 另接受成员未稳定的 `launched` 组，用于移除初始化失败的新成员）、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
 - **中断恢复**：变更中途失败时编组停在 `phase=changing`，`init` 会拒绝；核对后重跑同一命令或 `up` 补齐。
 
 ## 任务目录与清理
@@ -148,6 +148,7 @@ nakama update [--check] [--yes]
 新建的编组带一个任务目录 `<项目目录>/.nakama/<编组ID>/`，路径记录在状态里并写进各角色的初始化提示词。`.nakama/.gitignore` 的内容是 `*`，整个目录不出现在 `git status` 和 diff 中。
 
 - **用途**：成员之间的每条消息在这里各是一个文件。`nakama send` 首次使用时创建 `<task_id>/` 子目录，把每条消息写成 `<成员键>-<序号>.md`（如 `O1-000.md`、`W1-003.md`），开头是消息头和关联字段，其后是完整正文；另有 `ledger.jsonl` 记录每一次投递尝试；新版本写入的投递行带 `wait_ms`（投递前等待收件人状态的毫秒数，不含 prompt 本身）；升级前的历史行没有该字段。消息文件写入后不再修改。中途加入或替换的角色从这里读取最新交接。见“成员间消息”和[共享协议](../prompts/zh/protocol.md)。
+- **目录丢失**：记录的任务目录被删除后，`status` 显示 `task_dir=<路径> missing`（路径存在但不是真实目录则为 `not_dir`）并 WARN，`send` 报错说明台账与正文无法恢复。路径缺失时 `init` 会重建空目录（含 `.gitignore`），之后用新的 `task_id` 继续，旧 req 不可补读；被符号链接或文件占位时只报告、不动它。任何活跃编组的任务目录都不要直接 `rm`，只用 `clean`。
 - **不自动清理**：任务完成不等于删除授权。Owner 交付时报告一次目录路径；只有你明确说可以删除，它才执行提示词里给出的清理命令。
 - **自己清理**：管理菜单的 `c`，或 `nakama clean`。不带选择参数时列出所有任务目录（文件数、大小、最后修改时间），在终端里输入编号选择并确认；`--team <id> --task <task_id>` 或 `--all` 直接选择，非交互环境需加 `--yes`。
 - **防误删**：只删除状态里记录的任务目录下的直接子目录，不跟随符号链接；该编组的 Worker 或 Advisor（含已停用实例）处于 working/blocked，或状态查不到时，默认拒绝，加 `--force` 才删。请求是否结清由 Owner 按协议判断，插件无法得知。
@@ -251,6 +252,7 @@ Nakama 可以把编组跑在 Orca 终端里，而不只是 Herdr pane。宿主�
 - **`NAKAMA_RUNTIME=herdr|orca`** 显式指定。带 `--team <id>` 的命令只在所选运行时中查找编组；未设置时用持有该编组的状态目录，同一个 id 两边都有时拒绝并要求设置该变量。新建编组（`up`）无法从上下文推断宿主时，也用它选择。
 - **双上下文拒绝。** 同时存在 Herdr 上下文（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`）与 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时，按 pane 定位编组的命令会停下并要求设置 `NAKAMA_RUNTIME`；上下文存在但读回核验失败同样拒绝，不会回退到另一个宿主。完全没有上下文时仍按 Herdr，与以前一致。
 - **首版支持范围：** `codex` 与 `cc`/`ccenv`（claude）成员，其余引擎在任何 split 之前拒绝。没有自动压缩（`status` 显示 `auto_compact=disabled(orca_unsupported)` 与 `ctx=unknown(orca_unsupported)`）；没有 `rebind`（Orca 重启后 handle 与终端实例都会变化，请 `down` 后新建）；没有自动中断：规则让 Owner 请用户手动中断。半组恢复会被拒绝，因为 Orca 无法证明 pane 空闲。
+- **init 就绪与状态：** `up` 输出 Orca 专用的 NEXT 提示：各角色 agent 出现在 `orca agent list` 后再运行 `init`。`agentStatus` 只把 Orca 的 `working`、`done`（claude 与 codex 实测仅见这两种，PR #69 O-4）映射为 `working` / `done`；其余取值以及 orphaned、未连接的终端仍为 `unknown`。
 - **存放位置：** 状态在 `<状态根>/runtimes/orca/`（schema 7），任务目录在 `<cwd>/.nakama-orca/<team_id>/`；Herdr 状态与 `<cwd>/.nakama/` 不受影响，同一个 id 的 Herdr 编组与 Orca 编组不会互相覆盖。`status` 与 `clean --all` 同时列出两边，Orca 行带 `runtime=orca`。
 - **寻址：** 成员用已核实的 Orca 终端 handle 寻址，而不是名字。成员通过向新终端键入引擎命令来启动，`init` 时直接绑定，不改名。Orca 的规则由同一套模板渲染，`protocol.md` 中的 4 处 Herdr 命令换成对应的 `orca terminal send`；规则快照与哈希针对渲染后的文本。
 

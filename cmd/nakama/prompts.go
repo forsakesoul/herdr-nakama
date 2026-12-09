@@ -201,7 +201,7 @@ func (a *app) cliPrefix() string {
 func (a *app) mappingExtras(t *Team) string {
 	var b strings.Builder
 	bin := a.cliPrefix()
-	fmt.Fprintf(&b, L("规则命令（压缩或会话恢复后重读本角色规则）：%s rules --team %s\n"), bin, t.TeamID)
+	fmt.Fprintf(&b, L("规则命令（上下文压缩——含手动 /compact——或会话恢复后，先运行它重读本角色规则再做其他事）：%s rules --team %s\n"), bin, t.TeamID)
 	if len(t.Retired) > 0 {
 		var xs []string
 		for _, x := range t.Retired {

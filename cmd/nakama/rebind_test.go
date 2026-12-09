@@ -860,3 +860,16 @@ func TestInitRefusesWhileRebindPending(t *testing.T) {
 	eq(t, string(readState(t, e)), string(before), "拒绝时状态字节不变")
 	eq(t, e.count("agent", "prompt"), prompts, "拒绝时零 prompt")
 }
+
+// 候选成员不能因为 #68 的解耦而被放行成 initialized。
+func TestInitCandidateKeepsLaunched(t *testing.T) {
+	e, id := rebindSetup(t, true, false)
+	restart(e, restartOpt{})
+	e.stateSet(func(m map[string]any) { m["phase"] = "launched" })
+	ok, out := e.run("init", "--team", id)
+	if ok {
+		t.Fatal("候选下 init 应非零")
+	}
+	eq(t, e.str("phase"), "launched", "phase 仍 launched")
+	hasNot(t, out, "READY", "不输出 READY")
+}

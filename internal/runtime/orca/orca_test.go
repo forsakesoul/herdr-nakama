@@ -259,6 +259,20 @@ func TestAgentPaneAndScreen(t *testing.T) {
 	if o, ok := rt.Agent(open.Handle); !ok || o.Status != "unknown" {
 		t.Errorf("orphaned 应为 unknown：%+v", o)
 	}
+	// working 样本与未观察过的 state。
+	working := strings.NewReplacer(open.TabID, "11111111-1111-4111-8111-111111111111", open.LeafID, "22222222-2222-4222-8222-222222222222").Replace(string(sample(t, "show_open")))
+	rt, _ = newRT(t, nil, map[string]string{"terminal show": working, "agent list": "agent_list"})
+	if o, ok := rt.Agent(open.Handle); !ok || o.Status != "working" {
+		t.Errorf("working 应映射为 working：%+v", o)
+	}
+	for _, c := range []struct{ state, want string }{{"working", "working"}, {"done", "done"}, {"blocked", "unknown"}, {"", "unknown"}} {
+		if got := agentStatus(terminalJSON{Connected: true}, c.state); got != c.want {
+			t.Errorf("agentStatus(%q)=%s want %s", c.state, got, c.want)
+		}
+	}
+	if agentStatus(terminalJSON{Connected: false}, "working") != "unknown" || agentStatus(terminalJSON{Connected: true, Orphaned: true}, "done") != "unknown" {
+		t.Error("未连接或 orphaned 必须 unknown")
+	}
 	if _, ok := rt.Screen("term_x", true); ok {
 		t.Error("ansi=true 必须 ok=false")
 	}

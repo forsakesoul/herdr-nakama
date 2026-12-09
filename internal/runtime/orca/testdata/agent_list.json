@@ -30,6 +30,20 @@
     "title": "OK-CL",
     "lastAssistantMessage": "SLOW-OK",
     "updatedAt": 1796722645468
+   },
+   {
+    "orcaSessionId": "7c1d2e3f-0000-4000-8000-000000000001",
+    "kind": "terminal",
+    "agent": "claude",
+    "state": "working",
+    "worktreeId": "42ec6df9-2e5c-4080-b723-fa259ad56ed2::/tmp/ws",
+    "workspace": "ws",
+    "repo": "ws",
+    "hostId": "local",
+    "paneKey": "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+    "title": "working sample",
+    "lastAssistantMessage": null,
+    "updatedAt": 1796722700000
    }
   ],
   "truncated": false,

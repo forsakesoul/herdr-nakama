@@ -193,12 +193,17 @@ func (r Runtime) Caller() (Self, error) {
 	return Self{Handle: handle, PaneKey: pk, WorktreeID: wt, RuntimeID: cur}, nil
 }
 
-// Orca 终端 agent 的 state 只有 done 在样本中确认过；其余一律 unknown，不猜。
+// 只映射实测过的 state：PR #69 验收 O-4 观测到 claude 与 codex 只出现 working 与 done；
+// 等待授权等其余值未观察过，一律 unknown，不猜。
 func agentStatus(t terminalJSON, state string) string {
-	if t.Orphaned || !t.Connected || state != "done" {
+	if t.Orphaned || !t.Connected {
 		return "unknown"
 	}
-	return "done"
+	switch state {
+	case "working", "done":
+		return state
+	}
+	return "unknown"
 }
 
 // Agent：终端 show + agent list 中 paneKey 相同的一项。该终端上没有 agent（纯 shell）返回 false。

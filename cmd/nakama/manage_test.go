@@ -387,3 +387,99 @@ func TestTeamMenuReplaceEnterKeepsMemberEngine(t *testing.T) {
 	has(t, out, "替换 W1 → cc", "确认摘要使用成员当前引擎")
 	eq(t, e.str("roles", "W2", "engine"), "cc", "回车后替换实例沿用成员当前引擎")
 }
+
+// #68：TEAM_UPDATE 待投不拖住 phase；add/swap 接受 launched 的稳定组，drop 仍可清掉未稳定成员。
+func TestPhaseIndependentOfTeamUpdate(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	t.Setenv("FAKE_WORKING_SUFFIX", "_design")
+	e.mustRun("add", "--team", id, "--engine", "cc")
+	out := e.mustFail("init", "--team", id)
+	eq(t, e.str("phase"), "initialized", "Owner 忙碌：成员稳定即 initialized")
+	eq(t, e.str("roles", "O1", "team_update_pending"), "true", "待投标记保留")
+	has(t, out, "仍有 [TEAM_UPDATE] 待投递", "READY 后提示待投")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
+	eq(t, e.str("phase"), "launched", "紧接 add 未被拒绝")
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("phase"), "initialized", "补投后 initialized")
+}
+
+func TestChangeGateLaunchedStability(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	e.stateSet(func(m map[string]any) { m["phase"] = "launched" })
+	e.mustRun("add", "--team", id, "--engine", "cc") // launched 且全部稳定：放行
+	e.stateSet(func(m map[string]any) {
+		m["phase"] = "launched"
+		dig(m, "roles", "A1").(map[string]any)["inited"] = false
+	})
+	has(t, e.mustFail("add", "--team", id, "--role", "worker", "--engine", "cc"), "尚未完成初始化", "有未 init 成员：add 拒绝")
+	has(t, e.mustFail("swap", "--team", id, "--role", "advisor"), "尚未完成初始化", "swap 拒绝")
+	e.mustRun("drop", "--team", id)
+	eq(t, e.str("roles", "A1"), "<nil>", "drop 仍可移除未稳定成员")
+}
+
+// #70①：任务目录被误删。
+func TestTaskDirLostRecovery(t *testing.T) {
+	e, id, body := sendSetup(t, false)
+	dir := filepath.Join(realPath(e.proj), ".nakama", id)
+	os.RemoveAll(dir)
+	st := e.mustRun("status", "--team", id)
+	has(t, st, "task_dir="+dir+" missing", "status 显示 missing")
+	has(t, st, "WARN", "同时 WARN")
+	send := func() []string {
+		return []string{"send", "--team", id, "--from", "O1", "--task", "op_new", "--to", "W1", "--title", "t", "--file", body}
+	}
+	out := e.mustFail(send()...)
+	has(t, out, "无法恢复", "send 说明不可恢复")
+	has(t, out, "init --team "+id, "send 给出 init 恢复入口")
+	has(t, e.mustRun("init", "--team", id), "已重建任务目录", "init 重建")
+	if !realDir(dir) {
+		t.Fatal("任务目录未重建")
+	}
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(dir), ".gitignore"))
+	eq(t, string(b), "*\n", "重建补 .gitignore")
+	e.mustRun(send()...)
+
+	// 换成符号链接：init 不动它，也不改 TaskDir。
+	os.RemoveAll(dir)
+	real := dir + ".real"
+	os.Mkdir(real, 0o700)
+	os.Symlink(real, dir)
+	has(t, e.mustRun("status", "--team", id), "not_dir", "status 显示 not_dir")
+	has(t, e.mustFail("init", "--team", id), "不是真实目录", "init 只报错")
+	if fi, err := os.Lstat(dir); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("符号链接被改动")
+	}
+	eq(t, e.str("task_dir"), dir, "不改 TaskDir")
+}
+
+func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {
+	var buf syncBuf
+	a := &app{stdout: &buf, stderr: &buf}
+	tm := &Team{TeamID: "x", Roles: map[string]*Role{"O1": {TeamUpdate: true}}, Pending: &Pending{Delivery: "UNKNOWN"}}
+	a.teamUpdateHint(tm)
+	has(t, buf.String(), "resolve --team x", "UNKNOWN 指向 resolve")
+	hasNot(t, buf.String(), "重跑 init", "不让重跑 init")
+	var buf2 syncBuf
+	a = &app{stdout: &buf2, stderr: &buf2}
+	tm.Pending = nil
+	a.teamUpdateHint(tm)
+	has(t, buf2.String(), "重跑 init", "普通待投才提示重跑")
+}
+
+func TestTaskDirMissingNeedsCWD(t *testing.T) {
+	cwd := t.TempDir()
+	tm := &Team{TeamID: "x", CWD: cwd}
+	tm.TaskDir = taskDirFor(tm)
+	eq(t, taskDirState(tm), "missing", "cwd 在、目录缺失")
+	os.RemoveAll(cwd)
+	eq(t, taskDirState(tm), "not_dir", "cwd 已不在：不重建")
+}
