@@ -729,7 +729,9 @@ func indexLedger(rows []message) (map[string]ledgerMessage, []string, []ledgerMe
 func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool {
 	version := report.Fields["handoff"]
 	// Direct legacy DONEs can omit the version. A report consuming a resume must match it.
-	versionOK := version == request.Fields["handoff"] || (allowLegacyDone && version == "" && report.Fields["status"] == "DONE")
+	// A request without handoff (Owner review requests usually carry none, while an Advisor
+	// reply must) is not version-filtered; a versioned request is still compared strictly.
+	versionOK := request.Fields["handoff"] == "" || version == request.Fields["handoff"] || (allowLegacyDone && version == "" && report.Fields["status"] == "DONE")
 	return report.From == request.To && report.To == request.From &&
 		versionOK &&
 		(report.Delivery == "SENT" || (report.Delivery == "SYNC" && request.Fields["reply"] == "sync"))
@@ -746,6 +748,7 @@ func (a *app) statusTasks(t *Team) {
 		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
 		hints := map[int]string{}
+		binding := map[string]string{} // 收件人 -> 绑定标签，一次 status 只查一次
 		for _, req := range order {
 			m := last[req].message
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
@@ -791,6 +794,12 @@ func (a *app) statusTasks(t *Team) {
 			}
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", state, req, m.From, m.To, m.Title))
+				// 收件人绑定失配时其回报会被发送端拒绝，WAITING 因此永远不会结清；提示不计入 open。
+				if state == "WAITING" {
+					if h := a.bindingHint(t, m.To, binding); h != "" {
+						hints[len(lines)-1] = h
+					}
+				}
 			}
 		}
 		a.outf("  task %s: messages=%d open=%d\n", k.name, len(order), len(lines))
@@ -801,6 +810,23 @@ func (a *app) statusTasks(t *Team) {
 			}
 		}
 	}
+}
+
+func (a *app) bindingHint(t *Team, to string, cache map[string]string) string {
+	r := t.role(to)
+	if r == nil {
+		return ""
+	}
+	label, ok := cache[to]
+	if !ok {
+		label, _ = a.rebindRoleBinding(r)
+		cache[to] = label
+	}
+	if label != "candidate" && label != "unverified" {
+		return ""
+	}
+	return fmt.Sprintf(L("收件人 %s 绑定失配（binding=%s）：其回报会被发送端拒绝；在 %s 的 pane 运行 %s rebind --team %s --preflight 核对"),
+		to, label, to, a.cliPrefix(), t.TeamID)
 }
 
 // 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，

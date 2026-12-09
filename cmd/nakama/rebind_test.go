@@ -873,3 +873,20 @@ func TestInitCandidateKeepsLaunched(t *testing.T) {
 	eq(t, e.str("phase"), "launched", "phase 仍 launched")
 	hasNot(t, out, "READY", "不输出 READY")
 }
+
+func TestStatusWaitingHintsRecipientBindingMismatch(t *testing.T) {
+	e, id := rebindSetup(t, true, false)
+	body := filepath.Join(e.root, "draft.md")
+	writeFile(t, body, []byte("正文\n"))
+	e.mustRun("send", "--team", id, "--from", "O1", "--task", "op_x", "--to", "W1", "--title", "派单", "--file", body, "--reply", "async")
+
+	st := e.mustRun("status", "--team", id)
+	has(t, st, "task op_x: messages=1 open=1", "绑定正常时 WAITING 计入 open")
+	hasNot(t, st, "绑定失配", "绑定正常不挂提示")
+
+	restart(e, restartOpt{})
+	st = e.mustRun("status", "--team", id)
+	has(t, st, "task op_x: messages=1 open=1", "提示不改变 open 计数")
+	has(t, st, "WAITING  op_x/O1-000 O1→W1 派单\n      收件人 W1 绑定失配（binding=candidate）：其回报会被发送端拒绝", "提示挂在 WAITING 行下面")
+	has(t, st, "rebind --team "+id+" --preflight 核对", "提示给出预检命令")
+}
