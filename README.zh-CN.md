@@ -114,7 +114,7 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 Nakama 也可以在 Orca 终端里建组并运行。首版只支持 Codex 与 Claude Code 成员。
 
-https://github.com/user-attachments/assets/8f5ba7c3-7d8a-4810-bb3c-38ddd91f1ae7
+https://github.com/user-attachments/assets/f6404f73-84cd-421e-a3b9-58ffbfe51fd3
 
 Orca 接入演示 · 55 秒，普通话旁白，中文字幕
 

@@ -114,7 +114,7 @@ Worker または Advisor を取り戻せない場合（pane が閉じられた�
 
 Nakama は Orca のターミナルでもチームを作成して動かせます。初版が対応するのは Codex と Claude Code のメンバーのみです。
 
-https://github.com/user-attachments/assets/8f5ba7c3-7d8a-4810-bb3c-38ddd91f1ae7
+https://github.com/user-attachments/assets/f6404f73-84cd-421e-a3b9-58ffbfe51fd3
 
 Orca での実行デモ · 55 秒、中国語音声・中国語字幕
 

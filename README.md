@@ -114,7 +114,7 @@ You can also press `prefix+u` in any pane of the team and choose `b`: it shows t
 
 Nakama can also create and run a team in Orca terminals. The first release supports Codex and Claude Code members only.
 
-https://github.com/user-attachments/assets/8f5ba7c3-7d8a-4810-bb3c-38ddd91f1ae7
+https://github.com/user-attachments/assets/f6404f73-84cd-421e-a3b9-58ffbfe51fd3
 
 Running on Orca · 55 seconds, Mandarin audio and Chinese captions
 
