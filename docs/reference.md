@@ -171,10 +171,10 @@ Roles deliver every business message with `nakama send` instead of a hand-writte
 
 ## Code snapshot
 
-`nakama snapshot --repo <path> --base <rev> (--paths p1,p2 | --all)` prints one JSON line, read-only (it writes no file and leaves the index alone). `--repo` must be the root of a Git worktree; exactly one of `--paths` (comma-separated, relative to the root) and `--all` is required.
+`nakama snapshot --repo <path> --base <rev> (--paths p1,p2 | --all)` prints one JSON line. It is read-only: it writes no file, and `git` runs against a temporary copy of the index (modification time preserved), because `git diff` may refresh and rewrite the real one; the copy is deleted afterwards. `--repo` must be the root of a Git worktree; exactly one of `--paths` (comma-separated, relative to the root) and `--all` is required.
 
 - `repo`: the real absolute path; `base` and `head`: the full SHAs of `<rev>` and of `HEAD`; `paths`: the given list, or `"*"` with `--all`.
-- `patch_sha256`: the sha256 of the stdout of `git diff --binary --full-index <base> -- <paths>` (no pathspec with `--all`), streamed. It covers staged and unstaged changes relative to `base`.
+- `patch_sha256`: the sha256 of the stdout of `git diff --binary --full-index <base> -- <paths>` (no pathspec with `--all`), streamed. It covers staged and unstaged changes relative to `base`. With default Git configuration the result is byte-identical to `git diff --binary --full-index <base> -- <paths>`; the command additionally passes `--no-color --no-ext-diff --no-textconv` so that color, external-diff and textconv settings cannot change it. Clean filters such as LFS still run.
 - `untracked`: every untracked file (sorted by path) with its sha256: file content for a regular file, the `readlink` target string for a symlink (not followed); any other file type is an error.
 - Files ignored by `.gitignore`, including the `.nakama/` task directory, are not counted. A failing `git` call, an unresolvable `base` or a non-worktree `--repo` exits non-zero.
 

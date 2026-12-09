@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func snapGit(t *testing.T, dir string, args ...string) string {
@@ -156,5 +157,56 @@ func TestSnapshotErrors(t *testing.T) {
 		if err == nil || !strings.Contains(msg, c.want) {
 			t.Errorf("%s：err=%v msg=%q 应含 %q", c.name, err, msg, c.want)
 		}
+	}
+}
+
+// git diff 会顺手刷新 index：snapshot 用临时副本，真实 index 的内容与 mtime 都不能变。
+func TestSnapshotLeavesRealIndexUntouched(t *testing.T) {
+	dir, base := snapRepo(t)
+	f := filepath.Join(dir, "a.txt")
+	future := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(f, future, future); err != nil { // 内容不变，stat 变脏
+		t.Fatal(err)
+	}
+	idx := filepath.Join(dir, ".git", "index")
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(idx, old, old)
+	before, _ := os.ReadFile(idx)
+	fi0, _ := os.Stat(idx)
+	if _, _, err := runSnap(t, "--repo", dir, "--base", base, "--all"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(idx)
+	fi1, _ := os.Stat(idx)
+	if string(before) != string(after) || !fi0.ModTime().Equal(fi1.ModTime()) {
+		t.Error("真实 index 被改动")
+	}
+	if ents, _ := filepath.Glob(filepath.Join(os.TempDir(), "nakama-snapshot-*")); len(ents) > 0 {
+		for _, e := range ents {
+			os.RemoveAll(e)
+		}
+		t.Error("临时 index 目录未清理")
+	}
+}
+
+func TestSnapshotGitStderrAndNestedRepoHint(t *testing.T) {
+	dir, base := snapRepo(t)
+	_, msg, err := runSnap(t, "--repo", dir, "--base", base, "--paths", ":(bogus)x")
+	if err == nil || strings.Contains(msg, "exit status") || !strings.Contains(msg, "pathspec") {
+		t.Errorf("应带 git 自己的 stderr：err=%v msg=%q", err, msg)
+	}
+	nested := filepath.Join(dir, "nested")
+	os.Mkdir(nested, 0o755)
+	snapGit(t, nested, "init", "-q")
+	os.WriteFile(filepath.Join(nested, "f"), []byte("x"), 0o644)
+	snapGit(t, nested, "add", ".")
+	snapGit(t, nested, "commit", "-qm", "n")
+	_, msg, err = runSnap(t, "--repo", dir, "--base", base, "--all")
+	if err == nil || !strings.Contains(msg, "嵌套 Git 仓库") {
+		t.Errorf("嵌套仓库应给出提示：err=%v msg=%q", err, msg)
+	}
+	// 用 --paths 排除后可正常生成。
+	if _, _, err := runSnap(t, "--repo", dir, "--base", base, "--paths", "a.txt"); err != nil {
+		t.Errorf("--paths 排除嵌套仓库后应成功：%v", err)
 	}
 }

@@ -171,10 +171,10 @@ nakama update [--check] [--yes]
 
 ## 代码快照
 
-`nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)` 输出一行 JSON，只读（不写任何文件、不改 index）。`--repo` 必须是 Git 工作树根目录；`--paths`（逗号分隔，相对根目录）与 `--all` 必须二选一。
+`nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)` 输出一行 JSON。只读：不写任何文件；`git` 在 index 的临时副本上运行（保留修改时间），因为 `git diff` 可能刷新并回写真实 index，副本用后删除。`--repo` 必须是 Git 工作树根目录；`--paths`（逗号分隔，相对根目录）与 `--all` 必须二选一。
 
 - `repo`：realpath 绝对路径；`base`、`head`：`<rev>` 与 `HEAD` 的完整 SHA；`paths`：传入的列表，`--all` 时为 `"*"`。
-- `patch_sha256`：`git diff --binary --full-index <base> -- <paths>`（`--all` 不带 pathspec）stdout 的 sha256，流式计算，覆盖相对 `base` 的 staged 与 unstaged 改动。
+- `patch_sha256`：`git diff --binary --full-index <base> -- <paths>`（`--all` 不带 pathspec）stdout 的 sha256，流式计算，覆盖相对 `base` 的 staged 与 unstaged 改动。默认 Git 配置下结果与 `git diff --binary --full-index <base> -- <paths>` 逐字节一致；命令额外固定 `--no-color --no-ext-diff --no-textconv`，使 color、外部 diff 与 textconv 配置不影响结果。LFS 这类 clean filter 仍会执行。
 - `untracked`：所有 untracked 文件（按路径排序）及其 sha256：普通文件取内容，符号链接取 `readlink` 目标字符串（不跟随），其他类型报错。
 - 被 `.gitignore` 忽略的文件（含 `.nakama/` 任务目录）不计入。任一 `git` 调用失败、`base` 无法解析或 `--repo` 不是工作树时以非零退出。
 
