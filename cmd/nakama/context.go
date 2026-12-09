@@ -60,9 +60,11 @@ type ctxReading struct {
 	mtime             time.Time // 冻结原生记录的修改时间；零值表示没读到记录，不显示 idle。
 }
 
-// 各引擎提示缓存 TTL（分钟），来源 #73 实测；超过它再继续，下一轮要整段重新计费。
+// 各引擎提示缓存 TTL（分钟）；超过它再继续，下一轮要整段重新计费。
+// 来源：Claude、Codex 按 #73 本机实测（Codex：60 分钟内基本命中，60–90 分钟混合，90 分钟以上未命中，保守取 60）；
+// agy、pi 没有本机样本，暂取 60。
 // ponytail: 写死；有人需要按账号调整时再加 idle_ttl_min 配置键。
-var cacheTTLMin = map[string]int{"claude": 60, "codex": 30, "agy": 60, "pi": 60}
+var cacheTTLMin = map[string]int{"claude": 60, "codex": 60, "agy": 60, "pi": 60}
 
 // idleSuffix 给 status 行追加 idle=<N>m；超过缓存 TTL 且 ctx≥10% 时再加 cold。
 // mtime 只是近似（记录可能因其他原因被改写），cold 只表示缓存可能已过期，不触发任何动作。

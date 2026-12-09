@@ -337,7 +337,8 @@ func TestIdleSuffix(t *testing.T) {
 	eq(t, c.idleSuffix("qoder", now), " idle=90m", "其余引擎不判定 cold")
 	c.mtime = now.Add(-30 * time.Minute)
 	eq(t, c.idleSuffix("claude", now), " idle=30m", "未超 TTL")
-	eq(t, c.idleSuffix("codex", now.Add(time.Minute)), " idle=31m cold", "codex TTL 为 30 分钟")
+	eq(t, c.idleSuffix("codex", now.Add(31*time.Minute)), " idle=61m cold", "codex 61 分钟标 cold")
+	eq(t, c.idleSuffix("codex", now.Add(29*time.Minute)), " idle=59m", "codex 59 分钟不标 cold")
 	c = ctxReading{used: 50_000, window: 1_000_000, mtime: now.Add(-90 * time.Minute)}
 	eq(t, c.idleSuffix("claude", now), " idle=90m", "ctx<10% 不 cold")
 	eq(t, ctxReading{used: -1, why: "transcript_0"}.idleSuffix("claude", now), "", "没读到记录不显示 idle")
