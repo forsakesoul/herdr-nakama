@@ -114,6 +114,10 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 Nakama 也可以在 Orca 终端里建组并运行。首版只支持 Codex 与 Claude Code 成员。
 
+https://github.com/user-attachments/assets/8f5ba7c3-7d8a-4810-bb3c-38ddd91f1ae7
+
+Orca 接入演示 · 55 秒，普通话旁白，中文字幕
+
 - **获取 `nakama`。** Orca 没有 Herdr 的插件和快捷键，需要通过命令行使用。获取方式与[安装](#安装)一致：用[发布包](#不装-go用发布包)，或 `go build ./cmd/nakama`。
 - **建组与初始化。** 在项目目录下打开的 Orca 终端里，用实际可用的引擎运行 `nakama up --owner <cc/模型> --worker <codex/模型:effort>`，等 agent 在 Orca 中出现后，再运行 `nakama init --team <id>`。Codex 必须显式写出模型，因为 Orca 默认的 Codex 模型在部分账号上不可用。
 - **首版限制。** 只支持 `codex` 与 `cc`/`ccenv`（Claude Code）；不做自动压缩（`status` 显示 `auto_compact=disabled(orca_unsupported)`）；不支持 `rebind`，Orca 重启后需要 `nakama down` 再重新建组；中断成员需要手动操作。

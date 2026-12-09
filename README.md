@@ -114,6 +114,10 @@ You can also press `prefix+u` in any pane of the team and choose `b`: it shows t
 
 Nakama can also create and run a team in Orca terminals. The first release supports Codex and Claude Code members only.
 
+https://github.com/user-attachments/assets/8f5ba7c3-7d8a-4810-bb3c-38ddd91f1ae7
+
+Running on Orca · 55 seconds, Mandarin audio and Chinese captions
+
 - **Get `nakama`.** Orca has no Herdr plugin or key bindings, so you use the command line. Get the executable the same way as in [Install](#install): the [release package](#without-go-use-a-release-package) or `go build ./cmd/nakama`.
 - **Create and initialize.** In an Orca terminal opened in your project directory, run `nakama up --owner <cc/model> --worker <codex/model:effort>` with engines you can actually use, wait until the agents show up in Orca, then run `nakama init --team <id>`. Always write the Codex model explicitly: Orca's default Codex model is not available on some accounts.
 - **Limits of the first release.** Only `codex` and `cc`/`ccenv` (Claude Code) are supported. There is no automatic compaction (`status` shows `auto_compact=disabled(orca_unsupported)`). There is no `rebind`: after Orca restarts, run `nakama down` and create the team again. Interrupting a member is manual.
