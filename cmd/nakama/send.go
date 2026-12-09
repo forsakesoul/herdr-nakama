@@ -740,6 +740,7 @@ func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool 
 // status 的任务视图：按台账推导未答复请求与未送达消息。只读，是给人和压缩后的角色看的线索；
 // 请求是否结清仍由各角色按协议裁决。
 func (a *app) statusTasks(t *Team) {
+	binding := map[string]string{} // 收件人 -> 绑定标签，一次 status 只对每个收件人查一次
 	for _, k := range a.listTasks(t) {
 		last, order, delivered := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
 		if len(order) == 0 {
@@ -748,7 +749,6 @@ func (a *app) statusTasks(t *Team) {
 		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
 		hints := map[int]string{}
-		binding := map[string]string{} // 收件人 -> 绑定标签，一次 status 只查一次
 		for _, req := range order {
 			m := last[req].message
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
@@ -822,11 +822,12 @@ func (a *app) bindingHint(t *Team, to string, cache map[string]string) string {
 		label, _ = a.rebindRoleBinding(r)
 		cache[to] = label
 	}
-	if label != "candidate" && label != "unverified" {
+	// 只提示 candidate：unverified 还包括宿主不可达、观测失败，那不是绑定问题，提示只会增加噪声。
+	if label != "candidate" {
 		return ""
 	}
-	return fmt.Sprintf(L("收件人 %s 绑定失配（binding=%s）：其回报会被发送端拒绝；在 %s 的 pane 运行 %s rebind --team %s --preflight 核对"),
-		to, label, to, a.cliPrefix(), t.TeamID)
+	return fmt.Sprintf(L("收件人 %s 绑定失配（binding=%s）：其回报会被发送端拒绝；运行 %s rebind --team %s --preflight 核对"),
+		to, label, a.cliPrefix(), t.TeamID)
 }
 
 // 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，
