@@ -868,3 +868,13 @@ func TestResendWaitBlockedFallsBackWithoutUntil(t *testing.T) {
 		t.Fatalf("agent wait 次数 %d 应有界（无忙循环）", n)
 	}
 }
+
+// 宿主在对话框前拒绝（agent_blocked）：确证未送达，记 NOT_SENT 而不是 UNKNOWN。
+func TestSendPromptBlockedIsNotSent(t *testing.T) {
+	e, id, body := ccSetup(t)
+	t.Setenv("FAKE_PROMPT_ERROR", "agent_blocked")
+	out := e.mustFail("send", "--team", id, "--from", "O1", "--task", "op_k", "--to", "W1", "--title", "派单：对话框", "--file", body)
+	has(t, out, "delivery=NOT_SENT", "agent_blocked 为 NOT_SENT")
+	has(t, out, "blocked", "原因为 blocked")
+	eq(t, lastRow(filepath.Join(realPath(e.proj), ".nakama", id, "op_k"), "op_k/O1-000").Delivery, "NOT_SENT", "台账 NOT_SENT")
+}

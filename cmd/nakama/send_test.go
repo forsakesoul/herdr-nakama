@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"slices"
@@ -523,6 +524,7 @@ func TestRulesRejectsDriftWithoutPartialOutput(t *testing.T) {
 // 旧组（无任务目录）的映射也带规则命令行。
 func TestMappingExtrasRulesLineForLegacyTeams(t *testing.T) {
 	a := &app{st: newStore()}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	has(t, a.mappingExtras(&Team{TeamID: "t1"}), " rules --team t1", "无任务目录时也输出规则命令")
 }
 

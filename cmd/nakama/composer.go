@@ -86,19 +86,18 @@ func emptyComposer(kind, screen string) bool {
 
 // Herdr 0.9.5 has no atomic empty-input submit. Inspect immediately before the gated operation.
 func (a *app) composerVeto(id Ident) string {
-	info := a.herdr("pane", "get", id.PaneID)
-	pane := parsePane(info.stdout)
-	if !info.ok() || pane.TerminalID != id.TerminalID || pane.Scroll.Offset == nil {
+	pane, ok := a.rt.Pane(id.PaneID)
+	if !ok || pane.TerminalID != id.TerminalID || pane.ScrollOffset == nil {
 		return "pane_unreadable"
 	}
-	if *pane.Scroll.Offset != 0 {
+	if *pane.ScrollOffset != 0 {
 		return "input_draft_or_unknown"
 	}
-	screen := a.herdr("pane", "read", id.PaneID, "--source", "visible", "--format", "ansi")
-	if !screen.ok() {
+	screen, ok := a.rt.Screen(id.PaneID, true)
+	if !ok {
 		return "pane_unreadable"
 	}
-	if !emptyComposer(id.Kind, string(screen.stdout)) {
+	if !emptyComposer(id.Kind, screen) {
 		return "input_draft_or_unknown"
 	}
 	return ""

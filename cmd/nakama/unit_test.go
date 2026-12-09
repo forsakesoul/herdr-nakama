@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,15 +59,9 @@ func TestNameValid(t *testing.T) { // 旧 hr_name_valid 整串校验（换行、
 	eq(t, prefixValid("abcdefghi"), false, "9 位超限")
 }
 
-// 真实 Herdr 0.9.3 夹具：agent get 的 agent 字段即 kind，agent_session.value 即 session；
-// 普通 shell pane 也有 terminal_id。
-func TestRealFixtures(t *testing.T) {
-	o, ok := parseAgent(fixture(t, "agent_get.json"))
-	if !ok {
-		t.Fatal("agent_get.json 应解析出 agent")
-	}
-	eq(t, o.ident(), Ident{TerminalID: "term_65db61a36ff8b61", PaneID: "w1P:p4", Kind: "codex", Session: "00000000-0000-0000-0000-000000000000"}, "ident")
-	eq(t, parsePane(fixture(t, "pane_get_shell.json")).TerminalID, "term_shell_0001", "shell pane terminal_id")
+func TestIdentOf(t *testing.T) {
+	o := runtime.Agent{TerminalID: "term_65db61a36ff8b61", PaneID: "w1P:p4", Kind: "codex", Session: "s"}
+	eq(t, identOf(o), Ident{TerminalID: "term_65db61a36ff8b61", PaneID: "w1P:p4", Kind: "codex", Session: "s"}, "ident")
 }
 
 func TestIdentSessionEmptyVsNonEmptyIsDrift(t *testing.T) {
@@ -161,6 +157,7 @@ func TestPendingGuardAndStoreRoundTrip(t *testing.T) {
 	e.config("codex")
 	e.mustRun("up")
 	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	tm, err := a.st.load(e.teamID())
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +190,7 @@ printf '{"result":{"agent":{"name":"","pane_id":"w0:p2","terminal_id":"term_p2",
 	t.Setenv("HERDR_BIN_PATH", bin)
 	t.Setenv("NAKAMA_START_POLL_TRIES", "6")
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, st: store{dir: dir}}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	tm := &Team{TeamID: "t1", Roles: map[string]*Role{"W1": {Name: "x_execute", Engine: "cc", Pane: "w0:p2"}}}
 	if !a.captureIdentity(tm, "W1") {
 		t.Fatal("captureIdentity 应成功")

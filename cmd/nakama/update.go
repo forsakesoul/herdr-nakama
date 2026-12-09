@@ -204,8 +204,8 @@ func (a *app) cmdUpdate(args []string) error {
 			} `json:"plugins"`
 		} `json:"result"`
 	}
-	if r := a.herdr("plugin", "list", "--json", "--plugin", pluginID); r.ok() {
-		_ = json.Unmarshal(r.stdout, &list)
+	if r := a.plugin().Exec("plugin", "list", "--json", "--plugin", pluginID); r.OK() {
+		_ = json.Unmarshal(r.Stdout, &list)
 	}
 	ps := list.Result.Plugins
 	viaHerdr := len(ps) == 1 && ps[0].Source.Kind != "" && ps[0].Source.Kind != "local"
@@ -227,7 +227,7 @@ func (a *app) cmdUpdate(args []string) error {
 	}
 	if viaHerdr {
 		a.outf("%s", L("本插件由 Herdr 从 GitHub 安装，交给 herdr plugin update 升级。\n"))
-		if r := a.herdrPass("plugin", "update", pluginID, "--yes"); !r.ok() {
+		if r := a.plugin().ExecPass("plugin", "update", pluginID, "--yes"); !r.OK() {
 			return a.fail(L("herdr plugin update 失败。若当前 Herdr 不支持该子命令，请升级 Herdr，或重新执行 herdr plugin install forsakesoul/herdr-nakama。"))
 		}
 		return nil

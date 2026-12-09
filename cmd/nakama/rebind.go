@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"os"
 	"sort"
 	"strings"
@@ -281,12 +283,11 @@ func rebindApplicable(t *Team, skip map[string]bool) string {
 
 // rebindPaneCtx 只读核对 pane：pane get 必须完整，且 workspace/tab/cwd 与编组记录一致。
 // 返回 pane get 的结果（含 terminal）；缺少任何一项记录即视为证据不足。
-func (a *app) rebindPaneCtx(t *Team, pane string) (paneObj, string) {
-	r := a.herdr("pane", "get", pane)
-	if !r.ok() {
-		return paneObj{}, fmt.Sprintf(L("无法读取 pane %s"), pane)
+func (a *app) rebindPaneCtx(t *Team, pane string) (runtime.Pane, string) {
+	p, ok := a.rt.Pane(pane)
+	if !ok {
+		return runtime.Pane{}, fmt.Sprintf(L("无法读取 pane %s"), pane)
 	}
-	p := parsePane(r.stdout)
 	if p.PaneID != pane || p.TerminalID == "" {
 		return p, fmt.Sprintf(L("pane %s 响应不完整"), pane)
 	}
@@ -297,22 +298,6 @@ func (a *app) rebindPaneCtx(t *Team, pane string) (paneObj, string) {
 		return p, fmt.Sprintf(L("pane %s 的 workspace/tab/cwd 与编组记录不一致"), pane)
 	}
 	return p, ""
-}
-
-// nameOwner 只读查询任务名归属：free（确证不存在）/ taken（返回占用 pane）/ unknown。
-func (a *app) nameOwner(name string) (string, string) {
-	r := a.herdrCombined("agent", "get", name)
-	if !r.ok() {
-		if errorCode(r.stdout) == "agent_not_found" {
-			return "", "free"
-		}
-		return "", "unknown"
-	}
-	o, ok := parseAgent(r.stdout)
-	if !ok {
-		return "", "unknown"
-	}
-	return o.PaneID, "taken"
 }
 
 type rebindResult struct {
@@ -418,7 +403,7 @@ func (a *app) sessionEvidence(key string, old, candidate Ident, explain bool) st
 	}
 	if explain {
 		a.outf("%s", L("  请勿直接按候选重绑。先核对前台会话 ID；若确为冻结 ID，在同一 Herdr 实例手动纠正后，回读 pane get 的 agent_session.value 并重跑预检。\n"))
-		cli := posixQuote(herdrBin())
+		cli := posixQuote(herdr.Bin())
 		a.outf("  %s pane report-agent-session %s --source herdr:%s --agent %s --agent-session-id %s --session-start-source resume --seq \"$(python3 -c 'import time; print(time.time_ns())')\"\n  %s pane get %s\n", cli, posixQuote(candidate.PaneID), old.Kind, old.Kind, posixQuote(old.Session), cli, posixQuote(candidate.PaneID))
 	}
 	return fmt.Sprintf(L("%s：无法核实候选 ID 的唯一原生记录，请先核对前台会话。"), key)
@@ -482,7 +467,7 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 		res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：agent get 失败，无法观测。"), rn))
 		return
 	}
-	nid := obj.ident()
+	nid := identOf(obj)
 	switch {
 	case !nid.complete() || nid.PaneID != pane:
 		res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：身份字段缺失或 pane 不一致。"), rn))
@@ -501,7 +486,7 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 	case cur == r.Name:
 	case cur == "" || cur == bridgeAutoName(t.CWD, nid.TerminalID):
 		step.Rename = true
-		owner, st := a.nameOwner(r.Name)
+		owner, st := a.rt.NameOwner(r.Name)
 		switch {
 		case st == "unknown":
 			res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：无法确认任务名 %s 是否被占用，拒绝。"), rn, r.Name))
@@ -527,7 +512,7 @@ func (a *app) observeRebindAnchor(t *Team, o rebindOpts, res *rebindResult) {
 			res.problems = append(res.problems, L("锚点：agent get 失败，无法观测。"))
 			return
 		}
-		nid := obj.ident()
+		nid := identOf(obj)
 		switch {
 		case !nid.complete() || nid.PaneID != an.PaneID:
 			res.problems = append(res.problems, L("锚点：身份字段缺失或 pane 不一致。"))
@@ -826,7 +811,7 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 			return a.fail(L("角色 %s 无法观测：计划保留，零新增 rename。"), s.Role)
 		}
 		// 任何执行或恢复开始前，当前身份都必须等于计划的新身份；仍为旧身份不放行（不吸收、不视为成功）。
-		if cur := obj.ident(); cur != s.New {
+		if cur := identOf(obj); cur != s.New {
 			if cur == s.Old {
 				return a.fail(L("角色 %s 仍为旧身份（与计划新身份不同）：需重新预检或等待；计划保留，零新增 rename。"), s.Role)
 			}
@@ -852,7 +837,7 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 		}
 	} else {
 		obj, ok := a.observeAgent(t.Anchor.PaneID)
-		if !ok || obj.ident() != *p.AnchorIdentityNew {
+		if !ok || identOf(obj) != *p.AnchorIdentityNew {
 			return a.fail(L("锚点身份与计划不符（漂移）：计划保留，不提交。"))
 		}
 		if msg := a.sessionEvidence("anchor", *p.AnchorIdentityOld, *p.AnchorIdentityNew, false); msg != "" {
@@ -891,7 +876,7 @@ func (a *app) executeRebind(t *Team) error {
 // rebindStep：改名前重读、改名、按 pane 与任务名两向复核；每一步结果落盘。
 func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	obj, ok := a.observeAgent(s.Pane)
-	if !ok || obj.ident() != s.New {
+	if !ok || identOf(obj) != s.New {
 		return a.fail(L("角色 %s 执行前身份漂移（计划与观测不同）；停止，计划保留，不重发。可人工核对后用 --discard-pending 放弃计划。"), s.Role)
 	}
 	if obj.Name == s.Name {
@@ -905,7 +890,7 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if obj.Name != "" && obj.Name != bridgeAutoName(t.CWD, s.New.TerminalID) {
 		return a.fail(L("角色 %s 当前名称 %q 不是可改回的名称；停止，计划保留。"), s.Role, obj.Name)
 	}
-	if owner, st := a.nameOwner(s.Name); st == "unknown" || (st == "taken" && owner != s.Pane) {
+	if owner, st := a.rt.NameOwner(s.Name); st == "unknown" || (st == "taken" && owner != s.Pane) {
 		return a.fail(L("角色 %s 的目标任务名 %s 当前不可用（%s）；零 rename，计划保留。"), s.Role, s.Name, st)
 	}
 	if a.hookBeforeRename != nil {
@@ -918,7 +903,7 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if err := a.save(t); err != nil {
 		return err
 	}
-	if res := a.herdrPass("agent", "rename", s.Pane, s.Name); !res.ok() {
+	if !a.rt.Rename(s.Pane, s.Name) {
 		return a.fail(L("角色 %s rename 失败；计划保留（started），重新执行 rebind 对账。"), s.Role)
 	}
 	if a.hookAfterRename != nil {
@@ -926,10 +911,10 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	}
 	// rename 后两向复核：pane 上的身份与名称，以及任务名反查到同一 pane。
 	o2, ok := a.observeAgent(s.Pane)
-	if !ok || o2.ident() != s.New || o2.Name != s.Name {
+	if !ok || identOf(o2) != s.New || o2.Name != s.Name {
 		return a.fail(L("角色 %s rename 后复核失败（身份或名称不同）；计划保留，不提交。"), s.Role)
 	}
-	if owner, st := a.nameOwner(s.Name); st != "taken" || owner != s.Pane {
+	if owner, st := a.rt.NameOwner(s.Name); st != "taken" || owner != s.Pane {
 		return a.fail(L("角色 %s rename 后任务名未指向同一 pane；计划保留，不提交。"), s.Role)
 	}
 	s.Result = "done"
@@ -1010,16 +995,16 @@ func (a *app) discardRebind(t *Team) error {
 // candidate = 同 pane 与 kind，且 terminal、任务名或 session 有变化；观测 session 非空，或记录 session 本就为空
 // （候选，不保证 rebind 可通过预检；session 漂移也归此类，init 据此提示而非标 stale）；
 // unverified = 其余（包括 identity 一致但任务名不是本角色名，以及观测 session 为空却记录非空）。
-func (a *app) rebindRoleBinding(r *Role) (string, agentObj) {
+func (a *app) rebindRoleBinding(r *Role) (string, runtime.Agent) {
 	if r.Identity == nil {
-		return "unverified", agentObj{}
+		return "unverified", runtime.Agent{}
 	}
 	pane := string(r.Pane)
-	o, ok := a.agentGet(pane)
+	o, ok := a.rt.Agent(pane)
 	if !ok {
-		return "unverified", agentObj{}
+		return "unverified", runtime.Agent{}
 	}
-	id, old := o.ident(), *r.Identity
+	id, old := identOf(o), *r.Identity
 	switch {
 	case !id.complete() || id.PaneID != pane:
 		return "unverified", o

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
 	"io"
 	"os"
 	"path/filepath"
@@ -117,6 +118,7 @@ func (e *tenv) rebindInProc(hook func(a *app), args ...string) (error, string) {
 	if hook != nil {
 		hook(a)
 	}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	err := a.cmdRebind(args)
 	a.unlockAll()
 	return err, out.String() + errb.String()
@@ -799,7 +801,7 @@ func TestRebindMissingCandidateTranscript(t *testing.T) {
 	}
 	has(t, out, "冻结记录继续增长", "检测真实文件增长")
 	has(t, out, "--agent-session-id 'sess-owner' --session-start-source resume --seq", "纠正 Herdr 原会话")
-	has(t, out, posixQuote(herdrBin())+" pane get '"+pane+"'", "要求回读实际 ID")
+	has(t, out, posixQuote(herdr.Bin())+" pane get '"+pane+"'", "要求回读实际 ID")
 	hasNot(t, out, "--retire", "可恢复的漂移不推荐停用")
 	eq(t, string(readState(t, e)), string(before), "拒绝错误确认时零写入")
 	eq(t, e.count("pane", "report-agent-session"), 0, "不会自动改 Herdr")

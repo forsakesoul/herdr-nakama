@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,12 +81,12 @@ var (
 // obs 是 status 刚取得的 pane 观测。观测到的身份与冻结身份不一致（换了会话、终端或名称）时报
 // identity_drift，不再展示冻结会话的旧读数。codex/agy 首条 prompt 后才上报 session，冻结值可能仍为空，
 // 此时按 fillSession 的单向补全规则采用观测值，不落盘。没有观测（pane 不在）时只能按冻结身份读。
-func (a *app) contextUsage(r *Role, obs agentObj) ctxReading {
+func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 	if r.Identity == nil {
 		return ctxReading{used: -1, why: "no_session"}
 	}
 	frozen, s := *r.Identity, r.Identity.Session
-	if got := obs.ident(); obs.PaneID != "" {
+	if got := identOf(obs); obs.PaneID != "" {
 		sameButSession := got.TerminalID == frozen.TerminalID && got.PaneID == frozen.PaneID && got.Kind == frozen.Kind
 		switch filled, fill := fillSession(frozen, got); {
 		case obs.Name != r.Name || !sameButSession:

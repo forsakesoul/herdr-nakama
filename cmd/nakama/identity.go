@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"os"
 	"regexp"
 	"strings"
@@ -23,15 +24,15 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 	if pane == "" {
 		pane = os.Getenv("HERDR_PANE_ID")
 	}
-	var r result
+	var p runtime.Pane
+	var ok bool
 	if pane != "" {
-		if r = a.herdr("pane", "get", pane); !r.ok() {
+		if p, ok = a.rt.Pane(pane); !ok {
 			return a.fail(L("无法读取锚点 pane（%s）。拒绝继续。"), pane)
 		}
-	} else if r = a.herdr("pane", "current", "--current"); !r.ok() {
+	} else if p, ok = a.rt.CurrentPane(); !ok {
 		return a.fail(L("无法确定锚点 pane（无注入上下文且 pane current 失败）。拒绝继续。"))
 	}
-	p := parsePane(r.stdout)
 	if p.PaneID == "" {
 		return a.fail(L("锚点 pane 不可用（响应缺少 pane_id）。拒绝继续。"))
 	}
@@ -47,11 +48,10 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 
 // 首次建组：记录 anchor 的 terminal/workspace，以及可得的完整 agent 身份；get 失败或缺字段 → 拒绝。
 func (a *app) captureAnchorIdentity(t *Team) error {
-	r := a.herdr("pane", "get", a.anchor.PaneID)
-	if !r.ok() {
+	p, ok := a.rt.Pane(a.anchor.PaneID)
+	if !ok {
 		return a.fail(L("无法读取 anchor pane %s 的 terminal_id；拒绝继续。"), a.anchor.PaneID)
 	}
-	p := parsePane(r.stdout)
 	if p.TerminalID == "" {
 		return a.fail(L("anchor pane %s 缺少 terminal_id；拒绝继续。"), a.anchor.PaneID)
 	}
@@ -59,8 +59,8 @@ func (a *app) captureAnchorIdentity(t *Team) error {
 	if p.WorkspaceID != "" {
 		t.Anchor.WorkspaceID = p.WorkspaceID
 	}
-	if o, ok := a.agentGet(a.anchor.PaneID); ok && o.ident().complete() {
-		id := o.ident()
+	if o, ok := a.rt.Agent(a.anchor.PaneID); ok && identOf(o).complete() {
+		id := identOf(o)
 		t.Anchor.Identity = &id
 	}
 	return a.save(t)
@@ -72,11 +72,10 @@ func (a *app) checkAnchorServer(t *Team) error {
 	if an.PaneID == "" {
 		return nil
 	}
-	r := a.herdr("pane", "get", an.PaneID)
-	if !r.ok() {
+	p, ok := a.rt.Pane(an.PaneID)
+	if !ok {
 		return a.fail(L("无法读取 anchor pane %s；拒绝继续。"), an.PaneID)
 	}
-	p := parsePane(r.stdout)
 	if p.TerminalID == "" {
 		return a.fail(L("anchor pane %s 缺少 terminal_id；拒绝继续。"), an.PaneID)
 	}
@@ -87,14 +86,14 @@ func (a *app) checkAnchorServer(t *Team) error {
 		return a.fail(L("anchor terminal_id 不一致（记录 %s，当前 %s）；请人工核对，不继续。"), an.TerminalID, p.TerminalID)
 	}
 	if an.Identity != nil {
-		o, ok := a.agentGet(an.PaneID)
+		o, ok := a.rt.Agent(an.PaneID)
 		if !ok {
 			return a.fail(L("anchor pane agent get 失败；拒绝继续。"))
 		}
-		if !o.ident().complete() {
+		if !identOf(o).complete() {
 			return a.fail(L("anchor 身份字段缺失；拒绝继续。"))
 		}
-		if !sameIdent(o.ident(), *an.Identity) {
+		if !sameIdent(identOf(o), *an.Identity) {
 			return a.fail(L("anchor 身份指纹不一致（terminal/session 变化）；拒绝继续。"))
 		}
 	}
@@ -116,13 +115,13 @@ func fillSession(frozen, observed Ident) (Ident, bool) {
 // 核验角色身份：观测字段齐备、pane 一致，且完整指纹等于 expected（nil 时只核 pane）。
 // firstFreeze 只影响报错措辞：此时 expected 是启动观测（launch_identity），而非已冻结 identity。
 // 返回非空错误信息表示失败，由调用方决定是否输出。
-func (a *app) verifyIdentity(t *Team, rn string, expected *Ident, firstFreeze bool) (agentObj, string) {
+func (a *app) verifyIdentity(t *Team, rn string, expected *Ident, firstFreeze bool) (runtime.Agent, string) {
 	r := t.role(rn)
 	obj, ok := a.observeAgent(r.Name)
 	if !ok {
 		return obj, fmt.Sprintf(L("角色 %s 无法观测（agent get 失败）：%s"), rn, r.Name)
 	}
-	id := obj.ident()
+	id := identOf(obj)
 	if !id.complete() {
 		return obj, fmt.Sprintf(L("角色 %s 身份字段缺失（terminal/pane/kind）：%s"), rn, r.Name)
 	}
@@ -174,7 +173,7 @@ func (a *app) verifyFirstFreeze(t *Team, rn string) string {
 	if !ok {
 		return fmt.Sprintf(L("角色 %s pane %s 无法观测；停止（UNKNOWN）。"), rn, pane)
 	}
-	id := obj.ident()
+	id := identOf(obj)
 	if !id.complete() {
 		return fmt.Sprintf(L("角色 %s pane %s 身份字段不完整；停止（UNKNOWN）。"), rn, pane)
 	}
@@ -204,7 +203,7 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 	eng, _ := parseEngine(r.Engine)
 	// 一次取证只有一个授权预算；每次观察（含首次）都经过 settle，冻结前的观测不是 blocked/unknown。
 	gate := &authGate{a: a, rn: rn, pane: string(r.Pane), deadline: time.Now().Add(startWait())}
-	var obj agentObj
+	var obj runtime.Agent
 	var ok bool
 	if eng.needsRename() {
 		obj, ok = a.observeLaunch(string(r.Pane))
@@ -218,18 +217,18 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 	// cc/ccenv/pi 的 session 由 SessionStart hook 在进程被识别后才上报，qoder 也在启动几秒后才上报，
 	// 而首次冻结严格比较 session：有界等它出现，避免记成空 session、init 时被判指纹漂移。始终没有则按空记录。
 	// codex/agy 要到首次 prompt 才有 session，不等。授权等待不计入这个轮询窗口，由 gate 的同一预算约束。
-	for tries := 1; !eng.sessionAfterPrompt() && ok && obj.ident().Session == "" && tries < pollTries(); tries++ {
+	for tries := 1; !eng.sessionAfterPrompt() && ok && identOf(obj).Session == "" && tries < pollTries(); tries++ {
 		sleepFor(a.poll)
-		if o, got := a.agentGet(string(r.Pane)); got {
+		if o, got := a.rt.Agent(string(r.Pane)); got {
 			obj = o
 		}
 		obj, ok = gate.settle(obj)
 	}
-	if !ok || !obj.ident().complete() {
+	if !ok || !identOf(obj).complete() {
 		a.errf(L("角色 %s 启动后无法取得完整身份（terminal|pane|kind|session）；不冻结，停止。"), rn)
 		return false
 	}
-	id := obj.ident()
+	id := identOf(obj)
 	// 重试取证（上次已保存、pending 未清）时不覆盖基准：观测变了就是换了实例。
 	if r.LaunchIdentity != nil && !sameIdent(id, *r.LaunchIdentity) {
 		a.errf(L("角色 %s 实例指纹与启动观测不一致（session/terminal 变化）；拒绝，停止（UNKNOWN）。"), rn)
@@ -253,8 +252,8 @@ type authGate struct {
 
 // settle 在观测为 blocked（授权对话框）或 unknown（启动中尚未分类）时，按同一 deadline 重新观察，
 // 直到离开这两种状态；返回的对象不是 blocked/unknown。不发送任何输入。
-func (g *authGate) settle(obj agentObj) (agentObj, bool) {
-	for obj.AgentStatus == "blocked" || obj.AgentStatus == "unknown" {
+func (g *authGate) settle(obj runtime.Agent) (runtime.Agent, bool) {
+	for obj.Status == "blocked" || obj.Status == "unknown" {
 		if !g.announced {
 			g.a.outf(L("%s 在 pane %s 等待授权或启动完成，请到该 pane 查看；Ctrl-C 取消。\n"), g.rn, g.pane)
 			g.announced = true
@@ -267,7 +266,7 @@ func (g *authGate) settle(obj agentObj) (agentObj, bool) {
 			return obj, false
 		}
 		sleepFor(g.a.poll)
-		o, ok := g.a.agentGet(g.pane)
+		o, ok := g.a.rt.Agent(g.pane)
 		if !ok {
 			g.a.errf(L("%s 在 pane %s 等待授权时无法读取状态；停止。"), g.rn, g.pane)
 			return obj, false

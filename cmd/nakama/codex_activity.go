@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/forsakesoul/herdr-nakama/internal/runtime"
 	"os"
 	"regexp"
 	"strings"
@@ -42,15 +43,15 @@ func codexPaneWorking(screen []byte) bool {
 }
 
 // Native activity can veto Herdr's idle observation even inside the input gate.
-func (a *app) nativeInputVeto(o agentObj, id Ident) string {
-	if id.Kind != "codex" || (o.AgentStatus != "idle" && o.AgentStatus != "done") {
+func (a *app) nativeInputVeto(o runtime.Agent, id Ident) string {
+	if id.Kind != "codex" || (o.Status != "idle" && o.Status != "done") {
 		return ""
 	}
-	pane := a.herdr("pane", "read", id.PaneID, "--source", "visible", "--format", "text")
-	if !pane.ok() {
+	screen, ok := a.rt.Screen(id.PaneID, false)
+	if !ok {
 		return "pane_unreadable"
 	}
-	if codexPaneWorking(pane.stdout) {
+	if codexPaneWorking([]byte(screen)) {
 		return "codex_active"
 	}
 	return codexTranscriptVeto(id.Session, time.Now())
