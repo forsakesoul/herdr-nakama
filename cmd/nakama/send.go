@@ -608,6 +608,12 @@ func (a *app) cmdSend(args []string) error {
 			return a.fail(L("恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。"), control)
 		}
 	}
+	// 恢复所指的暂停/阻塞事件若还没送达，Owner 此时发恢复会先于事件到达；必须在 allocMessage 之前拒绝，不留文件与台账行。
+	if ev := fields["resumes"]; ev != "" && fields["status"] == "" {
+		if row := lastRow(sub, ev); row != nil && (row.Delivery == "NOT_SENT" || row.Delivery == "UNKNOWN") {
+			return a.fail(L("暂停/阻塞事件 %s 尚未送达（delivery=%s）；请结束本轮，收到该通知后再发恢复。"), ev, row.Delivery)
+		}
+	}
 	if len(body) > 16384 {
 		a.warnf(L("正文 %d 字节超过 16KB：正文偏长，证据类内容改传路径，结论类内容按本角色输出格式压缩。"), len(body))
 	}

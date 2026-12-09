@@ -1134,3 +1134,54 @@ func TestSendRekeyWithoutWindowDeliversOnce(t *testing.T) {
 	eq(t, len(e.prompts(worker))-n, 1, "只提交一次")
 	eq(t, lastRow(filepath.Join(e.str("task_dir"), "op_k"), "op_k/O1-000").Target.Session, "sess-late", "台账记下补全后的 session")
 }
+
+func TestResumeControlRefusedWhileEventUndelivered(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", e.ctx, "--title", "test"}, flags...)
+	}
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req)...)
+	sub := filepath.Join(e.str("task_dir"), "op")
+	ledger := filepath.Join(sub, ledgerName)
+	setEvent := func(delivery string) {
+		t.Helper()
+		var out []byte
+		for _, m := range readLedger(sub) {
+			if m.Req == stop {
+				m.Delivery = delivery
+			}
+			line, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(append(out, line...), '\n')
+		}
+		writeFile(t, ledger, out)
+	}
+	state := func() (rows, files int) {
+		ents, _ := os.ReadDir(sub)
+		return len(readLedger(sub)), len(ents)
+	}
+	resumeArgs := send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+stop)
+	for _, d := range []string{"NOT_SENT", "UNKNOWN"} {
+		setEvent(d)
+		rows, files := state()
+		has(t, e.mustFail(resumeArgs...), "尚未送达（delivery="+d+"）", "事件 "+d+" 时拒绝恢复")
+		r2, f2 := state()
+		if r2 != rows || f2 != files {
+			t.Fatalf("%s：拒绝后台账行 %d→%d、文件 %d→%d 应不变", d, rows, r2, files, f2)
+		}
+	}
+	setEvent("SENT")
+	e.mustRun(resumeArgs...)
+	has(t, e.mustRun("status", "--team", id), "WAITING  "+req, "事件送达后恢复生效")
+	// 带 status 的消费回报不受新守卫影响。
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "resumes="+stop, "--set", "resume_req="+resume)...)
+	has(t, e.mustRun("status", "--team", id), "open=0", "W1 的 DONE 之后结清")
+}

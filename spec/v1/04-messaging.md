@@ -66,5 +66,5 @@
   - 最终行为为 `SYNC` 的其他行（如只登记、不投递的控制行）：生效位置是它的登记行（首行），但它不是成功尝试，不会成为之后 SENT 的起点；
   - 其他最终状态：不生效。
 
-  回报只有登记在原请求生效位置之后才计入，因此重试旧报告不能把它的效果提前；而在 in-flight 期间收件方已登记的回报照常计入。`status` 输出中的 `open` 计数包含 NOT_SENT/UNKNOWN 的消息与 WAITING/BLOCKED/PAUSED 的请求。回报的 `handoff` 须等于请求的 `handoff`；请求未带 `handoff` 时不按版本过滤。fixture：`conformance/v1/common/ledger_status.json`。
+  回报只有登记在原请求生效位置之后才计入，因此重试旧报告不能把它的效果提前；而在 in-flight 期间收件方已登记的回报照常计入。`status` 输出中的 `open` 计数包含 NOT_SENT/UNKNOWN 的消息与 WAITING/BLOCKED/PAUSED 的请求。回报的 `handoff` 须等于请求的 `handoff`；请求未带 `handoff` 时不按版本过滤。fixture：`conformance/v1/common/ledger_status.json`。发送带 `resumes` 的控制、或带 `resume_req` 的消费回报时，若所指的事件或控制最后一行不是 SENT（或同步答复），MUST 拒绝，且不留文件、不写台账。
 - **MSG-17** 编组 pending（prompt/team_update/rename）与业务 req 分属两套状态。
