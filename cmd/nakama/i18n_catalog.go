@@ -21,6 +21,7 @@ var catalog = map[string][2]string{
 	"当前实例没有可读取的初始化请求。":                                                  {"There is no pending initialization request for this instance.", "このインスタンスには読める初期化要求がありません。"},
 	"运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial":            {"Run this command, read the full output, and initialize according to its role instructions: %s rules --team %s --initial", "次のコマンドを実行し、出力の全文を読み、役割の指示に従って初期化してください：%s rules --team %s --initial"},
 	"回报须使用原请求的任务：请设置 --task %s。":                                        {"Use the original request's task for the reply: set --task %s.", "元のリクエストと同じタスクを指定してください：--task %s。"},
+	"发件人会话 ID 已漂移；消息已登记为 NOT_SENT（req=%s）；先运行 %s rebind --team %s --preflight 核对，重绑后在本 pane 运行 %s send --team %s --resend %s": {"sender session ID has drifted; the message is registered as NOT_SENT (req=%s); run %s rebind --team %s --preflight to check, then after rebind run %s send --team %s --resend %s in this pane", "送信者のセッション ID が変わりました。メッセージは NOT_SENT として登録しました（req=%s）。まず %s rebind --team %s --preflight で確認し、再バインド後にこの pane で %s send --team %s --resend %s を実行してください"},
 
 	"规则文件不是普通文件：%s": {"Rule file is not a regular file: %s", "ルールファイルが通常のファイルではありません: %s"},
 	"共享协议有变化：已有规则快照的编组会继续使用原规则。旧组若提示漂移，请按提示运行 restore-rules。\n":    {"The shared protocol changed. Teams with snapshots keep their rules. For a legacy team reporting drift, follow its restore-rules instructions.\n", "共有プロトコルが変わりました。スナップショットのあるチームは元のルールを使います。旧チームで差異が報告された場合は restore-rules の案内に従ってください。\n"},

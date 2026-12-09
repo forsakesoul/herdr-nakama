@@ -696,13 +696,22 @@ func TestRebindSessionDriftSameTerminalConfirmed(t *testing.T) {
 
 	e.rowSet(name, pane, term, kind, "sess-other")
 	out = e.mustFail(send("W1")...)
-	has(t, out, "发件人 O1 会话绑定失配", "发件人会话漂移应明确指出本端")
+	has(t, out, "发件人会话 ID 已漂移；消息已登记为 NOT_SENT（req=op_drift/O1-000）", "仅会话漂移的发件人：消息登记为 NOT_SENT")
 	has(t, out, preflight, "发件人错误给出只读预检入口")
-	hasNot(t, out, "delivery=", "发件人未通过核验时未分配请求")
-	if _, err := os.Stat(filepath.Join(e.str("task_dir"), "op_drift")); !os.IsNotExist(err) {
-		t.Fatalf("发件人核验失败应在创建任务目录之前返回：%v", err)
+	has(t, out, "send --team "+id+" --resend 'op_drift/O1-000'", "重绑后在本 pane 补投")
+	rows := readLedger(filepath.Join(e.str("task_dir"), "op_drift"))
+	if len(rows) != 1 || rows[0].Delivery != "NOT_SENT" || rows[0].Note != "sender_identity_drift" || rows[0].Sender == nil || rows[0].Sender.Session != "sess-other" {
+		t.Fatalf("台账应只有一行 NOT_SENT/sender_identity_drift 且 sender 记录观测身份：%+v", rows)
+	}
+	if _, err := os.Stat(rows[0].File); err != nil {
+		t.Fatalf("消息正文应已落盘：%v", err)
 	}
 	has(t, e.mustFail("rules", "--team", id), preflight, "重读规则时同样给出恢复入口")
+	// 重绑之前补投一律拒绝：显式 --resend、--wait-idle，以及不落账的 --no-deliver。
+	e.mustFail("send", "--team", id, "--resend", "op_drift/O1-000")
+	e.mustFail("send", "--team", id, "--resend", "op_drift/O1-000", "--wait-idle", "1s")
+	e.mustFail(append(send("W1"), "--no-deliver")...)
+	eq(t, len(readLedger(filepath.Join(e.str("task_dir"), "op_drift"))), 1, "上述拒绝不写台账")
 
 	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
 	out = e.mustFail(send("O1")...)
@@ -733,7 +742,8 @@ func TestRebindSessionDriftSameTerminalConfirmed(t *testing.T) {
 	has(t, e.mustRun("status", "--team", id), "binding=bound", "提交后绑定有效")
 	prompts = e.count("agent", "prompt")
 	st := e.mustRun("status", "--team", id)
-	has(t, st, "task op_drift: messages=1 open=1", "未送达请求计入 open，补投提示不计入")
+	has(t, st, "task op_drift: messages=2 open=2", "未送达请求计入 open，补投提示不计入")
+	has(t, st, "NOT_SENT op_drift/O1-000 O1→W1", "列出漂移发件人登记的请求")
 	has(t, st, "NOT_SENT op_drift/W1-000 W1→O1", "列出未送达请求")
 	has(t, st, "先确认原 send 已结束并重跑 status；仍为 NOT_SENT 时在 W1 的 pane 中运行", "NOT_SENT 先确认在途结束再补投")
 	has(t, st, "--resend 'op_drift/W1-000'", "提示带引号的补投命令")
@@ -742,6 +752,7 @@ func TestRebindSessionDriftSameTerminalConfirmed(t *testing.T) {
 	eq(t, e.count("agent", "prompt"), prompts, "冻结旧身份的后台补投不驱动新会话")
 	has(t, e.mustRun("send", "--team", id, "--resend", "op_drift/W1-000"), "delivery=SENT to=O1", "确认后可按原请求补投")
 	t.Setenv("HERDR_PANE_ID", pane)
+	has(t, e.mustRun("send", "--team", id, "--resend", "op_drift/O1-000"), "delivery=SENT to=W1", "重绑确认新会话后，漂移期间登记的消息可补投")
 	has(t, e.mustRun(send("W1")...), "delivery=SENT to=W1", "确认后 Owner 可重新发件")
 }
 
@@ -889,4 +900,62 @@ func TestStatusWaitingHintsRecipientBindingMismatch(t *testing.T) {
 	has(t, st, "task op_x: messages=1 open=1", "提示不改变 open 计数")
 	has(t, st, "WAITING  op_x/O1-000 O1→W1 派单\n      收件人 W1 绑定失配（binding=candidate）：其回报会被发送端拒绝", "提示挂在 WAITING 行下面")
 	has(t, st, "rebind --team "+id+" --preflight 核对", "提示给出预检命令")
+}
+
+// 发件人仅会话漂移：回报仍登记为 NOT_SENT（O1 侧可见，原请求保持 WAITING）；重绑确认新会话后补投才结清。
+func TestSenderSessionDriftRegistersReport(t *testing.T) {
+	e := newEnv(t)
+	t.Setenv("NAKAMA_FAKE_RENAME_INPLACE", "1")
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	name, pane := e.str("roles", "A1", "name"), e.str("roles", "A1", "pane")
+	term, kind := e.str("roles", "A1", "identity", "terminal_id"), e.str("roles", "A1", "identity", "kind")
+	e.rowSet(name, pane, term, kind, "sess-a1")
+	for _, rn := range []string{"O1", "W1"} {
+		e.rowSet(e.str("roles", rn, "name"), e.str("roles", rn, "pane"), e.str("roles", rn, "identity", "terminal_id"), e.str("roles", rn, "identity", "kind"), "sess-"+rn)
+	}
+	e.mustRun("init", "--team", id)
+	body := filepath.Join(e.root, "draft.md")
+	writeFile(t, body, []byte("审查结论\n"))
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "O1", "pane"))
+	e.mustRun("send", "--team", id, "--task", "op_x", "--to", "A1", "--title", "审查", "--file", body, "--reply", "async")
+
+	t.Setenv("HERDR_PANE_ID", pane)
+	report := []string{"send", "--team", id, "--task", "op_x", "--to", "O1", "--title", "完成", "--file", body, "--status", "DONE", "--responds-to", "op_x/O1-000"}
+	e.rowSet(name, pane, term, kind, "sess-a1-new")
+	prompts := e.count("agent", "prompt")
+	out := e.mustFail(report...)
+	has(t, out, "消息已登记为 NOT_SENT（req=op_x/A1-000）", "A1 会话漂移：回报登记为 NOT_SENT")
+	eq(t, e.count("agent", "prompt"), prompts, "不投递")
+	rows := readLedger(filepath.Join(e.str("task_dir"), "op_x"))
+	last := rows[len(rows)-1]
+	if last.Req != "op_x/A1-000" || last.Delivery != "NOT_SENT" || last.Note != "sender_identity_drift" || last.Sender == nil || last.Sender.Session != "sess-a1-new" {
+		t.Fatalf("台账末行不符：%+v", last)
+	}
+	if _, err := os.Stat(last.File); err != nil {
+		t.Fatalf("消息文件应存在：%v", err)
+	}
+	st := e.mustRun("status", "--team", id)
+	has(t, st, "NOT_SENT op_x/A1-000 A1→O1", "O1 侧列出这条 NOT_SENT")
+	has(t, st, "WAITING  op_x/O1-000", "原请求仍为 WAITING")
+	e.mustFail("send", "--team", id, "--resend", "op_x/A1-000")
+	e.mustFail("send", "--team", id, "--resend", "op_x/A1-000", "--wait-idle", "1s")
+
+	// 反例：任务名（name）或 terminal 变化不是纯会话漂移，照旧拒绝且不留文件、不写台账。
+	before := len(readLedger(filepath.Join(e.str("task_dir"), "op_x")))
+	for _, row := range [][4]string{{name, pane, "term_other", "sess-a1-new"}, {name + "_x", pane, term, "sess-a1-new"}} {
+		e.rowDel(name)
+		e.rowDel(row[0])
+		e.rowSet(row[0], row[1], row[2], kind, row[3])
+		has(t, e.mustFail(report...), "发件人身份核验失败", "非纯会话漂移照旧拒绝")
+		eq(t, len(readLedger(filepath.Join(e.str("task_dir"), "op_x"))), before, "拒绝不写台账")
+	}
+	e.rowDel(name + "_x")
+	e.rowSet(name, pane, term, kind, "sess-a1-new")
+
+	e.mustRun("rebind", "--team", id, "--confirm-session", "A1=sess-a1-new")
+	has(t, e.mustRun("send", "--team", id, "--resend", "op_x/A1-000"), "delivery=SENT to=O1", "重绑确认后补投")
+	has(t, e.mustRun("status", "--team", id), "open=0", "补投后 O1-x 变为 REPLIED")
 }
