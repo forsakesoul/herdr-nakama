@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 | [日本語](README.ja.md)
 
-在 [Herdr](https://herdr.dev) 里把多个编码 agent 组成一支分工明确的小队：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 是 Herdr 原生插件，负责建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。
+在 [Herdr](https://herdr.dev) 里把多个编码 agent 组成一支分工明确的小队：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 是 Herdr 原生插件，负责建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。它也可以原生运行在 [Orca](https://orca.dev) 中（预览，仅支持 Codex 与 Claude Code 成员），见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
 
 https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
 
@@ -110,6 +110,22 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 也可以在编组任一 pane 按 `prefix+u` 选 `b`：它显示同样的预检结果，确认后按观测到的值重绑。
 
+## 在 Orca 中运行（预览）
+
+Nakama 也可以在 Orca 终端里建组并运行。首版只支持 Codex 与 Claude Code 成员。
+
+https://github.com/user-attachments/assets/f6404f73-84cd-421e-a3b9-58ffbfe51fd3
+
+Orca 接入演示 · 55 秒，普通话旁白，中文字幕
+
+- **获取 `nakama`。** Orca 没有 Herdr 的插件和快捷键，需要通过命令行使用。获取方式与[安装](#安装)一致：用[发布包](#不装-go用发布包)，或 `go build ./cmd/nakama`。
+- **建组与初始化。** 在项目目录下打开的 Orca 终端里，用实际可用的引擎运行 `nakama up --owner <cc/模型> --worker <codex/模型:effort>`，等 agent 在 Orca 中出现后，再运行 `nakama init --team <id>`。Codex 必须显式写出模型，因为 Orca 默认的 Codex 模型在部分账号上不可用。
+- **首版限制。** 只支持 `codex` 与 `cc`/`ccenv`（Claude Code）；不做自动压缩（`status` 显示 `auto_compact=disabled(orca_unsupported)`）；不支持 `rebind`，Orca 重启后需要 `nakama down` 再重新建组；中断成员需要手动操作。
+- **数据位置。** 编组状态放在状态目录下的 `runtimes/orca/`，任务记录放在项目里的 `.nakama-orca/<team id>/`，两者都与 Herdr 编组隔离，同名的 Herdr 编组和 Orca 编组不会互相覆盖。
+- **同时使用 Herdr 与 Orca。** 在 Orca 终端里又启动了 Herdr，或 Herdr 与 Orca 各有一个同名编组时，用 `NAKAMA_RUNTIME=herdr` 或 `NAKAMA_RUNTIME=orca` 指定宿主。
+
+细节与拒绝条件见参考文档的[在 Orca 上运行（首版）](docs/reference.zh-CN.md#在-orca-上运行首版)。
+
 ## 任务记录
 
 每个编组在项目目录下有一个 `.nakama/<编组ID>/` 目录，保存交接包、回报和审查结论，默认不进入 Git。任务完成后不会自动删除：你说可以删，Owner 才清理；也可以用管理菜单的 `c` 或 `nakama clean` 自己清理。 成员之间通过 `nakama send` 互发消息：它为每条消息编号、把正文存到这里，并在台账里记录是否送达；`nakama status` 会列出还没等到答复的请求和没送达的消息。
@@ -164,6 +180,7 @@ nakama update [--check] [--yes]
 ## 致谢
 
 - [Herdr](https://herdr.dev)（[herdrdev/herdr](https://github.com/herdrdev/herdr)，Apache-2.0）：Nakama 所运行的编码 agent 终端复用器，所有 pane、agent 与改名操作都经由它的 CLI 完成。
+- [Orca](https://orca.dev)（[stablyai/orca](https://github.com/stablyai/orca)，MIT）：Nakama 也可运行其上的 agent 终端工作区（预览），成员通过它的 CLI 驱动。
 - [motion-use](https://github.com/leeguooooo/motion-use)（MIT）：用于编排和渲染使用演示视频，包括字幕、画面文字和旁白的检查。
 - [Azure AI 语音](https://azure.microsoft.com/products/ai-services/ai-speech)：视频旁白的神经网络语音合成。
 
