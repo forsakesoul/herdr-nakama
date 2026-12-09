@@ -210,13 +210,10 @@ func keyInstance(key string) int {
 
 func (t *Team) role(key string) *Role { return t.Roles[key] }
 
-// memberStable：已初始化、冻结了身份且未 stale。init 的 ready 判定、rebind 与 add/swap/drop 的门槛共用。
-func memberStable(r *Role) bool { return r.Inited && r.Identity != nil && !r.Stale }
-
-// membersStable：所有（未停用）成员都 memberStable。
+// membersStable：所有（未停用）成员都 deliverable。init 的 ready 判定与 add/swap 的门槛共用。
 func (t *Team) membersStable() bool {
 	for _, rn := range t.members() {
-		if !memberStable(t.role(rn)) {
+		if !t.role(rn).deliverable() {
 			return false
 		}
 	}

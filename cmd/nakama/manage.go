@@ -549,7 +549,8 @@ func taskDirState(t *Team) string {
 	if t.TaskDir == "" || taskDirUsable(t) {
 		return ""
 	}
-	if t.TaskDir == taskDirFor(t) {
+	// cwd 不在时 MkdirAll 会重建整条项目路径，不算可恢复的 missing。
+	if t.TaskDir == taskDirFor(t) && realDir(t.CWD) {
 		parent := filepath.Dir(t.TaskDir)
 		if _, err := os.Lstat(parent); errors.Is(err, os.ErrNotExist) {
 			return "missing"

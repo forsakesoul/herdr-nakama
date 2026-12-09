@@ -460,3 +460,26 @@ func TestTaskDirLostRecovery(t *testing.T) {
 	}
 	eq(t, e.str("task_dir"), dir, "不改 TaskDir")
 }
+
+func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {
+	var buf syncBuf
+	a := &app{stdout: &buf, stderr: &buf}
+	tm := &Team{TeamID: "x", Roles: map[string]*Role{"O1": {TeamUpdate: true}}, Pending: &Pending{Delivery: "UNKNOWN"}}
+	a.teamUpdateHint(tm)
+	has(t, buf.String(), "resolve --team x", "UNKNOWN 指向 resolve")
+	hasNot(t, buf.String(), "重跑 init", "不让重跑 init")
+	var buf2 syncBuf
+	a = &app{stdout: &buf2, stderr: &buf2}
+	tm.Pending = nil
+	a.teamUpdateHint(tm)
+	has(t, buf2.String(), "重跑 init", "普通待投才提示重跑")
+}
+
+func TestTaskDirMissingNeedsCWD(t *testing.T) {
+	cwd := t.TempDir()
+	tm := &Team{TeamID: "x", CWD: cwd}
+	tm.TaskDir = taskDirFor(tm)
+	eq(t, taskDirState(tm), "missing", "cwd 在、目录缺失")
+	os.RemoveAll(cwd)
+	eq(t, taskDirState(tm), "not_dir", "cwd 已不在：不重建")
+}

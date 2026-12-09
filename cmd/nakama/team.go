@@ -811,6 +811,7 @@ func (a *app) cmdInit(args []string) error {
 	a.rt.Refresh()
 
 	overall := true
+	membersOK := true // 角色循环里的失败（stale、candidate、身份不一致）阻止 READY；任务目录与 TEAM_UPDATE 只影响退出码
 	switch taskDirState(t) {
 	case "missing":
 		// 目录丢了就没有台账可核对：重建空目录并出声，不假装旧 req 还在。
@@ -828,7 +829,7 @@ func (a *app) cmdInit(args []string) error {
 			// 已 inited 角色跳过投递前先做只读身份复核；不一致标 stale，不重发。
 			// stale 只在此置位、从不自动清除：身份碰巧再次匹配也不能证明中间没被替换过。
 			if r.Stale {
-				overall = false
+				overall, membersOK = false, false
 				a.errf(L("%s 已标记 stale；不重发，请人工核对（重新 up 新组）。"), rn)
 				continue
 			}
@@ -841,11 +842,11 @@ func (a *app) cmdInit(args []string) error {
 			if msg != "" {
 				// 重启后的候选只提示、不标 stale：stale 会阻断 rebind，且 stale 从不自动清除。
 				if label, _ := a.rebindRoleBinding(r); label == "candidate" {
-					overall = false
+					overall, membersOK = false, false
 					a.errf(L("%s 的 pane 与 kind 仍匹配，但 terminal、任务名或 session 已变化（可能是 Herdr 重启或 Agent 换会话后）；候选（不保证可重绑）：可能需要显式 rebind --team %s，请先 --preflight 核对。未写入状态，不重发。"), rn, id)
 					continue
 				}
-				overall = false
+				overall, membersOK = false, false
 				r.Stale = true
 				a.errf(L("%s 已初始化但身份复核不一致（stale）；不重发，请人工核对。"), rn)
 			}
@@ -865,20 +866,21 @@ func (a *app) cmdInit(args []string) error {
 	}
 
 	// 新角色就绪后才通知其余角色；未能投递的保留标记，下次 init 再投。
-	if !a.deliverTeamUpdates(t) {
+	updatesOK := a.deliverTeamUpdates(t)
+	if !updatesOK {
 		overall = false
 	}
 
 	// TEAM_UPDATE 通知待投不影响 phase：成员均稳定即 initialized，待投项由标记保留、下次 init 再投。
-	ready := t.membersStable()
+	ready := membersOK && t.membersStable()
 	if ready {
 		t.Phase = "initialized"
 		if err := a.save(t); err != nil {
 			return err
 		}
 		a.outf("%s", L("\nREADY: 编组初始化完成。点击 Owner pane 开始任务。\n"))
-		if !overall {
-			a.outf("%s", L("仍有 [TEAM_UPDATE] 待投递，等其空闲后重跑 init。\n"))
+		if !updatesOK && !a.interrupted() {
+			a.teamUpdateHint(t)
 		}
 	} else {
 		a.outf("%s", L("\nPARTIAL: 仍有角色未确认初始化或身份不一致；见上方提示或 nakama status。\n"))
@@ -887,6 +889,20 @@ func (a *app) cmdInit(args []string) error {
 		return errExit
 	}
 	return nil
+}
+
+// teamUpdateHint：UNKNOWN 不能靠重跑 init 解决，须人工核对后 resolve；否则只是对端忙，等空闲重跑。
+func (a *app) teamUpdateHint(t *Team) {
+	if t.Pending != nil {
+		a.outf(L("[TEAM_UPDATE] 投递结果未确认（UNKNOWN）：先 herdr agent get/read 人工核对，再运行 nakama resolve --team %s --delivered|--not-delivered。\n"), t.TeamID)
+		return
+	}
+	for _, rn := range t.members() {
+		if t.role(rn).TeamUpdate {
+			a.outf("%s", L("仍有 [TEAM_UPDATE] 待投递，等其空闲后重跑 init。\n"))
+			return
+		}
+	}
 }
 
 // --team 优先；否则按锚点或角色 pane 定位，多个命中须用 --team 消歧，避免误选。
@@ -1192,7 +1208,11 @@ func (a *app) statusTeam(t *Team) {
 	}
 	if st := taskDirState(t); st != "" {
 		a.outf("  task_dir=%s %s\n", t.TaskDir, st)
-		a.warnf(L("任务目录 %s 已丢失或不可用（%s）：台账与消息正文无法恢复，send 不可用；运行 `%s init --team %s` 重建空目录后用新的 task_id 继续。任何活跃编组的任务目录都不要直接 rm，只经 clean 命令。"), t.TaskDir, st, a.cliPrefix(), t.TeamID)
+		if st == "missing" {
+			a.warnf(L("任务目录 %s 已丢失：台账与消息正文无法恢复，send 不可用；运行 `%s init --team %s` 重建空目录后用新的 task_id 继续。任何活跃编组的任务目录都不要直接 rm，只经 clean 命令。"), t.TaskDir, a.cliPrefix(), t.TeamID)
+		} else {
+			a.warnf(L("任务目录 %s 存在但不是真实目录（或其项目目录已不在），send 不可用；请人工核对。任何活跃编组的任务目录都不要直接 rm，只经 clean 命令。"), t.TaskDir)
+		}
 	} else if t.TaskDir != "" {
 		tasks := a.listTasks(t)
 		var files int
