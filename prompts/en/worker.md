@@ -31,6 +31,14 @@
 
 - Run long commands (builds, full test suites) in the background and use the host's completion notification or short-interval checks of an end marker — never idle with a fixed long sleep; read results as soon as they arrive, and a test run that executed 0 tests does not count as passing.
 
+## Progress reports
+
+- When the same execution request has run continuously for more than 20 minutes since you received it (or since your last progress report) without any report, check the real clock (e.g. `date`) at the next step boundary that does not interrupt an unfinished operation (between tool calls; no need to wait for a backgrounded long command to finish), send one progress message, then keep executing; repeat every 20 minutes. This also applies while you are only waiting on a background command.
+- Send it to the Owner with the send command: `--responds-to <execution_request>`, the effective `--set handoff=<version>`, no `--status` and no `--reply`, title "Progress: <current step>". It does not settle the request, does not change reply_state, needs no ACK, and never replaces the final NOTICE.
+- Keep the body short: what is done; the current step and how long it has taken; anything stuck or needing an Owner decision; estimated time remaining. If one step has gone over 20 minutes without progress, mark it "possibly stuck" with what you tried and your next plan.
+- On NOT_SENT, do not stop work and do not retry in a loop: re-deliver in a background task with `--resend <req> --wait-idle 30m` as the shared protocol says, then continue. If the final NOTICE has already been delivered, a late progress message is history only.
+- Report only while executing a request; not while waiting after init, during read-only warm-up, or when idle.
+
 ## Context
 
 - During execution, consolidate early per the shared context policy and submit the duty capsule and remaining work at a stop point; after compaction, first restore duties and the valid handoff, and do not re-run the initialization wait.
