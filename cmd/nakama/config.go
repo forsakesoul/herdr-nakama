@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // 配置：CLI > default_profile > 报错。不内置任何个人 provider/路径/凭据；projects 只引用上下文文件路径。
@@ -58,7 +59,32 @@ func (c *config) ccEnvFiles() map[string]any {
 
 // default_profile.compact_pct：按角色覆盖整理比例（1–90 的整数，占有效窗口的百分比），未写的角色用缺省值；
 // fallback 须高于 owner、advisor，否则原生兜底会抢在 long-task 之前压缩。
+// compact_pct_by_engine 再按引擎串前缀覆盖（owner/worker/advisor/fallback）。这里同时校验两者，up 据此拒绝不合法配置。
 func (c *config) compactPct() (map[string]int, error) {
+	base, err := c.compactBase()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := c.compactEntries()
+	if err != nil {
+		return nil, err
+	}
+	for prefix := range entries {
+		if _, err := c.compactPctFor(prefix); err != nil {
+			return nil, err
+		}
+	}
+	return base, nil
+}
+
+func checkCompactFallback(m map[string]int, where string) error {
+	if m["fallback"] <= max(m["owner"], m["advisor"]) {
+		return fmt.Errorf(L("%s 的有效 fallback 须大于 owner 和 advisor"), where)
+	}
+	return nil
+}
+
+func (c *config) compactBase() (map[string]int, error) {
 	m := map[string]int{}
 	for k, v := range defaultCompactPct {
 		m[k] = v
@@ -78,10 +104,85 @@ func (c *config) compactPct() (map[string]int, error) {
 		}
 		m[k] = int(n)
 	}
-	if m["fallback"] <= max(m["owner"], m["advisor"]) {
-		return nil, errors.New(L("default_profile.compact_pct.fallback 须大于 owner 和 advisor"))
+	return m, checkCompactFallback(m, "default_profile.compact_pct")
+}
+
+// compact_pct_by_engine：引擎串前缀 → {owner|worker|advisor|fallback: 1–90}。
+func (c *config) compactEntries() (map[string]map[string]int, error) {
+	raw, ok := asMap(c.root["default_profile"])["compact_pct_by_engine"]
+	if !ok {
+		return nil, nil
 	}
-	return m, nil
+	obj, isMap := raw.(map[string]any)
+	if !isMap {
+		return nil, errors.New(L("default_profile.compact_pct_by_engine 须为对象，如 {\"cc/haiku\": {\"worker\": 30}}"))
+	}
+	out := map[string]map[string]int{}
+	for prefix, v := range obj {
+		entry, isMap := v.(map[string]any)
+		if prefix == "" || !isMap {
+			return nil, fmt.Errorf(L("default_profile.compact_pct_by_engine[%q] 不合法：键须为非空的引擎串前缀，值须为对象"), prefix)
+		}
+		out[prefix] = map[string]int{}
+		for k, x := range entry {
+			n, isNum := x.(float64)
+			if k != "owner" && k != "worker" && k != "advisor" && k != "fallback" || !isNum || n != float64(int(n)) || n < 1 || n > 90 {
+				return nil, fmt.Errorf(L("default_profile.compact_pct_by_engine[%q].%s 不合法：键只能是 owner、worker、advisor、fallback，值为 1–90 的整数"), prefix, k)
+			}
+			out[prefix][k] = int(n)
+		}
+	}
+	return out, nil
+}
+
+// 某个引擎串适用的比例：取 compact_pct_by_engine 中最长的匹配前缀，其角色键覆盖 compact_pct；
+// Codex Worker 的 worker 对应合并结果里的 worker_codex。
+func (c *config) compactPctFor(engineRaw string) (map[string]int, error) {
+	m, err := c.compactBase()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := c.compactEntries()
+	if err != nil {
+		return nil, err
+	}
+	best := ""
+	for prefix := range entries {
+		if strings.HasPrefix(engineRaw, prefix) && len(prefix) > len(best) {
+			best = prefix
+		}
+	}
+	if best == "" {
+		return m, nil
+	}
+	for k, v := range entries[best] {
+		if k == "worker" {
+			k = thresholdKey(k, engineRaw)
+		}
+		m[k] = v
+	}
+	return m, checkCompactFallback(m, fmt.Sprintf("default_profile.compact_pct_by_engine[%q]", best))
+}
+
+// default_profile.model_windows：模型名前缀 → 窗口 token 数（正整数），优先于内置表。
+func (c *config) modelWindows() (map[string]int, error) {
+	raw, ok := asMap(c.root["default_profile"])["model_windows"]
+	if !ok {
+		return nil, nil
+	}
+	obj, isMap := raw.(map[string]any)
+	if !isMap {
+		return nil, errors.New(L("default_profile.model_windows 须为对象，如 {\"gpt-6-luna\": 258400}"))
+	}
+	out := map[string]int{}
+	for prefix, v := range obj {
+		n, isNum := v.(float64)
+		if prefix == "" || !isNum || n != float64(int(n)) || n < 1 {
+			return nil, fmt.Errorf(L("default_profile.model_windows[%q] 不合法：键须为非空的模型名前缀，值须为正整数"), prefix)
+		}
+		out[prefix] = int(n)
+	}
+	return out, nil
 }
 
 // 建组 / 加人 / 换人后是否接着初始化；缺省关闭，留给用户先核对各 pane 的模型与权限。

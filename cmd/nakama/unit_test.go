@@ -254,9 +254,9 @@ func TestStartArgs(t *testing.T) {
 
 // Worker 启动时注入自身的原生自动压缩阈值；Owner/Advisor 注入更高的兜底比例（平时由协议经 long-task 在安全停点整理）。
 func TestLaunchCompactThreshold(t *testing.T) {
-	eq(t, launchCompactPct("worker"), 40, "Worker 40%")
-	eq(t, launchCompactPct("owner"), 50, "Owner 注入兜底 50%")
-	eq(t, launchCompactPct("advisor"), 50, "Advisor 注入兜底 50%")
+	eq(t, launchCompactPct("worker", ""), 40, "Worker 40%")
+	eq(t, launchCompactPct("owner", ""), 50, "Owner 注入兜底 50%")
+	eq(t, launchCompactPct("advisor", ""), 50, "Advisor 注入兜底 50%")
 	for g, want := range map[string]int{"cc": 50, "ccenv/m": 50, "agy/m": 50, "codex/gpt-6.2-sol:high": 50, "codex/gpt-9-unknown:high": 0, "pi/m:low": 0, "qoder/m": 0} {
 		e, _ := parseEngine(g)
 		eq(t, e.injectedPct(50), want, g+" 实际注入的比例")

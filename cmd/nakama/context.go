@@ -25,9 +25,10 @@ var defaultCompactPct = map[string]int{"worker": 40, "worker_codex": 60, "owner"
 
 // 取配置中的比例：每次读取，改配置立即作用于 status 的 OVER 判定，不必重新建组；Worker 的原生阈值在启动时注入。
 // 配置不可读或不合法时回落缺省值（up 会先校验并拒绝不合法的配置）。
-func compactThreshold(kind string) int {
+// engineRaw 为角色的完整引擎串，用于匹配 compact_pct_by_engine；空串只按 compact_pct。
+func compactThreshold(kind, engineRaw string) int {
 	if cfg, err := loadConfig(); err == nil {
-		if m, err := cfg.compactPct(); err == nil {
+		if m, err := cfg.compactPctFor(engineRaw); err == nil {
 			return m[kind]
 		}
 	}
@@ -47,7 +48,7 @@ func roleThreshold(r *Role, kind string) int {
 	if kind == "worker" && r.NativeCompactPct > 0 {
 		return r.NativeCompactPct
 	}
-	return compactThreshold(thresholdKey(kind, r.Engine))
+	return compactThreshold(thresholdKey(kind, r.Engine), r.Engine)
 }
 
 type ctxReading struct {
@@ -166,7 +167,7 @@ func sessionTranscript(kind, s string) (string, func([]byte) ctxReading, string)
 	return files[0], parse, ""
 }
 
-// 引擎写法后缀（如 [1M]）优先，其次按记录中的实际模型查表；都没有则 0（窗口未知）。
+// 引擎写法后缀（如 [1M]）优先，其次 default_profile.model_windows 的最长前缀，再按记录中的实际模型查内置表；都没有则 0（窗口未知）。
 func engineWindow(eng, model string) int {
 	if g, ok := parseEngine(eng); ok {
 		if m := engineWindowRe.FindStringSubmatch(g.model); m != nil {
@@ -175,6 +176,19 @@ func engineWindow(eng, model string) int {
 				return n * 1_000_000
 			}
 			return n * 1_000
+		}
+	}
+	if cfg, err := loadConfig(); err == nil {
+		if ws, err := cfg.modelWindows(); err == nil {
+			best, n := "", 0
+			for p, w := range ws {
+				if strings.HasPrefix(model, p) && len(p) > len(best) {
+					best, n = p, w
+				}
+			}
+			if best != "" {
+				return n
+			}
 		}
 	}
 	for _, w := range ctxWindowByModel {
@@ -402,7 +416,7 @@ func (c ctxReading) format(over bool) string {
 }
 
 func (c ctxReading) over(kind string) bool {
-	return c.overAt(compactThreshold(kind))
+	return c.overAt(compactThreshold(kind, ""))
 }
 
 func (c ctxReading) overAt(p int) bool {
