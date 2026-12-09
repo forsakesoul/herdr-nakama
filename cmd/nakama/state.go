@@ -210,6 +210,25 @@ func keyInstance(key string) int {
 
 func (t *Team) role(key string) *Role { return t.Roles[key] }
 
+// memberStable：已初始化、冻结了身份且未 stale。init 的 ready 判定、rebind 与 add/swap/drop 的门槛共用。
+func memberStable(r *Role) bool { return r.Inited && r.Identity != nil && !r.Stale }
+
+// membersStable：所有（未停用）成员都 memberStable。
+func (t *Team) membersStable() bool {
+	for _, rn := range t.members() {
+		if !memberStable(t.role(rn)) {
+			return false
+		}
+	}
+	return true
+}
+
+// changeAllowed：add/swap 的 phase 门槛。initialized，或 launched 且成员全部稳定
+// （init 因 TEAM_UPDATE 待投返回非零时 phase 仍为 initialized；旧版本遗留的 launched 稳定组也放行）。
+func (t *Team) changeAllowed() bool {
+	return t.Phase == "initialized" || (t.Phase == "launched" && t.membersStable())
+}
+
 // deliverable 是投递前对成员的共同前置条件：已初始化、未 stale、身份已记录。投递与补投提示共用，避免条件分叉。
 func (r *Role) deliverable() bool { return r.Inited && !r.Stale && r.Identity != nil }
 

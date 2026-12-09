@@ -8,7 +8,7 @@
 - team-change: a [TEAM_UPDATE] arrives, or roles are added, removed or replaced
 - replay: the recipient of a WAITING request is idle/done but there is still no report, or a RESULT_REPLAY arrives with no saved complete result
 - cancel: the user asks to cancel, a CANCEL_REQUEST arrives, a resume finds an open cancellation intent, or a late report arrives for a request whose cancellation was raised
-- user-compact: the user asks to compact the current session
+- user-compact: the user asks to compact the current session (read this section with --section user-compact before acting)
 - worker-recovery: native compaction during a Worker execution request
 <!-- role:owner -->
 - reconcile: a resume instruction has delivery unknown, or a PAUSED/BLOCKED request gets a consumption report
@@ -292,6 +292,7 @@ applies to every team and every role; the team only decides recipients and the r
 - when the user explicitly asks the current role session to compact, if the [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill (a user-defined compaction Skill, not bundled with the plugin) is installed, follow its automatic compaction branch to save this role's duties, current task and recovery state at a safe stop point, arrange a single native compaction of this session and resume after verifying it completed.
 - This branch does not need the Owner to operate it and only controls the caller's own pane/session; it does not switch models automatically, re-initialize, reset request numbers, turn standby or blocked into execution, or widen write and communication authorization.
 - Existing PAUSED/BLOCKED requests still continue only under valid Owner resume control; the recovery package is not a new ruling or authorization.
+- Never just write a progress file and let the user run /compact directly; without long-task installed, still save the recovery information including the duty capsule first, and re-read the rules right after compaction.
 - Without an explicit compaction request, continue to follow the thresholds and authorization rules of the context policy (the Owner and Advisor without automatic compaction authorization only report "threshold reached, not compacted" and the /compact entry point); without support, keep the recovery package and report the manual native compaction entry point, without simulating success.
 
 <!-- /section -->
@@ -306,7 +307,7 @@ applies to every team and every role; the team only decides recipients and the r
 <!-- /role -->
 ### Recovery information
 
-- during native auto-compaction, active consolidation or session recovery, every role first runs the rules command (use the worker-recovery section for native compaction of the same Worker) and its team status command, then verifies identity and records; if rule re-reading fails, it stops at read-only evidence gathering and never continues from the compaction summary; it keeps the current task_id, role instance, the req of each request still awaiting a report with its verified reply_state, latest valid report, the current pause/block event req, consumed resume/catch-up/cancellation records, cancellation intent and stop-writing evidence, cancellation control req and invalidated instructions, and the location of the content of READ_PENDING/RELAY_PENDING and the reqs already handled. req sequences and delivery are not recorded separately; rebuild the index with the status command.
+- during native auto-compaction, a manual /compact by the user, active consolidation or session recovery, every role first runs the rules command from the mapping (use the worker-recovery section for native compaction of the same Worker) and its team status command, before anything else (answering the user, writing files, dispatching, sending), then verifies identity and records; if rule re-reading fails, it stops at read-only evidence gathering and never continues from the compaction summary; it keeps the current task_id, role instance, the req of each request still awaiting a report with its verified reply_state, latest valid report, the current pause/block event req, consumed resume/catch-up/cancellation records, cancellation intent and stop-writing evidence, cancellation control req and invalidated instructions, and the location of the content of READ_PENDING/RELAY_PENDING and the reqs already handled. req sequences and delivery are not recorded separately; rebuild the index with the status command.
 - With CONTEXT_READY the Worker also attaches the duty capsule, team/valid handoff version, the original execution request number execution_request, cwd/branch/HEAD, frozen scope and authorization, acceptance and invariants, protection of existing changes, completed/remaining items, failure and verification evidence and the next step; never credentials or replayable links.
 - The Owner keeps the complete recovery information before compacting; recovery first verifies identity and records, and nothing is reset by compaction, fixes or TEAM_UPDATE.
 
@@ -383,6 +384,7 @@ applies to every team and every role; the team only decides recipients and the r
 
 - finishing a task is not authorization to delete, and no role deletes the task directory or its files on its own.
 - The Owner reports the path of the task subdirectory once at delivery; once the user has explicitly authorized deletion in the requirement or in prior authorization, or explicitly confirms deletion after delivery, the Owner may run the cleanup command from the mapping (replacing <task_id> with the actual directory name); before running it all requests must still be settled and delivery complete. Never delete with rm directly, and never add --force unless the user explicitly asks.
+- The task directory of any team that status still shows as active (not down), including other teams, must never be removed with rm/rm -rf; use only the cleanup command from the mapping. Once the directory is deleted by mistake, its ledger and message bodies cannot be recovered.
 - A task that still has WAITING/PAUSED/BLOCKED requests, READ_PENDING or RELAY_PENDING is not cleaned; state the blocker first.
 
 <!-- section:team-change -->

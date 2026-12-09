@@ -145,7 +145,7 @@ func (a *app) cmdAdd(args []string) error {
 	if t.Phase == "changing" {
 		return a.finishPrevious(t)
 	}
-	if t.Phase != "initialized" {
+	if !t.changeAllowed() {
 		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
 	}
 	if len(t.membersOf(kind)) >= maxPerRole {
@@ -170,7 +170,7 @@ func (a *app) cmdSwap(args []string) error {
 	if t.Phase == "changing" {
 		return a.finishPrevious(t)
 	}
-	if t.Phase != "initialized" {
+	if !t.changeAllowed() {
 		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
 	}
 	if len(t.membersOf(kind)) == 0 {
@@ -274,6 +274,7 @@ func (a *app) cmdDrop(args []string) error {
 	if t.Phase == "changing" {
 		return a.fail(L("编组 %s 的变更尚未完成（phase=changing）；先重跑 add / swap 或 up 补齐，再 init。"), t.TeamID)
 	}
+	// 不用 changeAllowed：launched 的未稳定组也要能 drop，用于移除 init 失败的新成员。
 	if t.Phase != "initialized" && t.Phase != "launched" {
 		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
 	}
@@ -537,6 +538,31 @@ func taskDirFor(t *Team) string {
 	return filepath.Join(t.CWD, ".nakama", t.TeamID)
 }
 
+// 只认状态里记录、且等于 taskDirFor(t) 的真实目录；路径上任何一级是符号链接都不可用。send 与 listTasks 共用。
+func taskDirUsable(t *Team) bool {
+	return t.TaskDir != "" && t.TaskDir == taskDirFor(t) && realDir(filepath.Dir(t.TaskDir)) && realDir(t.TaskDir)
+}
+
+// taskDirState 对已记录但不可用的任务目录给出原因：missing=路径（或父目录）已不存在，可由 init 重建；
+// not_dir=存在但不是真实目录或与 taskDirFor 不符，不自动处理。可用或未记录返回 ""。
+func taskDirState(t *Team) string {
+	if t.TaskDir == "" || taskDirUsable(t) {
+		return ""
+	}
+	if t.TaskDir == taskDirFor(t) {
+		parent := filepath.Dir(t.TaskDir)
+		if _, err := os.Lstat(parent); errors.Is(err, os.ErrNotExist) {
+			return "missing"
+		}
+		if realDir(parent) {
+			if _, err := os.Lstat(t.TaskDir); errors.Is(err, os.ErrNotExist) {
+				return "missing"
+			}
+		}
+	}
+	return "not_dir"
+}
+
 func (a *app) createTaskDir(t *Team) error {
 	dir := taskDirFor(t)
 	// 仓库里可能预置 .nakama 符号链接：跟随会把目录和 .gitignore 建到项目外，且之后 clean 也删不了。
@@ -576,7 +602,7 @@ func realDir(p string) bool {
 
 // 只认状态里记录、且等于 taskDirFor(t) 的目录；路径上任何一级是符号链接都不列出。
 func (a *app) listTasks(t *Team) []taskInfo {
-	if t.TaskDir == "" || t.TaskDir != taskDirFor(t) || !realDir(filepath.Dir(t.TaskDir)) || !realDir(t.TaskDir) {
+	if !taskDirUsable(t) {
 		return nil
 	}
 	ents, _ := os.ReadDir(t.TaskDir)

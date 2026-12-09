@@ -579,7 +579,12 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	for _, key := range t.members() {
 		a.outf("- %s %s pane %s：%s\n", kindOf(key), key, t.role(key).Pane, a.hint(t.role(key).Engine))
 	}
-	a.outf("%s", L("- cc/ccenv/pi 需等 Herdr 识别（herdr agent list）后运行 nakama init\n"))
+	if a.isOrca() {
+		// init 的身份观测要求该终端出现在 orca agent list 中（runtime/orca Agent）。
+		a.outf("%s", L("- 等各角色 agent 出现在 Orca 的 agent list（orca agent list）后运行 nakama init\n"))
+	} else {
+		a.outf("%s", L("- cc/ccenv/pi 需等 Herdr 识别（herdr agent list）后运行 nakama init\n"))
+	}
 	return a.autoInit(cfg, t)
 }
 
@@ -806,6 +811,17 @@ func (a *app) cmdInit(args []string) error {
 	a.rt.Refresh()
 
 	overall := true
+	switch taskDirState(t) {
+	case "missing":
+		// 目录丢了就没有台账可核对：重建空目录并出声，不假装旧 req 还在。
+		if err := a.createTaskDir(t); err != nil {
+			return err
+		}
+		a.outf(L("已重建任务目录 %s（原有台账与正文已丢失）。\n"), t.TaskDir)
+	case "not_dir":
+		a.errf(L("任务目录 %s 存在但不是真实目录（可能是符号链接）；不处理，请人工核对。"), t.TaskDir)
+		overall = false
+	}
 	for _, rn := range t.initOrder() {
 		r := t.role(rn)
 		if r.Inited {
@@ -853,18 +869,17 @@ func (a *app) cmdInit(args []string) error {
 		overall = false
 	}
 
-	ready := overall
-	for _, rn := range t.members() {
-		if r := t.role(rn); !r.Inited || r.Stale {
-			ready = false
-		}
-	}
+	// TEAM_UPDATE 通知待投不影响 phase：成员均稳定即 initialized，待投项由标记保留、下次 init 再投。
+	ready := t.membersStable()
 	if ready {
 		t.Phase = "initialized"
 		if err := a.save(t); err != nil {
 			return err
 		}
 		a.outf("%s", L("\nREADY: 编组初始化完成。点击 Owner pane 开始任务。\n"))
+		if !overall {
+			a.outf("%s", L("仍有 [TEAM_UPDATE] 待投递，等其空闲后重跑 init。\n"))
+		}
 	} else {
 		a.outf("%s", L("\nPARTIAL: 仍有角色未确认初始化或身份不一致；见上方提示或 nakama status。\n"))
 	}
@@ -1175,7 +1190,10 @@ func (a *app) statusTeam(t *Team) {
 	for _, x := range t.Retired {
 		a.outf("  retired %s%d name=%s pane=%s engine=%s op=%s\n", strings.ToUpper(x.Role[:1]), x.Instance, x.Name, x.Pane, x.Engine, x.Op)
 	}
-	if t.TaskDir != "" {
+	if st := taskDirState(t); st != "" {
+		a.outf("  task_dir=%s %s\n", t.TaskDir, st)
+		a.warnf(L("任务目录 %s 已丢失或不可用（%s）：台账与消息正文无法恢复，send 不可用；运行 `%s init --team %s` 重建空目录后用新的 task_id 继续。任何活跃编组的任务目录都不要直接 rm，只经 clean 命令。"), t.TaskDir, st, a.cliPrefix(), t.TeamID)
+	} else if t.TaskDir != "" {
 		tasks := a.listTasks(t)
 		var files int
 		var size int64

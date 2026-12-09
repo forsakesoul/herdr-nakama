@@ -8,7 +8,7 @@
 - team-change：收到 [TEAM_UPDATE]，或增减、替换角色
 - replay：WAITING 请求的对方已 idle/done 但仍无回报，或收到 RESULT_REPLAY 而没有已保存的完整结果
 - cancel：用户要求取消，收到 CANCEL_REQUEST，恢复时存在未结的取消意图，或收到已提出取消的请求的晚到回报
-- user-compact：用户要求压缩当前会话
+- user-compact：用户要求压缩当前会话（先用 --section user-compact 读取本节再行动）
 - worker-recovery: 同一 Worker 在执行请求中发生原生压缩
 <!-- role:owner -->
 - reconcile：恢复指令 delivery 不明，或 PAUSED/BLOCKED 收到消费回报
@@ -288,6 +288,7 @@
 - 用户在当前角色会话明确要求压缩时，若已安装 [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) Skill（用户自定义的压缩 Skill，插件不内置），按其自动压缩分支在安全停点保存本角色职责、当前任务和恢复状态，安排本会话单次原生压缩并核对完成后恢复。
 - 此分支不要求 Owner 代操作，只控制调用者自己的 pane/session；不自动切模型、不重新初始化、不归零请求号、不把待命或阻塞改成执行、不扩大写入及通信授权。
 - 已有 PAUSED/BLOCKED 请求仍按有效 Owner 恢复控制续执行，恢复包不是新的裁决或授权。
+- 不得只写进度文件就让用户直接 /compact；未安装 long-task 时也先保存含职责胶囊的恢复信息，压缩后先重读规则。
 - 未明确要求压缩时仍按上下文策略的阈值与授权规则执行（Owner、Advisor 未获自动压缩授权则只报告“已到阈值、未压缩”及 /compact 入口）；缺少支持时保留恢复包并报告人工原生压缩入口，不模拟成功。
 
 <!-- /section -->
@@ -302,7 +303,7 @@
 <!-- /role -->
 ### 恢复信息
 
-- 所有角色在原生自动压缩、主动整理或会话恢复时，先运行规则命令（同一 Worker 原生压缩时使用 worker-recovery 章节）与本组状态命令，再核对身份与记录；规则重读失败则停在只读补证，不依压缩摘要续写；保留当前 task_id、角色实例、待回报请求的 req 与已核验的 reply_state、最近有效回报、当前暂停/阻塞事件 req、已消费恢复/补报/取消记录、取消意图及停写证据、取消控制 req 与失效指令、READ_PENDING/RELAY_PENDING 的内容位置及已处理的 req。req 序号与 delivery 不另记，用状态命令重建索引。
+- 所有角色在原生自动压缩、用户手动 /compact、主动整理或会话恢复时，先运行映射里的规则命令（同一 Worker 原生压缩时使用 worker-recovery 章节）与本组状态命令，再做任何其他事（回答用户、写文件、派单、发送），然后核对身份与记录；规则重读失败则停在只读补证，不依压缩摘要续写；保留当前 task_id、角色实例、待回报请求的 req 与已核验的 reply_state、最近有效回报、当前暂停/阻塞事件 req、已消费恢复/补报/取消记录、取消意图及停写证据、取消控制 req 与失效指令、READ_PENDING/RELAY_PENDING 的内容位置及已处理的 req。req 序号与 delivery 不另记，用状态命令重建索引。
 - Worker 在 CONTEXT_READY 另附职责胶囊、编组/有效交接版本、原执行请求号 execution_request、cwd/分支/HEAD、冻结范围与授权、验收与不变量、已有修改保护、已完成/剩余项、失败与验证证据及下一步；不包含凭据或可重放链接。
 - Owner 先保留完整恢复信息再压缩；恢复先核对身份和记录，不因压缩、修复或 TEAM_UPDATE 归零。
 
@@ -379,6 +380,7 @@
 
 - 任务完成不等于删除授权，任何角色不自行删除任务目录或其中的文件。
 - Owner 在任务交付时报告一次该任务子目录的路径；用户已在需求或前置授权中明确授权删除，或交付后用户明确确认删除，均可执行映射中的清理命令（把 <task_id> 换成实际目录名）；执行前仍须全部请求结清、交付完成。不用 rm 直接删除，不加 --force，除非用户明确要求。
+- status 显示仍活跃（未 down）的任何编组（含其他编组）的任务目录，都不得直接 rm/rm -rf，只经映射中的清理命令；目录被误删后台账与正文不可恢复。
 - 仍有 WAITING/PAUSED/BLOCKED 请求、READ_PENDING 或 RELAY_PENDING 的任务不清理，先说明卡点。
 
 <!-- section:team-change -->

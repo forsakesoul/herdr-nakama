@@ -277,11 +277,11 @@ func rebindApplicable(t *Team, skip map[string]bool) string {
 			continue
 		}
 		r := t.role(rn)
-		if !r.Inited || r.Identity == nil {
+		if !memberStable(r) {
+			if r.Inited && r.Identity != nil {
+				return fmt.Sprintf(L("角色 %s 已标记 stale；rebind 不清除 stale，需人工处理。"), rn)
+			}
 			return fmt.Sprintf(L("角色 %s 未完成初始化或缺少冻结身份；rebind 不清空、不补发 init/prompt。"), rn)
-		}
-		if r.Stale {
-			return fmt.Sprintf(L("角色 %s 已标记 stale；rebind 不清除 stale，需人工处理。"), rn)
 		}
 	}
 	return ""

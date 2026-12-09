@@ -112,7 +112,10 @@ func (a *app) appendLedger(sub string, m message) error {
 // 任务子目录：只认状态里记录的任务目录，路径上任何一级是符号链接都拒绝（与 listTasks 一致）。
 // created 为真仅当本次调用实际 Mkdir 成功（即新建），供调用方决定是否提示。
 func (a *app) taskSubdir(t *Team, task string, create bool) (sub string, created bool, err error) {
-	if t.TaskDir == "" || t.TaskDir != taskDirFor(t) || !realDir(filepath.Dir(t.TaskDir)) || !realDir(t.TaskDir) {
+	if !taskDirUsable(t) {
+		if taskDirState(t) == "missing" {
+			return "", false, a.fail(L("任务目录 %s 已丢失或不可用：其中的台账与消息正文无法恢复，旧 task_id 的 req 不可补读；运行 `%s init --team %s` 重建空目录后用新的 task_id 继续。"), t.TaskDir, a.cliPrefix(), t.TeamID)
+		}
 		return "", false, a.fail(L("编组 %s 没有可用的任务目录；send 不可用。"), t.TeamID)
 	}
 	if !taskNameRe.MatchString(task) {
