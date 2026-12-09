@@ -12,7 +12,7 @@ run=$(mktemp -d "${TMPDIR:-/tmp}/nakama-pr.XXXXXXXX")
 session=$(basename "$run" | tr '.' '-')
 mkdir -p "$run"/repo "$run"/config "$run"/state "$run"/model "$run"/candidate/bin "$run"/tools
 # Build only the committed candidate; do not relink the user's installed plugin.
-git -C "$src" archive -o "$run/source.tar" "$rev" go.mod cmd prompts herdr-plugin.toml tests/live-recovery
+git -C "$src" archive -o "$run/source.tar" "$rev" go.mod cmd internal prompts herdr-plugin.toml tests/live-recovery
 (cd "$run/candidate" && tar xf "$run/source.tar" && go build -trimpath -o bin/nakama ./cmd/nakama)
 rm "$run/source.tar"
 export HERDR_PLUGIN_CONFIG_DIR="$run/config" HERDR_PLUGIN_STATE_DIR="$run/state"
