@@ -928,6 +928,7 @@ func TestSenderSessionDriftRegistersReport(t *testing.T) {
 	prompts := e.count("agent", "prompt")
 	out := e.mustFail(report...)
 	has(t, out, "消息已登记为 NOT_SENT（req=op_x/A1-000）", "A1 会话漂移：回报登记为 NOT_SENT")
+	has(t, out, "req=op_x/A1-000 delivery=NOT_SENT to=O1", "与 reportSend 同格式的 stdout")
 	eq(t, e.count("agent", "prompt"), prompts, "不投递")
 	rows := readLedger(filepath.Join(e.str("task_dir"), "op_x"))
 	last := rows[len(rows)-1]
@@ -942,15 +943,27 @@ func TestSenderSessionDriftRegistersReport(t *testing.T) {
 	has(t, st, "WAITING  op_x/O1-000", "原请求仍为 WAITING")
 	e.mustFail("send", "--team", id, "--resend", "op_x/A1-000")
 	e.mustFail("send", "--team", id, "--resend", "op_x/A1-000", "--wait-idle", "1s")
+	has(t, st, "rebind --team", "补投提示先重绑")
+
+	// 非作者在重绑前也不能转交或补投这条漂移消息。
+	sub := filepath.Join(e.str("task_dir"), "op_x")
+	n := len(readLedger(sub))
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	has(t, e.mustFail("send", "--team", id, "--resend", "op_x/A1-000"), "会话绑定失配", "W1 转交被拒")
+	has(t, e.mustFail("send", "--team", id, "--resend", "op_x/A1-000", "--wait-idle", "1s"), "会话绑定失配", "W1 后台补投被拒")
+	eq(t, len(readLedger(sub)), n, "拒绝不写台账")
+	t.Setenv("HERDR_PANE_ID", pane)
 
 	// 反例：任务名（name）或 terminal 变化不是纯会话漂移，照旧拒绝且不留文件、不写台账。
 	before := len(readLedger(filepath.Join(e.str("task_dir"), "op_x")))
+	files := len(mustReadDir(t, sub))
 	for _, row := range [][4]string{{name, pane, "term_other", "sess-a1-new"}, {name + "_x", pane, term, "sess-a1-new"}} {
 		e.rowDel(name)
 		e.rowDel(row[0])
 		e.rowSet(row[0], row[1], row[2], kind, row[3])
 		has(t, e.mustFail(report...), "发件人身份核验失败", "非纯会话漂移照旧拒绝")
 		eq(t, len(readLedger(filepath.Join(e.str("task_dir"), "op_x"))), before, "拒绝不写台账")
+		eq(t, len(mustReadDir(t, sub)), files, "拒绝不生成消息文件")
 	}
 	e.rowDel(name + "_x")
 	e.rowSet(name, pane, term, kind, "sess-a1-new")
@@ -958,4 +971,13 @@ func TestSenderSessionDriftRegistersReport(t *testing.T) {
 	e.mustRun("rebind", "--team", id, "--confirm-session", "A1=sess-a1-new")
 	has(t, e.mustRun("send", "--team", id, "--resend", "op_x/A1-000"), "delivery=SENT to=O1", "重绑确认后补投")
 	has(t, e.mustRun("status", "--team", id), "open=0", "补投后 O1-x 变为 REPLIED")
+}
+
+func mustReadDir(t *testing.T, dir string) []os.DirEntry {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ents
 }
