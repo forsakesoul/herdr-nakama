@@ -169,6 +169,17 @@ nakama update [--check] [--yes]
 - **ロックなし**：`send` はチーム状態を読むだけで、team ロックを取りません。リクエスト番号は排他的なハードリンクで割り当てるため、中断された `send` がチーム全体を止める残留ロックを残すことはありません。
 - **タスクディレクトリがない場合**（`.nakama` のパスがシンボリックリンク）：`send` は実行を拒否し、各ロールはプロトコルの記述どおり本文のインラインに戻ります。
 
+## コードのスナップショット
+
+`nakama snapshot --repo <パス> --base <rev> (--paths p1,p2 | --all)` は JSON を 1 行出力します。読み取り専用で、ファイルは書きません。`git diff` は実際の index を更新して書き戻すことがあるため、`git` は index の一時コピー（更新時刻を保持）に対して実行し、コピーは後で削除します。`--repo` は Git ワークツリーのルートである必要があり、`--paths`（カンマ区切り、ルートからの相対パス）と `--all` はどちらか一方が必須です。
+
+- `repo`：realpath の絶対パス。`base` と `head`：`<rev>` と `HEAD` の完全な SHA。`paths`：指定したリスト（`--all` のときは `"*"`）。
+- `patch_sha256`：`git diff --binary --full-index <base> -- <paths>`（`--all` では pathspec なし）の標準出力の sha256 で、ストリームで計算します。`base` に対する staged と unstaged の変更を含みます。既定の Git 設定では `git diff --binary --full-index <base> -- <paths>` とバイト単位で一致し、color・外部 diff・textconv の設定に左右されないよう `--no-color --no-ext-diff --no-textconv` を追加で固定します。LFS などの clean filter は引き続き実行されます。
+- `untracked`：未追跡ファイルすべて（パス順）とその sha256。通常ファイルは内容、シンボリックリンクは `readlink` の対象文字列（辿りません）で、それ以外の種別はエラーです。
+- `.gitignore` で無視されるファイル（`.nakama/` タスクディレクトリを含む）は対象外です。`git` の呼び出しが失敗した場合、`base` を解決できない場合、`--repo` がワークツリーでない場合は非ゼロで終了します。
+
+これは 2 つの時点で「コードが変わっていない」ことを示す指紋にすぎず、受け入れの結論ではありません。
+
 ## チームの解散
 
 `nakama down --team <id>`（または管理メニューの `d`）は、チームの状態ファイルを `$HERDR_PLUGIN_STATE_DIR/archive/<id>.json` に移します。以後、アンカー pane で新しいチームを作成でき、`init` / `send` / `rebind` / `status` から古いチームは見えなくなります。
