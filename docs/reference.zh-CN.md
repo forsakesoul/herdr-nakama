@@ -165,7 +165,7 @@ nakama update [--check] [--yes]
 - **投递状态**：`SENT`；`NOT_SENT`；`UNKNOWN`（prompt 命令失败且无法证明输入是否送达，重投前先用 `herdr agent read` 核对）；`SYNC`（`--no-deliver`：只记录、不反向投递的同步答复）。prompt 发出前先记为 `UNKNOWN`，所以进程被杀不会把一条可能已送达的消息留成未发送。
 - **通用转交**：由作者以外的成员执行 `--resend <req> --to <成员>`，消息原样转交，消息头多出 `relayed_by`。Worker → Advisor → Owner 的代收不再作为策略使用。
 - **发件人**：pane 等于 `HERDR_PANE_ID` 的成员。只有拿不到该变量时才需要 `--from`；两者都有时必须一致。
-- **`status`**：对每个有台账的任务输出消息数和未结项：还没有 `DONE` 答复的请求（`WAITING`、`BLOCKED`、`PAUSED`），以及最后一次投递为 `NOT_SENT` 或 `UNKNOWN` 的消息。这个视图由台账推导；请求是否结清仍由各角色按协议裁决。未送达消息之后附一行提示，给出可补投的成员和 `--resend` 命令。`NOT_SENT` 与 `UNKNOWN` 的提示都先要求确认原 `send` 已结束并重跑 `status`；`UNKNOWN` 仍为 `UNKNOWN` 时再用 `herdr agent read` 核对。收件人未初始化时提示先完成 `init` 并重跑 `status`；身份待核对（stale 或缺失）时交 Owner 核对。补投者或收件人已不在册时不给命令。提示只作建议，不会自动补投。
+- **`status`**：对每个有台账的任务输出消息数和未结项：还没有 `DONE` 答复的请求（`WAITING`、`BLOCKED`、`PAUSED`），以及最后一次投递为 `NOT_SENT` 或 `UNKNOWN` 的消息。这个视图由台账推导；请求是否结清仍由各角色按协议裁决。未送达消息之后附一行提示，给出可补投的成员和 `--resend` 命令。`NOT_SENT` 与 `UNKNOWN` 的提示都先要求确认原 `send` 已结束并重跑 `status`；`UNKNOWN` 仍为 `UNKNOWN` 时再用 `herdr agent read` 核对。收件人未初始化时提示先完成 `init` 并重跑 `status`；身份待核对（stale 或缺失）时交 Owner 核对。补投者或收件人已不在册时不给命令。收件人绑定为 `candidate`（`status` 里的 `binding=`）的 `WAITING` 请求，在该行下面也会挂一条提示：其回报会被发送端拒绝；这条提示不计入 `open`，指向 `rebind --team <id> --preflight`。回报的 `handoff` 等于请求的 `handoff` 才算答复；请求没带 `handoff` 时不按版本过滤。提示只作建议，不会自动补投。
 - **不取锁**：`send` 只读编组状态，不取 team 锁。请求号用排他的硬链接分配，所以被中断的 `send` 不会留下卡住整个编组的遗留锁。
 - **没有任务目录时**（`.nakama` 路径是符号链接）：`send` 拒绝执行，各角色按协议回落到正文内联。
 

@@ -681,6 +681,145 @@
      "op/O1-000"
     ]
    ]
+  },
+  {
+   "name": "unversioned_request_versioned_reply",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE",
+      "handoff": "h1"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "versioned_request_wrong_version",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async",
+      "handoff": "h1"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE",
+      "handoff": "h2"
+     }
+    }
+   ],
+   "open": [
+    [
+     "WAITING",
+     "op/O1-000"
+    ]
+   ]
+  },
+  {
+   "name": "legacy_both_unversioned",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE"
+     }
+    }
+   ],
+   "open": []
+  },
+  {
+   "name": "unversioned_request_legacy_resume_versioned_done",
+   "rows": [
+    {
+     "req": "op/O1-000",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-000",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "BLOCKED"
+     }
+    },
+    {
+     "req": "op/O1-001",
+     "from": "O1",
+     "to": "W1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "resumes": "op/W1-000",
+      "reply": "async"
+     }
+    },
+    {
+     "req": "op/W1-001",
+     "from": "W1",
+     "to": "O1",
+     "title": "t",
+     "delivery": "SENT",
+     "fields": {
+      "responds_to": "op/O1-000",
+      "status": "DONE",
+      "handoff": "h1"
+     }
+    }
+   ],
+   "open": []
   }
  ]
 }
