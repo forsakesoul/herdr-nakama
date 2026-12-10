@@ -550,8 +550,8 @@ type acceptHandoff struct {
 }
 
 type acceptCand struct {
-	ev   evidence
-	r, q ledgerMessage
+	ev evidence
+	r  ledgerMessage
 }
 
 type acceptRow struct {
@@ -564,8 +564,7 @@ type acceptRow struct {
 
 type acceptNote struct {
 	id, req, validity, reason string
-	flagged                   bool   // 全局段：id 不在任何有效索引中
-	groups                    string // 全局段：被引用但都未采纳的收件人组
+	flagged                   bool // 全局段：id 不在任何有效索引中
 }
 
 type acceptGroup struct {
@@ -845,7 +844,7 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 				case ok && (!requestLiveWith(dead, m.message) || !requestLiveWith(dead, q.message)):
 					outs = append(outs, outcome{g: g, stale: true, reason: L("已有替代/取消记录（可能尚未送达），待核对")})
 				case ok:
-					g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q})
+					g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m})
 					accepted = true
 				default:
 					outs = append(outs, outcome{g: g, reason: why})
@@ -867,18 +866,18 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 				}
 				continue
 			}
-			names, why, stale := make([]string, 0, len(outs)), "", false
+			parts := make([]string, 0, len(outs))
 			for _, o := range outs {
-				names = append(names, o.g.recipient)
-				stale = stale || o.stale
+				why := o.reason
 				if why == "" {
-					why = o.reason
+					why = L("id 不在该组的索引中")
 				}
+				if o.stale {
+					why = fmt.Sprintf(L("%s，有效性 stale"), why)
+				}
+				parts = append(parts, o.g.recipient+": "+why)
 			}
-			if why == "" {
-				why = L("id 不在涉及组的索引中")
-			}
-			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why, flagged: !indexHas(groups, e.ID), groups: strings.Join(names, ","), validity: map[bool]string{true: "stale"}[stale]})
+			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: "（" + strings.Join(parts, "; ") + "）", flagged: !indexHas(groups, e.ID)})
 		}
 	}
 	return globals, errs
@@ -1048,12 +1047,6 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 		a.outf("%s\n", L("未归属证据："))
 		for _, n := range globals {
 			a.outf(L("  证据 %s（%s）：%s"), n.id, n.req, n.reason)
-			if n.validity == "stale" {
-				a.outf("%s", L("（有效性 stale）"))
-			}
-			if n.groups != "" {
-				a.outf(L("（涉及组 %s）"), n.groups)
-			}
 			if n.flagged {
 				a.outf("%s", L("（未索引）"))
 			}

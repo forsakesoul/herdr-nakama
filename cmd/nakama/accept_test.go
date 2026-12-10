@@ -736,9 +736,14 @@ func TestAcceptTable(t *testing.T) {
 		}, want: []string{"未索引 old 证据 t/W1-000：旧索引"}},
 
 		{name: "h5-审查请求被cancels后两组只列一次", run: func(t *testing.T) string { return deadReviewCase(t, "cancels") },
-			want: []string{"（有效性 stale）", "涉及组 W1,W2", "已有替代/取消记录"}},
+			want: []string{"W1: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale; W2: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale"}},
 		{name: "h5-审查请求被replaces后两组只列一次", run: func(t *testing.T) string { return deadReviewCase(t, "replaces") },
-			want: []string{"（有效性 stale）", "涉及组 W1,W2", "已有替代/取消记录"}},
+			want: []string{"W1: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale; W2: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale"}},
+
+		{name: "h6-混合原因逐组列出-W1via不符W2失效", run: func(t *testing.T) string { return mixedDeadReviewCase(t, "local", "review") },
+			want: []string{"W1: via 不符; W2: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale"}},
+		{name: "h6-混合原因逐组列出-对调via", run: func(t *testing.T) string { return mixedDeadReviewCase(t, "review", "local") },
+			want: []string{"W1: 已有替代/取消记录（可能尚未送达），待核对，有效性 stale; W2: via 不符"}},
 
 		{name: "h4-2-多组引用被拒的Advisor证据只在全局输出一次", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -755,7 +760,7 @@ func TestAcceptTable(t *testing.T) {
 				t.Errorf("被拒行应只出现一次，实际 %d：\n%s", n, out)
 			}
 			return out
-		}, want: []string{"Advisor 只能填 review 项", "涉及组 W1,W2"}},
+		}, want: []string{"Advisor 只能填 review 项", "（W1: Advisor 只能填 review 项; W2: Advisor 只能填 review 项）"}},
 
 		{name: "1-第二scope首轮读取失败保留原因并全部unknown", run: func(t *testing.T) string {
 			sub, _, _ := twoScopeFixture(t)
@@ -908,6 +913,28 @@ func deadReviewCase(t *testing.T, field string) string {
 		if !strings.Contains(sec, "已记录且快照匹配 0/1") || !strings.Contains(sec, "必需项缺证据 1") {
 			t.Errorf("%s 组应 0/1 缺证据 1：\n%s", g, out)
 		}
+	}
+	return out
+}
+
+// mixedDeadReviewCase：两组的 x 项 via 分别为 v1、v2，一条 Advisor review 回报引用两组，随后审查请求被取消。
+func mixedDeadReviewCase(t *testing.T, v1, v2 string) string {
+	t.Helper()
+	sub, repo, base := acceptFixture(t)
+	indexBody(t, sub, "t/O1-001", scopeLine("x", v1, true, repo, base, `"*"`))
+	indexBody(t, sub, "t/O1-002", scopeLine("x", v2, true, repo, base, `"*"`))
+	acceptBody(t, sub, "t/O1-003", "审查请求\n")
+	acceptBody(t, sub, "t/O1-004", "取消\n")
+	evBody(t, sub, "t/A1-000", evLine(t, "x", "pass", "review", gateSnapJSON(t, repo, base, nil), nil))
+	acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
+		message{Req: "t/O1-003", From: "O1", To: "A1", Title: "审查", Delivery: "SENT", File: "t/O1-003",
+			Fields: map[string]string{"reviews": "t/O1-001,t/O1-002", "reply": "async"}},
+		replyRow("t/A1-000", "A1", "t/O1-003", ""),
+		message{Req: "t/O1-004", From: "O1", To: "A1", Title: "取消", Delivery: "SENT", File: "t/O1-004",
+			Fields: map[string]string{"cancels": "t/O1-003", "reply": "async"}})
+	out := runAcceptOut(t, sub, takeSnapshot)
+	if n := strings.Count(out, "t/A1-000"); n != 1 {
+		t.Errorf("全局拒绝行应只有一行，实际 %d：\n%s", n, out)
 	}
 	return out
 }
