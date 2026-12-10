@@ -552,9 +552,14 @@ func TestAcceptTable(t *testing.T) {
 			evBody(t, sub, "t/W2-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
 				replyRow("t/W2-000", "W2", "t/O1-002", "h2"))
-			return runAcceptOut(t, sub, takeSnapshot)
+			out := runAcceptOut(t, sub, takeSnapshot)
+			w1 := groupSection(out, "W1")
+			if !strings.Contains(w1, "gate（必需）：结果 缺证据") || !strings.Contains(w1, "必需 1；已记录且快照匹配 0/1") || !strings.Contains(w1, "必需项缺证据 1") {
+				t.Errorf("W1 组应缺证据 0/1：\n%s", out)
+			}
+			return out
 		},
-			want:    []string{"未归属证据", "证据 gate（t/W2-000）：收件人没有可展示的索引", "gate（必需）：结果 缺证据"},
+			want:    []string{"未归属证据", "证据 gate（t/W2-000）：收件人没有可展示的索引"},
 			notWant: []string{"有效性 match", "（未索引）"}},
 
 		{name: "b-W2有块交接同id各自生效", run: func(t *testing.T) string {
@@ -564,9 +569,16 @@ func TestAcceptTable(t *testing.T) {
 			evBody(t, sub, "t/W2-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
 				replyRow("t/W2-000", "W2", "t/O1-002", "h2"))
-			return runAcceptOut(t, sub, takeSnapshot)
+			out := runAcceptOut(t, sub, takeSnapshot)
+			w1, w2 := groupSection(out, "W1"), groupSection(out, "W2")
+			if !strings.Contains(w1, "结果 缺证据") || !strings.Contains(w1, "已记录且快照匹配 0/1") || !strings.Contains(w1, "必需项缺证据 1") {
+				t.Errorf("W1 组应缺证据 0/1：\n%s", out)
+			}
+			if !strings.Contains(w2, "结果 pass，有效性 match，证据 t/W2-000") || !strings.Contains(w2, "已记录且快照匹配 1/1") || !strings.Contains(w2, "必需项缺证据 0") {
+				t.Errorf("W2 组应 1/1：\n%s", out)
+			}
+			return out
 		},
-			want:    []string{"== 收件人 W2", "gate（必需）：结果 pass，有效性 match", "gate（必需）：结果 缺证据"},
 			notWant: []string{"未归属证据"}},
 
 		{name: "c-Advisor审查正例", run: func(t *testing.T) string {
@@ -580,7 +592,7 @@ func TestAcceptTable(t *testing.T) {
 				replyRow("t/A1-000", "A1", "t/O1-003", ""))
 			return runAcceptOut(t, sub, takeSnapshot)
 		},
-			want: []string{"review（必需）：结果 pass，有效性 match，证据 t/A1-000"}},
+			want: []string{"review（必需）：结果 pass，有效性 match，证据 t/A1-000", "必需 1；已记录且快照匹配 1/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "d-产物为符号链接为unknown", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -593,7 +605,7 @@ func TestAcceptTable(t *testing.T) {
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
 			return runAcceptOut(t, sub, takeSnapshot)
 		},
-			want: []string{"有效性 unknown", "产物不是可读的普通文件"}},
+			want: []string{"有效性 unknown", "产物不是可读的普通文件", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "e-快照仓库为另一目录为stale", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -603,7 +615,7 @@ func TestAcceptTable(t *testing.T) {
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
 			return runAcceptOut(t, sub, takeSnapshot)
 		},
-			want: []string{"有效性 stale", "仓库不符"}},
+			want: []string{"有效性 stale", "仓库不符", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "f-快照base与scope不同为stale", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -616,44 +628,44 @@ func TestAcceptTable(t *testing.T) {
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
 			return runAcceptOut(t, sub, takeSnapshot)
 		},
-			want: []string{"有效性 stale", "base 不符"}},
+			want: []string{"有效性 stale", "base 不符", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "g-暂存改动为stale", run: func(t *testing.T) string {
 			return oneLocal(t, nil, func(repo string) {
 				writeRepoFile(t, repo, "a.txt", "staged\n")
 				snapGit(t, repo, "add", "a.txt")
 			})
-		}, want: []string{"有效性 stale", "代码已变"}},
+		}, want: []string{"有效性 stale", "代码已变", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "g-未暂存改动为stale", run: func(t *testing.T) string {
 			return oneLocal(t, nil, func(repo string) {
 				writeRepoFile(t, repo, "a.txt", "unstaged\n")
 			})
-		}, want: []string{"有效性 stale", "代码已变"}},
+		}, want: []string{"有效性 stale", "代码已变", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "g-未跟踪文件为stale", run: func(t *testing.T) string {
 			return oneLocal(t, nil, func(repo string) {
 				writeRepoFile(t, repo, "new.txt", "new\n")
 			})
-		}, want: []string{"有效性 stale", "代码已变"}},
+		}, want: []string{"有效性 stale", "代码已变", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "h-定向范围外改动仍match", run: func(t *testing.T) string {
 			return oneLocal(t, []string{"a.txt"}, func(repo string) {
 				writeRepoFile(t, repo, "b.txt", "changed outside scope\n")
 			})
-		}, want: []string{"有效性 match"}, notWant: []string{"代码已变"}},
+		}, want: []string{"有效性 match", "必需 1；已记录且快照匹配 1/1；外部证据 0 项需人工核对；必需项缺证据 0"}, notWant: []string{"代码已变"}},
 
 		{name: "i-全树范围下任一改动为stale", run: func(t *testing.T) string {
 			return oneLocal(t, nil, func(repo string) {
 				writeRepoFile(t, repo, "b.txt", "changed\n")
 			})
-		}, want: []string{"有效性 stale", "代码已变"}},
+		}, want: []string{"有效性 stale", "代码已变", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
 		{name: "j-写入仓库.nakama目录仍match", run: func(t *testing.T) string {
 			return oneLocal(t, nil, func(repo string) {
 				writeRepoFile(t, repo, ".nakama/x.txt", "task file\n")
 			})
-		}, want: []string{"有效性 match"}, notWant: []string{"代码已变"}},
+		}, want: []string{"有效性 match", "必需 1；已记录且快照匹配 1/1；外部证据 0 项需人工核对；必需项缺证据 0"}, notWant: []string{"代码已变"}},
 
 		{name: "k-运行前后台账任务目录与index不变", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -668,15 +680,77 @@ func TestAcceptTable(t *testing.T) {
 				t.Errorf("accept 改写了文件状态：\nbefore=%v\nafter=%v", before, after)
 			}
 			return out
-		}, want: []string{"有效性 match"}},
+		}, want: []string{"有效性 match", "必需 1；已记录且快照匹配 1/1；外部证据 0 项需人工核对；必需项缺证据 0"}},
 
-		{name: "l-替代请求NOT_SENT使原证据stale", run: func(t *testing.T) string {
-			return replacedCase(t, "NOT_SENT")
-		}, want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
+		{name: "l-replaces且替代请求NOT_SENT", run: func(t *testing.T) string { return replacedCase(t, "replaces", "NOT_SENT") },
+			want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
+		{name: "l-replaces且替代请求SENT", run: func(t *testing.T) string { return replacedCase(t, "replaces", "SENT") },
+			want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
+		{name: "l-cancels且取消请求NOT_SENT", run: func(t *testing.T) string { return replacedCase(t, "cancels", "NOT_SENT") },
+			want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
+		{name: "l-cancels且取消请求SENT", run: func(t *testing.T) string { return replacedCase(t, "cancels", "SENT") },
+			want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
 
-		{name: "l-替代请求SENT使原证据stale", run: func(t *testing.T) string {
-			return replacedCase(t, "SENT")
-		}, want: []string{"历史 gate 证据 t/W1-000：有效性 stale", "必需项缺证据 1"}},
+		{name: "h4-1-回报早于请求生效不合格", run: func(t *testing.T) string {
+			sub, repo, base := acceptFixture(t)
+			indexBody(t, sub, "t/O1-001", indexLine("gate", "local", repo, base))
+			evBody(t, sub, "t/W1-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
+			h := handoffRow("t/O1-001", "W1", "h1")
+			notSent := h
+			notSent.Delivery = "NOT_SENT"
+			acceptRowsFile(t, sub, notSent, replyRow("t/W1-000", "W1", "t/O1-001", "h1"), h)
+			return runAcceptOut(t, sub, takeSnapshot)
+		}, want: []string{"回报早于请求生效", "gate（必需）：结果 缺证据", "必需项缺证据 1"}},
+
+		{name: "h4-1-in-flight后送达的快速回报仍计入", run: func(t *testing.T) string {
+			sub, repo, base := acceptFixture(t)
+			indexBody(t, sub, "t/O1-001", indexLine("gate", "local", repo, base))
+			evBody(t, sub, "t/W1-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
+			h := handoffRow("t/O1-001", "W1", "h1")
+			inflight := h
+			inflight.Delivery, inflight.Note = "UNKNOWN", "in-flight"
+			acceptRowsFile(t, sub, inflight, replyRow("t/W1-000", "W1", "t/O1-001", "h1"), h)
+			return runAcceptOut(t, sub, takeSnapshot)
+		}, want: []string{"gate（必需）：结果 pass，有效性 match", "已记录且快照匹配 1/1"}, notWant: []string{"回报早于请求生效"}},
+
+		{name: "h4-2-W2错答W1交接进W1组历史", run: func(t *testing.T) string {
+			sub, repo, base := acceptFixture(t)
+			indexBody(t, sub, "t/O1-001", indexLine("gate", "local", repo, base))
+			evBody(t, sub, "t/W2-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
+			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replyRow("t/W2-000", "W2", "t/O1-001", "h1"))
+			out := runAcceptOut(t, sub, takeSnapshot)
+			if w1 := groupSection(out, "W1"); !strings.Contains(w1, "历史 gate 证据 t/W2-000：有效性 -，回报方向不符") {
+				t.Errorf("方向不符应在 W1 组历史：\n%s", out)
+			}
+			return out
+		}, notWant: []string{"未归属证据"}},
+
+		{name: "h4-2-被新索引删除的id同时显示旧索引与未索引", run: func(t *testing.T) string {
+			sub, repo, base := acceptFixture(t)
+			indexBody(t, sub, "t/O1-001", indexLine("old", "local", repo, base), indexLine("gate", "local", repo, base))
+			indexBody(t, sub, "t/O1-002", indexLine("gate", "local", repo, base))
+			evBody(t, sub, "t/W1-000", evLine(t, "old", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
+			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W1", "h2"),
+				replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
+			return runAcceptOut(t, sub, takeSnapshot)
+		}, want: []string{"未索引 old 证据 t/W1-000：旧索引"}},
+
+		{name: "h4-2-多组引用被拒的Advisor证据只在全局输出一次", run: func(t *testing.T) string {
+			sub, repo, base := acceptFixture(t)
+			indexBody(t, sub, "t/O1-001", scopeLine("review", "review", true, repo, base, `"*"`))
+			indexBody(t, sub, "t/O1-002", scopeLine("review", "review", true, repo, base, `"*"`))
+			acceptBody(t, sub, "t/O1-003", "审查请求\n")
+			evBody(t, sub, "t/A1-000", evLine(t, "review", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
+			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
+				message{Req: "t/O1-003", From: "O1", To: "A1", Title: "审查", Delivery: "SENT", File: "t/O1-003",
+					Fields: map[string]string{"reviews": "t/O1-001,t/O1-002", "reply": "async"}},
+				replyRow("t/A1-000", "A1", "t/O1-003", ""))
+			out := runAcceptOut(t, sub, takeSnapshot)
+			if n := strings.Count(out, "t/A1-000"); n != 1 {
+				t.Errorf("被拒行应只出现一次，实际 %d：\n%s", n, out)
+			}
+			return out
+		}, want: []string{"Advisor 只能填 review 项", "涉及组 W1,W2"}},
 
 		{name: "1-第二scope首轮读取失败保留原因并全部unknown", run: func(t *testing.T) string {
 			sub, _, _ := twoScopeFixture(t)
@@ -716,7 +790,7 @@ func TestAcceptTable(t *testing.T) {
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
 				replyRow("t/W2-000", "W2", "t/O1-002", "h2"))
 			return runAcceptOut(t, sub, takeSnapshot)
-		}, want: []string{"t/W2-000", "收件人没有可展示的索引"}},
+		}, want: []string{"t/W2-000", "收件人没有可展示的索引", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 1"}},
 
 		{name: "3-漏handoff为版本不符而非未送达", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -725,7 +799,7 @@ func TestAcceptTable(t *testing.T) {
 			rep := replyRow("t/W1-000", "W1", "t/O1-001", "")
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), rep)
 			return runAcceptOut(t, sub, takeSnapshot)
-		}, want: []string{"版本不符"}, notWant: []string{"回报未送达"}},
+		}, want: []string{"版本不符", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 1"}, notWant: []string{"回报未送达"}},
 
 		{name: "3-Worker env=review填local项原因", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -733,7 +807,7 @@ func TestAcceptTable(t *testing.T) {
 			evBody(t, sub, "t/W1-000", evLine(t, "gate", "pass", "review", gateSnapJSON(t, repo, base, nil), nil))
 			acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
 			return runAcceptOut(t, sub, takeSnapshot)
-		}, want: []string{"review 只接受 Advisor", "gate（必需）：结果 缺证据"}, notWant: []string{"via 不符"}},
+		}, want: []string{"review 只接受 Advisor", "gate（必需）：结果 缺证据", "必需 1；已记录且快照匹配 0/1；外部证据 0 项需人工核对；必需项缺证据 1"}, notWant: []string{"via 不符"}},
 
 		{name: "4-台账空req外任务req与To非成员诊断", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
@@ -755,7 +829,7 @@ func TestAcceptTable(t *testing.T) {
 				}
 			}
 			return out
-		}, want: []string{"gate（必需）：结果 pass，有效性 match"}, notWant: []string{"收件人 Wrong", "ghost"}},
+		}, want: []string{"gate（必需）：结果 pass，有效性 match", "必需 1；已记录且快照匹配 1/1；外部证据 0 项需人工核对；必需项缺证据 0"}, notWant: []string{"收件人 Wrong", "ghost"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -774,15 +848,33 @@ func TestAcceptTable(t *testing.T) {
 	}
 }
 
-// replacedCase：W1 的 O1-001 证据，随后 O1-002 以 replaces 替代 O1-001，替代行的投递状态由参数给出。
-func replacedCase(t *testing.T, delivery string) string {
+// replacedCase：W1 的 O1-001 证据，随后 O1-002 以 field（replaces 或 cancels）使 O1-001 失效，该行的投递状态由参数给出。
+func replacedCase(t *testing.T, field, delivery string) string {
 	t.Helper()
 	sub, repo, base := acceptFixture(t)
 	indexBody(t, sub, "t/O1-001", indexLine("gate", "local", repo, base))
 	evBody(t, sub, "t/W1-000", evLine(t, "gate", "pass", "local", gateSnapJSON(t, repo, base, nil), nil))
-	acceptBody(t, sub, "t/O1-002", "替代交接\n")
-	replacement := message{Req: "t/O1-002", From: "O1", To: "W1", Title: "替代", Delivery: delivery,
-		Fields: map[string]string{"handoff": "h2", "reply": "async", "replaces": "t/O1-001"}}
-	acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), replacement, replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
+	acceptBody(t, sub, "t/O1-002", "替代或取消\n")
+	m := message{Req: "t/O1-002", From: "O1", To: "W1", Title: "替代", Delivery: delivery,
+		Fields: map[string]string{"reply": "async", field: "t/O1-001"}}
+	if field == "replaces" {
+		m.Fields["handoff"] = "h2"
+	}
+	acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), m, replyRow("t/W1-000", "W1", "t/O1-001", "h1"))
 	return runAcceptOut(t, sub, takeSnapshot)
+}
+
+// groupSection 截取某收件人组的输出（到下一个 "== " 标题、未归属或错误段为止）。
+func groupSection(out, recipient string) string {
+	_, rest, ok := strings.Cut(out, "== 收件人 "+recipient)
+	if !ok {
+		return ""
+	}
+	end := len(rest)
+	for _, mark := range []string{"\n== ", "\n未归属证据", "\n错误行", "\n最终裁决"} {
+		if i := strings.Index(rest, mark); i >= 0 && i < end {
+			end = i
+		}
+	}
+	return rest[:end]
 }

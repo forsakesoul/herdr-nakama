@@ -353,11 +353,6 @@ func diffFields(a, b snapshot) []string {
 	return out
 }
 
-// sameSnapshot 比较快照身份：解析后的 base、paths 集合、patch 与 untracked。
-func sameSnapshot(a, b snapshot) bool {
-	return len(diffFields(a, b)) == 0
-}
-
 // ---- 运行态：快照缓存。判定用第一次结果；判定后对每个键再取一次。 ----
 
 type snapResult struct {
@@ -406,7 +401,7 @@ func (r *acceptRun) moved() []string {
 		}
 		if first.err == nil {
 			if d := diffFields(first.snap, s); len(d) > 0 {
-				out = append(out, fmt.Sprintf(L("身份不同：%s（%s）"), name, strings.Join(d, "、")))
+				out = append(out, fmt.Sprintf(L("身份不同：%s（%s）"), name, strings.Join(d, ", ")))
 			}
 		}
 	}
@@ -569,7 +564,8 @@ type acceptRow struct {
 
 type acceptNote struct {
 	id, req, validity, reason string
-	flagged                   bool // 全局段：id 不在任何有效索引中
+	flagged                   bool   // 全局段：id 不在任何有效索引中
+	groups                    string // 全局段：被引用但都未采纳的收件人组
 }
 
 type acceptGroup struct {
@@ -782,21 +778,23 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 			reject = L("回报指向的请求未送达")
 		case !m.answers(q.message, false):
 			reject = answerReason(m, q)
+		case m.deliveredFrom < q.deliveredFrom:
+			reject = L("回报早于请求生效")
 		}
-		// 目标组：Worker 回报按被引用的交接定位；Advisor 回报按 reviews 引用的交接定位。
+		// 目标组：按被引用的交接（Worker）或 reviews 引用的交接（Advisor）定位，不要求回报者等于收件人。
 		var targets []*acceptGroup
 		add := func(k string) {
 			if g := groups[k]; g != nil && g.displayable() && !slices.Contains(targets, g) {
 				targets = append(targets, g)
 			}
 		}
-		if found && m.From == q.To {
+		if found {
 			add(q.To)
-		}
-		if found && kindOf(m.From) == "advisor" {
-			for _, p := range splitReqs(q.Fields["reviews"]) {
-				if pm, ok := last[p]; ok {
-					add(pm.To)
+			if kindOf(m.From) == "advisor" {
+				for _, p := range splitReqs(q.Fields["reviews"]) {
+					if pm, ok := last[p]; ok {
+						add(pm.To)
+					}
 				}
 			}
 		}
@@ -820,30 +818,60 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 			}
 			continue
 		}
-		for _, g := range targets {
-			for _, e := range evs {
+		for _, e := range evs {
+			type outcome struct {
+				g         *acceptGroup
+				cand      bool
+				unindexed bool
+				reason    string
+			}
+			var outs []outcome
+			accepted := false
+			for _, g := range targets {
 				why := reject
 				if why == "" {
 					why = roleReason(m, e)
 				}
-				it := g.item(e.ID)
-				if it == nil {
-					g.unindexed = append(g.unindexed, acceptNote{id: e.ID, req: m.Req, reason: why})
-					continue
-				}
+				ok := false
 				if why == "" {
-					var ok bool
 					ok, why = attributable(g, m, q)
-					if ok && e.Via != it.Via {
-						ok, why = false, L("via 不符")
-					}
-					if ok {
-						g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q})
-						continue
-					}
 				}
-				g.history = append(g.history, acceptNote{id: e.ID, req: m.Req, validity: "-", reason: why})
+				it := g.item(e.ID)
+				switch {
+				case it == nil:
+					outs = append(outs, outcome{g: g, unindexed: true, reason: why})
+				case ok && e.Via != it.Via:
+					outs = append(outs, outcome{g: g, reason: L("via 不符")})
+				case ok:
+					g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q})
+					accepted = true
+				default:
+					outs = append(outs, outcome{g: g, reason: why})
+				}
 			}
+			if accepted {
+				continue
+			}
+			if len(outs) == 1 {
+				o := outs[0]
+				if o.unindexed {
+					o.g.unindexed = append(o.g.unindexed, acceptNote{id: e.ID, req: m.Req, reason: o.reason})
+				} else {
+					o.g.history = append(o.g.history, acceptNote{id: e.ID, req: m.Req, validity: "-", reason: o.reason})
+				}
+				continue
+			}
+			names, why := make([]string, 0, len(outs)), ""
+			for _, o := range outs {
+				names = append(names, o.g.recipient)
+				if why == "" {
+					why = o.reason
+				}
+			}
+			if why == "" {
+				why = L("id 不在涉及组的索引中")
+			}
+			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why, flagged: !indexHas(groups, e.ID), groups: strings.Join(names, ",")})
 		}
 	}
 	return globals, errs
@@ -958,7 +986,6 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 		}
 	}
 
-	// 输出。
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
 		if g.unreadReq != "" {
@@ -1020,11 +1047,14 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 	if len(globals) > 0 {
 		a.outf("%s\n", L("未归属证据："))
 		for _, n := range globals {
-			if n.flagged {
-				a.outf(L("  证据 %s（%s）：%s（未索引）\n"), n.id, n.req, n.reason)
-			} else {
-				a.outf(L("  证据 %s（%s）：%s\n"), n.id, n.req, n.reason)
+			a.outf(L("  证据 %s（%s）：%s"), n.id, n.req, n.reason)
+			if n.groups != "" {
+				a.outf(L("（涉及组 %s）"), n.groups)
 			}
+			if n.flagged {
+				a.outf("%s", L("（未索引）"))
+			}
+			a.outf("\n")
 		}
 	}
 	if len(errs) > 0 {
