@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // 各角色上下文用量：只读该角色已冻结 session 对应的原生记录，不按"最新文件"猜。
@@ -55,7 +56,31 @@ func roleThreshold(r *Role, kind string) int {
 type ctxReading struct {
 	used, window      int // used<0 表示没有可用读数
 	model, why        string
-	nativeCompactions int // Codex boundaries visible in the bounded tail of the current turn.
+	nativeCompactions int       // Codex boundaries visible in the bounded tail of the current turn.
+	mtime             time.Time // 冻结原生记录的修改时间；零值表示没读到记录，不显示 idle。
+}
+
+// 各引擎提示缓存 TTL（分钟）；超过它再继续，下一轮要整段重新计费。
+// 来源：Claude、Codex 按 #73 本机实测（Codex：60 分钟内基本命中，60–90 分钟混合，90 分钟以上未命中，保守取 60）；
+// agy、pi 没有本机样本，暂取 60。
+// ponytail: 写死；有人需要按账号调整时再加 idle_ttl_min 配置键。
+var cacheTTLMin = map[string]int{"claude": 60, "codex": 60, "agy": 60, "pi": 60}
+
+// idleSuffix 给 status 行追加 idle=<N>m；超过缓存 TTL 且 ctx≥10% 时再加 cold。
+// mtime 只是近似（记录可能因其他原因被改写），cold 只表示缓存可能已过期，不触发任何动作。
+func (c ctxReading) idleSuffix(kind string, now time.Time) string {
+	if c.mtime.IsZero() {
+		return ""
+	}
+	n := int(now.Sub(c.mtime) / time.Minute)
+	if n < 0 {
+		n = 0
+	}
+	s := fmt.Sprintf(" idle=%dm", n)
+	if ttl, ok := cacheTTLMin[kind]; ok && n > ttl && c.used >= 0 && c.window > 0 && c.used*100/c.window >= 10 {
+		s += " cold"
+	}
+	return s
 }
 
 const ctxTailBytes = 2 << 20
@@ -113,6 +138,9 @@ func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 		return ctxReading{used: -1, why: "unreadable"}
 	}
 	c := parse(tail)
+	if fi, err := os.Stat(path); err == nil {
+		c.mtime = fi.ModTime()
+	}
 	// 窗口优先级：会话自报 → 引擎写法后缀 → 型号表（记录里的实际模型，缺失时用配置模型）。
 	if c.window <= 0 {
 		model := c.model

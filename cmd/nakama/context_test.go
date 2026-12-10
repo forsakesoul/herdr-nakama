@@ -328,3 +328,80 @@ func TestCodexCompactionAndActivityBoundaries(t *testing.T) {
 	eq(t, codexTranscriptVeto("session", now), "transcript_unreadable", "重复会话文件不能确认空闲")
 
 }
+
+// #73：status 只读显示闲置时长；cold 只在超过缓存 TTL 且 ctx≥10% 时出现。
+func TestIdleSuffix(t *testing.T) {
+	now := time.Now()
+	c := ctxReading{used: 412_000, window: 1_000_000, mtime: now.Add(-90 * time.Minute)}
+	eq(t, c.idleSuffix("claude", now), " idle=90m cold", "超过 60 分钟且 41%")
+	eq(t, c.idleSuffix("qoder", now), " idle=90m", "其余引擎不判定 cold")
+	c.mtime = now.Add(-30 * time.Minute)
+	eq(t, c.idleSuffix("claude", now), " idle=30m", "未超 TTL")
+	eq(t, c.idleSuffix("codex", now.Add(31*time.Minute)), " idle=61m cold", "codex 61 分钟标 cold")
+	eq(t, c.idleSuffix("codex", now.Add(29*time.Minute)), " idle=59m", "codex 59 分钟不标 cold")
+	c = ctxReading{used: 50_000, window: 1_000_000, mtime: now.Add(-90 * time.Minute)}
+	eq(t, c.idleSuffix("claude", now), " idle=90m", "ctx<10% 不 cold")
+	eq(t, ctxReading{used: -1, why: "transcript_0"}.idleSuffix("claude", now), "", "没读到记录不显示 idle")
+}
+
+func TestContextUsageRecordsMtimeAndSkipsUnreadable(t *testing.T) {
+	home := t.TempDir()
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HOME", home)
+	a := &app{}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
+	f := filepath.Join(home, ".claude/projects/-proj/s1.jsonl")
+	writeFile(t, f, lines(claudeUsage))
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(f, old, old); err != nil {
+		t.Fatal(err)
+	}
+	r := &Role{Name: "x", Engine: "cc/haiku", Identity: &Ident{TerminalID: "t", PaneID: "p", Kind: "claude", Session: "s1"}}
+	c := a.contextUsage(r, runtime.Agent{})
+	if d := time.Since(c.mtime); d < 119*time.Minute || d > 121*time.Minute {
+		t.Fatalf("mtime 应为 2 小时前：%v", c.mtime)
+	}
+	r.Identity.Kind, r.Identity.Session = "qodercli", "q1"
+	if !a.contextUsage(r, runtime.Agent{}).mtime.IsZero() {
+		t.Error("读不到原生记录的引擎不应有 mtime")
+	}
+	r.Identity.Kind, r.Identity.Session = "claude", "s1"
+	drift := runtime.Agent{Name: "other", PaneID: "p", TerminalID: "t", Kind: "claude"}
+	if c := a.contextUsage(r, drift); c.why != "identity_drift" || !c.mtime.IsZero() {
+		t.Errorf("identity_drift 不显示 idle：%+v", c)
+	}
+}
+
+func TestStatusShowsIdleAndCold(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	sess := "sess-a1"
+	pane := e.str("roles", "A1", "pane")
+	e.rowDel("@" + pane)
+	e.rowSet(e.str("roles", "A1", "name"), pane, e.str("roles", "A1", "identity", "terminal_id"), "claude", sess)
+	e.stateSet(func(m map[string]any) {
+		m["roles"].(map[string]any)["A1"].(map[string]any)["identity"].(map[string]any)["session"] = sess
+	})
+	f := filepath.Join(e.root, ".claude/projects/-proj", sess+".jsonl")
+	writeFile(t, f, lines(claudeUsage))
+	old := time.Now().Add(-90 * time.Minute)
+	os.Chtimes(f, old, old)
+	st := e.mustRun("status", "--team", id)
+	has(t, st, " idle=90m cold", "超过 TTL 且 ctx≥10%")
+	// working 时不显示 idle/cold。
+	t.Setenv("FAKE_WORKING_SUFFIX", "_advisor")
+	wk := e.mustRun("status", "--team", id)
+	has(t, wk, "status=working", "advisor 处于 working")
+	hasNot(t, wk, "idle=90m", "working 不显示 idle")
+	t.Setenv("FAKE_WORKING_SUFFIX", "")
+	for _, l := range strings.Split(st, "\n") {
+		if strings.Contains(l, "ctx=unknown(") && strings.Contains(l, "idle=") {
+			t.Errorf("无记录的角色不显示 idle：%s", l)
+		}
+	}
+}
