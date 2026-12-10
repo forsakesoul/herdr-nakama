@@ -877,7 +877,7 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 				}
 				parts = append(parts, o.g.recipient+": "+why)
 			}
-			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: "（" + strings.Join(parts, "; ") + "）", flagged: !indexHas(groups, e.ID)})
+			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: strings.Join(parts, "; "), flagged: !indexHas(groups, e.ID)})
 		}
 	}
 	return globals, errs

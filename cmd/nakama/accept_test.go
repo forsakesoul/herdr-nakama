@@ -760,7 +760,7 @@ func TestAcceptTable(t *testing.T) {
 				t.Errorf("被拒行应只出现一次，实际 %d：\n%s", n, out)
 			}
 			return out
-		}, want: []string{"Advisor 只能填 review 项", "（W1: Advisor 只能填 review 项; W2: Advisor 只能填 review 项）"}},
+		}, want: []string{"Advisor 只能填 review 项", "W1: Advisor 只能填 review 项; W2: Advisor 只能填 review 项"}},
 
 		{name: "1-第二scope首轮读取失败保留原因并全部unknown", run: func(t *testing.T) string {
 			sub, _, _ := twoScopeFixture(t)
