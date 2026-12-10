@@ -345,6 +345,9 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		return "NOT_SENT", msg
 	case st != "idle" && st != "done":
 		mark()
+		if st == "blocked" && a.awaitingUserScreen(base) {
+			return "NOT_SENT", "awaiting_user"
+		}
 		return "NOT_SENT", fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 	case a.interrupted():
 		mark()
@@ -377,6 +380,10 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = msg
 			return
 		} else if st != "idle" && st != "done" {
+			if st == "blocked" && a.awaitingUserScreen(base) {
+				note = "awaiting_user"
+				return
+			}
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
 			return
 		}
@@ -517,6 +524,9 @@ func (a *app) reportSend(t *Team, m *message, sync bool) error {
 		return nil
 	case m.Delivery == "UNKNOWN":
 		return a.fail(L("投递结果不明（%s）：先 get/read 核对是否已送达，确认未送达再 --resend %s。"), m.Note, m.Req)
+	}
+	if m.Note == "awaiting_user" {
+		return a.fail(L("未投递（awaiting_user）：收件人正在等待用户答复，不会代答；正文与请求号已保留，稍后用 --resend %s 补投，或后台运行 --resend %s --wait-idle 30m（等待用户期间不消耗额度）。"), m.Req, m.Req)
 	}
 	return a.fail(L("未投递（%s）：正文与请求号已保留，稍后用 --resend %s 补投。"), m.Note, m.Req)
 }
@@ -954,6 +964,15 @@ func requestLive(ledger []message, m message) bool {
 	return true
 }
 
+// awaitingUserCap 是后台补投等待“收件人在等用户答复”的累计硬上限；这段等待不消耗 --wait-idle 额度。测试可改小。
+var awaitingUserCap = 24 * time.Hour
+
+// waitState 记录补投的等待期限：awaiting 期间 deadline 顺延，累计 awaited 不得超过 awaitingUserCap。
+type waitState struct {
+	deadline time.Time
+	awaited  time.Duration
+}
+
 const (
 	maxWaitIdle = 60 * time.Minute
 	attemptWait = 4 * time.Minute // 覆盖首次发送最多 60 秒的空闲等待与 120 秒的同步等待
@@ -970,7 +989,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(d)
+	ws := &waitState{deadline: time.Now().Add(d)}
 	for {
 		m := lastRow(sub, req)
 		switch {
@@ -1003,10 +1022,10 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if from == m.From && m.Sender != nil && !rosterMatches(*m.Sender, *t.role(from).Identity) {
 			return a.fail(L("发件人 %s 的身份与首次发送时不同，不自动补投。"), from)
 		}
-		if why := a.waitRecipient(r, *m.Target, deadline); why != "" {
+		if why := a.waitRecipient(r, *m.Target, ws); why != "" {
 			return a.fail(L("未投递（%s）：等待收件人空闲未成功，消息保留为 NOT_SENT。"), why)
 		}
-		release, ok := a.lockAttempt(t, req, time.Until(deadline))
+		release, ok := a.lockAttempt(t, req, time.Until(ws.deadline))
 		if !ok {
 			return a.fail(L("未投递（%s）：等待收件人空闲未成功，消息保留为 NOT_SENT。"), "attempt_busy")
 		}
@@ -1030,7 +1049,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if err != nil {
 			return err
 		}
-		if m.Delivery == "NOT_SENT" && time.Now().Before(deadline) && (m.Note == "codex_active" || m.Note == "input_draft_or_unknown" || a.recipientBusy(r, *m.Target)) {
+		if m.Delivery == "NOT_SENT" && time.Now().Before(ws.deadline) && (m.Note == "codex_active" || m.Note == "input_draft_or_unknown" || m.Note == "awaiting_user" || a.recipientBusy(r, *m.Target)) {
 			continue // 取锁与提交之间收件人又忙了或进入压缩：仍在期限内就继续等
 		}
 		return a.reportSend(t, m, false)
@@ -1038,18 +1057,30 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 }
 
 // waitRecipient 在锁外等收件人可接收输入；返回非空表示放弃的原因。
-func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
+// 收件人停在“等用户答复”的对话框时低频轮询，这段时间不消耗 deadline（顺延），只受 awaitingUserCap 约束。
+func (a *app) waitRecipient(r *Role, target Ident, ws *waitState) string {
+	awaitUser := func() string {
+		if ws.awaited >= awaitingUserCap {
+			return "timeout"
+		}
+		step := min(max(10*a.poll, 100*time.Millisecond), awaitingUserCap-ws.awaited)
+		sleepFor(step)
+		ws.awaited += step
+		ws.deadline = ws.deadline.Add(step)
+		return ""
+	}
 	for {
 		switch {
 		case a.interrupted():
 			return "interrupted"
-		case !time.Now().Before(deadline):
+		case !time.Now().Before(ws.deadline):
 			return "timeout"
 		}
 		active, _, err := a.compactionState(target)
 		if err != nil {
 			return "compaction_state_unreadable"
 		}
+		deadline := ws.deadline
 		o, found := a.rt.Agent(a.addr(r))
 		switch {
 		case !found:
@@ -1065,6 +1096,10 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 				reason = a.composerVeto(identOf(o))
 			}
 			switch reason {
+			case "awaiting_user":
+				if why := awaitUser(); why != "" {
+					return why
+				}
 			case "codex_active", "input_draft_or_unknown":
 				sleepFor(min(time.Until(deadline), max(2*a.poll, 100*time.Millisecond)))
 			default:
@@ -1073,6 +1108,10 @@ func (a *app) waitRecipient(r *Role, target Ident, deadline time.Time) string {
 		case o.Status == "working":
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()
 			a.rt.Wait(a.addr(r), time.Duration(ms)*time.Millisecond)
+		case o.Status == "blocked" && a.awaitingUserScreen(identOf(o)):
+			if why := awaitUser(); why != "" {
+				return why
+			}
 		default: // blocked / unknown：等它自己变化，不代答
 			// --until 若包含当前状态会立即满足而忙循环，故排除当前状态。
 			ms := min(time.Until(deadline), time.Minute).Milliseconds()

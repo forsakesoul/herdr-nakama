@@ -15,7 +15,42 @@ var (
 	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>\x1b\\[0m \x1b\\[0m\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
 	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
 	editorBorder            = regexp.MustCompile("^─{3,}$")
+	// Claude Code 的对话框（AskUserQuestion、权限确认、文件夹信任）替换输入框与状态栏：最后一个非空行是脚注，上方有选中行。
+	claudeDialogFooter   = regexp.MustCompile(`^\s*(Enter to (select|confirm)\b.*·\s*Esc to cancel|Esc to cancel\b)`)
+	claudeDialogSelected = regexp.MustCompile(`^\s*❯ (\d+\. )?\S`)
 )
+
+// awaitingUser 识别收件人正在等用户答复的对话框（目前只识别 claude，其他引擎未采样）。
+// 它只改变拒绝原因与等待额度，不放行投递；假阳性只会多等，假阴性退回 input_draft_or_unknown。
+func awaitingUser(kind, screen string) bool {
+	if kind != "claude" {
+		return false
+	}
+	rows := strings.Split(strings.ReplaceAll(screen, "\r\n", "\n"), "\n")
+	plain := func(i int) string { return composerSGR.ReplaceAllString(rows[i], "") }
+	last := len(rows) - 1
+	for last >= 0 && strings.TrimSpace(plain(last)) == "" {
+		last--
+	}
+	if last < 0 || !claudeDialogFooter.MatchString(plain(last)) {
+		return false
+	}
+	for i := last - 1; i >= 0 && i >= last-20; i-- {
+		if claudeDialogSelected.MatchString(plain(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitingUserScreen 读当前屏幕判断收件人是否停在“等用户”对话框（Orca 只有纯文本屏幕，不识别）。
+func (a *app) awaitingUserScreen(id Ident) bool {
+	if a.isOrca() {
+		return false
+	}
+	screen, ok := a.rt.Screen(id.PaneID, true)
+	return ok && awaitingUser(id.Kind, screen)
+}
 
 // Keep these screen cases in sync with awesome-skills/long-task/scripts/compact.py.
 func emptyComposer(kind, screen string) bool {
@@ -113,6 +148,9 @@ func (a *app) composerVeto(id Ident) string {
 	screen, ok := a.rt.Screen(id.PaneID, true)
 	if !ok {
 		return "pane_unreadable"
+	}
+	if awaitingUser(id.Kind, screen) {
+		return "awaiting_user"
 	}
 	if !emptyComposer(id.Kind, screen) {
 		return "input_draft_or_unknown"
