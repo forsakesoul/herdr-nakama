@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,15 +12,14 @@ import (
 	"strings"
 )
 
-// accept：只读地把交接包的 nakama-acceptance 索引与各回报的 nakama-evidence 证据对齐，逐项报告结果与有效性。
-// 不写台账与任务目录、不执行索引中的 check、不投递。最终裁决由 Owner 作出，本命令从不输出 ACCEPTED。
+// accept 只读地把 Owner 交接包的 nakama-acceptance 索引与各回报的 nakama-evidence 证据对齐，逐项报告结果与有效性。
+// 不写台账与任务目录、不执行 check、不投递。最终裁决由 Owner 作出，输出从不包含 ACCEPTED。
 
 type snapFunc func(repo, base string, paths []string) (snapshot, error)
 
 var (
 	acceptVias    = map[string]bool{"local": true, "ci": true, "browser": true, "manual": true, "review": true}
 	acceptResults = map[string]bool{"pass": true, "fail": true, "not_run": true, "blocked": true}
-	snapshotKeys  = []string{"repo", "base", "head", "paths", "patch_sha256", "untracked"}
 )
 
 func (a *app) cmdAccept(args []string) error {
@@ -45,13 +43,10 @@ func (a *app) cmdAccept(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(sub); err != nil {
-		return a.fail(L("任务 %s 没有任务目录。"), task)
-	}
-	return a.runAccept(sub, takeSnapshot)
+	return a.runAccept(sub, task, takeSnapshot)
 }
 
-// ---- 块提取（按行；围栏必须独占一行） ----
+// ---- 块提取：围栏独占一行，内容按行解析 ----
 
 type acceptLine struct {
 	no   int // 文件内行号，从 1 起
@@ -93,6 +88,15 @@ func extractFenced(text string) []fencedBlock {
 	return out
 }
 
+func hasAcceptBlock(text string) bool {
+	for _, b := range extractFenced(text) {
+		if b.kind == "acceptance" {
+			return true
+		}
+	}
+	return false
+}
+
 // ---- 索引 ----
 
 type indexItem struct {
@@ -102,9 +106,7 @@ type indexItem struct {
 	Repo     string
 	Base     string
 	All      bool
-	Paths    []string
-	Ref      string
-	Src      string
+	Paths    []string // 规范化（排序、去重）后的集合
 }
 
 func (it indexItem) pathsArg() []string {
@@ -114,7 +116,14 @@ func (it indexItem) pathsArg() []string {
 	return it.Paths
 }
 
-func parseIndexBlock(b fencedBlock, file, src string, seen map[string]bool) ([]indexItem, []string) {
+// normalizePaths 把路径视为集合：排序、去重。
+func normalizePaths(paths []string) []string {
+	out := append([]string(nil), paths...)
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+func parseIndexBlock(b fencedBlock, file string, seen map[string]bool) ([]indexItem, []string) {
 	if !b.closed {
 		return nil, []string{fmt.Sprintf("%s:%d %s", file, b.start, L("块未闭合：到正文末尾没有结束 ```"))}
 	}
@@ -135,33 +144,29 @@ func parseIndexBlock(b fencedBlock, file, src string, seen map[string]bool) ([]i
 				Base  *string         `json:"base"`
 				Paths json.RawMessage `json:"paths"`
 			} `json:"scope"`
-			Ref string `json:"ref"`
 		}
 		if err := json.Unmarshal([]byte(s), &raw); err != nil {
 			fail(L("无法解析的索引行"))
 			continue
 		}
-		if raw.ID == nil || *raw.ID == "" {
+		switch {
+		case raw.ID == nil || *raw.ID == "":
 			fail(L("索引行缺少 id"))
 			continue
-		}
-		if raw.Required == nil {
+		case raw.Required == nil:
 			fail(L("索引行缺少 required"))
 			continue
-		}
-		if raw.Via == nil || !acceptVias[*raw.Via] {
+		case raw.Via == nil || !acceptVias[*raw.Via]:
 			fail(L("索引行 via 取值非法"))
 			continue
-		}
-		if raw.Scope == nil || raw.Scope.Repo == nil || *raw.Scope.Repo == "" || !filepath.IsAbs(*raw.Scope.Repo) {
+		case raw.Scope == nil || raw.Scope.Repo == nil || *raw.Scope.Repo == "" || !filepath.IsAbs(*raw.Scope.Repo):
 			fail(L("索引行 scope.repo 须为绝对路径"))
 			continue
-		}
-		if raw.Scope.Base == nil || *raw.Scope.Base == "" {
+		case raw.Scope.Base == nil || *raw.Scope.Base == "":
 			fail(L("索引行缺少 scope.base"))
 			continue
 		}
-		it := indexItem{ID: *raw.ID, Required: *raw.Required, Via: *raw.Via, Repo: *raw.Scope.Repo, Base: *raw.Scope.Base, Ref: raw.Ref, Src: src}
+		it := indexItem{ID: *raw.ID, Required: *raw.Required, Via: *raw.Via, Repo: *raw.Scope.Repo, Base: *raw.Scope.Base}
 		var star string
 		if json.Unmarshal(raw.Scope.Paths, &star) == nil && star == "*" {
 			it.All = true
@@ -171,7 +176,7 @@ func parseIndexBlock(b fencedBlock, file, src string, seen map[string]bool) ([]i
 				fail(L("索引行 scope.paths 须为非空字符串数组或 \"*\""))
 				continue
 			}
-			it.Paths = list
+			it.Paths = normalizePaths(list)
 		}
 		if seen[it.ID] {
 			fail(L("索引行 id 重复"))
@@ -188,7 +193,6 @@ func parseIndexBlock(b fencedBlock, file, src string, seen map[string]bool) ([]i
 type evidence struct {
 	ID, Result, Check, Env, Via, Artifact, ArtifactSHA string
 	Snapshot                                           json.RawMessage
-	File                                               string
 	Line                                               int
 }
 
@@ -230,15 +234,14 @@ func parseEvidenceBlock(b fencedBlock, file string) ([]evidence, []string) {
 			fail(L("无法解析的证据行"))
 			continue
 		}
-		if raw.ID == nil || *raw.ID == "" {
+		switch {
+		case raw.ID == nil || *raw.ID == "":
 			fail(L("证据行缺少 id"))
 			continue
-		}
-		if raw.Result == nil || !acceptResults[*raw.Result] {
+		case raw.Result == nil || !acceptResults[*raw.Result]:
 			fail(L("证据行 result 取值非法"))
 			continue
-		}
-		if raw.Env == nil {
+		case raw.Env == nil:
 			fail(L("证据行缺少 env"))
 			continue
 		}
@@ -248,29 +251,68 @@ func parseEvidenceBlock(b fencedBlock, file string) ([]evidence, []string) {
 			continue
 		}
 		out = append(out, evidence{ID: *raw.ID, Result: *raw.Result, Check: raw.Check, Env: *raw.Env, Via: via,
-			Artifact: raw.Artifact, ArtifactSHA: raw.ArtifactSHA, Snapshot: raw.Snapshot, File: file, Line: ln.no})
+			Artifact: raw.Artifact, ArtifactSHA: raw.ArtifactSHA, Snapshot: raw.Snapshot, Line: ln.no})
 	}
 	return out, errs
 }
 
-// ---- 快照比对 ----
+// ---- 快照 ----
 
+// decodeSnapshot 逐项校验快照：必需字段非空，paths 为 "*" 或非空字符串数组，untracked 每条含非空 path 与 sha256。
 func decodeSnapshot(raw json.RawMessage) (snapshot, string) {
 	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
+	if json.Unmarshal(raw, &m) != nil || m == nil {
 		return snapshot{}, L("快照不是 JSON 对象")
 	}
-	for _, k := range snapshotKeys {
+	for _, k := range []string{"repo", "base", "head", "paths", "patch_sha256", "untracked"} {
 		if _, ok := m[k]; !ok {
 			return snapshot{}, fmt.Sprintf(L("快照缺少 %s"), k)
 		}
 	}
-	if u := bytes.TrimSpace(m["untracked"]); len(u) == 0 || u[0] != '[' {
-		return snapshot{}, L("untracked 必须是数组")
+	var v struct {
+		Repo      *string         `json:"repo"`
+		Base      *string         `json:"base"`
+		Head      *string         `json:"head"`
+		Paths     json.RawMessage `json:"paths"`
+		Patch     *string         `json:"patch_sha256"`
+		Untracked *[]struct {
+			Path   *string `json:"path"`
+			Sha256 *string `json:"sha256"`
+		} `json:"untracked"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return snapshot{}, L("快照字段类型不合法")
+	}
+	bad := L("快照字段为空或类型不合法")
+	if v.Repo == nil || *v.Repo == "" || v.Base == nil || *v.Base == "" || v.Head == nil || *v.Head == "" || v.Patch == nil || *v.Patch == "" {
+		return snapshot{}, bad
 	}
 	var s snapshot
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return snapshot{}, L("快照字段类型不合法")
+	s.Repo, s.Base, s.Head, s.PatchSha = *v.Repo, *v.Base, *v.Head, *v.Patch
+	var star string
+	if json.Unmarshal(v.Paths, &star) == nil {
+		if star != "*" {
+			return snapshot{}, bad
+		}
+		s.Paths = "*"
+	} else {
+		var list []string
+		if json.Unmarshal(v.Paths, &list) != nil || len(list) == 0 || slices.Contains(list, "") {
+			return snapshot{}, bad
+		}
+		s.Paths = list
+	}
+	if v.Untracked == nil {
+		return snapshot{}, bad
+	}
+	for _, u := range *v.Untracked {
+		if u.Path == nil || *u.Path == "" || u.Sha256 == nil || *u.Sha256 == "" {
+			return snapshot{}, bad
+		}
+		s.Untracked = append(s.Untracked, snapFile{Path: *u.Path, Sha256: *u.Sha256})
+	}
+	if s.Untracked == nil {
+		s.Untracked = []snapFile{}
 	}
 	return s, ""
 }
@@ -280,26 +322,16 @@ func pathsMatch(raw any, it indexItem) bool {
 		s, ok := raw.(string)
 		return ok && s == "*"
 	}
-	list, ok := raw.([]any)
+	list, ok := raw.([]string)
 	if !ok {
 		return false
 	}
-	got := make([]string, 0, len(list))
-	for _, x := range list {
-		s, ok := x.(string)
-		if !ok {
-			return false
-		}
-		got = append(got, s)
-	}
-	want := append([]string(nil), it.Paths...)
-	sort.Strings(got)
-	sort.Strings(want)
-	return slices.Equal(got, want)
+	return slices.Equal(normalizePaths(list), it.Paths)
 }
 
+// sameSnapshot 比较快照身份：解析后的 base、patch 与 untracked。head 不比较（提交不改变内容）。
 func sameSnapshot(a, b snapshot) bool {
-	if a.PatchSha != b.PatchSha || len(a.Untracked) != len(b.Untracked) {
+	if a.Base != b.Base || a.PatchSha != b.PatchSha || len(a.Untracked) != len(b.Untracked) {
 		return false
 	}
 	for i := range a.Untracked {
@@ -310,7 +342,7 @@ func sameSnapshot(a, b snapshot) bool {
 	return true
 }
 
-// ---- 运行态：快照缓存（判定用第一次结果；全部判定后重算一次核对） ----
+// ---- 运行态：快照缓存。判定用第一次结果；判定后整体重算核对。 ----
 
 type snapResult struct {
 	snap snapshot
@@ -328,15 +360,11 @@ type acceptRun struct {
 	calls []snapCall
 }
 
-func pathKey(paths []string) string {
-	if paths == nil {
-		return "*"
-	}
-	return "list:" + strings.Join(paths, "\x00")
-}
-
 func (r *acceptRun) snapshotOf(repo, base string, paths []string) (snapshot, error) {
-	key := repo + "\x00" + base + "\x00" + pathKey(paths)
+	key := repo + "\x00" + base + "\x00" + "*"
+	if paths != nil {
+		key = repo + "\x00" + base + "\x00" + "list:" + strings.Join(paths, "\x00")
+	}
 	if res, ok := r.cache[key]; ok {
 		return res.snap, res.err
 	}
@@ -346,7 +374,7 @@ func (r *acceptRun) snapshotOf(repo, base string, paths []string) (snapshot, err
 	return s, err
 }
 
-// changed：对每个已用于判定的快照再算一次；任一失败或不同即视为核对期间代码变化。
+// changed 对每个已取过的快照重算一次；任一失败或不同即为核对期间变化。
 func (r *acceptRun) changed() bool {
 	for _, c := range r.calls {
 		first := r.cache[c.key]
@@ -361,6 +389,7 @@ func (r *acceptRun) changed() bool {
 	return false
 }
 
+// checkSnapshot 比对证据快照与当前快照（3.4 第 5 步）。
 func (r *acceptRun) checkSnapshot(it indexItem, raw json.RawMessage) (string, string) {
 	if raw == nil {
 		return "unknown", L("快照缺失")
@@ -387,7 +416,7 @@ func (r *acceptRun) checkSnapshot(it indexItem, raw json.RawMessage) (string, st
 	if !pathsMatch(s.Paths, it) {
 		return "unknown", L("范围不符")
 	}
-	if !sameSnapshot(cur, s) {
+	if cur.PatchSha != s.PatchSha || !slices.Equal(cur.Untracked, s.Untracked) {
 		return "stale", L("代码已变")
 	}
 	return "match", ""
@@ -416,11 +445,8 @@ func artifactCheck(it indexItem, ev evidence) (string, string) {
 	return "", ""
 }
 
-// judge 按 3.4 的顺序给出有效性；先命中先定。via 与当前证据的选择在调用方完成。
+// judge 按 3.4 判定有效性。via 与选取在调用方完成；缺 check 排在快照与产物失败之后。
 func (r *acceptRun) judge(it indexItem, ev evidence) (validity, reason string, snapUsed bool) {
-	if ev.Result == "pass" && strings.TrimSpace(ev.Check) == "" {
-		return "unknown", L("pass 证据缺少 check"), false
-	}
 	if ev.Artifact != "" {
 		if v, why := artifactCheck(it, ev); v != "" {
 			return v, why, false
@@ -435,6 +461,9 @@ func (r *acceptRun) judge(it indexItem, ev evidence) (validity, reason string, s
 		}
 		note = L("代码未变")
 	}
+	if ev.Result == "pass" && strings.TrimSpace(ev.Check) == "" {
+		return "unknown", L("pass 证据缺少 check"), snapUsed
+	}
 	if it.Via == "local" || it.Via == "review" {
 		return "match", "", snapUsed
 	}
@@ -444,12 +473,11 @@ func (r *acceptRun) judge(it indexItem, ev evidence) (validity, reason string, s
 // ---- 分组、归属与输出 ----
 
 type acceptHandoff struct {
-	m          ledgerMessage
-	hasBlock   bool
-	items      []indexItem
-	errs       []string
-	eff        *acceptHandoff // 生效索引来源（自身带块则是自身）
-	unreadable bool
+	m        ledgerMessage
+	hasBlock bool
+	items    []indexItem
+	errs     []string
+	eff      *acceptHandoff // 生效索引来源：自身带块则是自身，否则是此前最近的带块交接
 }
 
 type acceptCand struct {
@@ -467,6 +495,10 @@ type acceptRow struct {
 	snapUsed bool
 }
 
+type acceptNote struct {
+	id, req, validity, reason string
+}
+
 type acceptGroup struct {
 	recipient string
 	handoffs  []*acceptHandoff
@@ -474,8 +506,8 @@ type acceptGroup struct {
 	unreadReq string
 	cands     map[string][]acceptCand
 	rows      []acceptRow
-	unindexed []string
-	history   []string
+	history   []acceptNote
+	unindexed []acceptNote
 }
 
 func (g *acceptGroup) handoffFor(req string) *acceptHandoff {
@@ -497,6 +529,15 @@ func splitReqs(s string) []string {
 	return out
 }
 
+// rowOwned：台账行的 req 必须属于本任务，实例段合法，且实例与发送者一致。否则该行不参与。
+func rowOwned(task string, m message) bool {
+	t, inst, ok := strings.Cut(m.Req, "/")
+	if !ok || t != task || !msgIDRe.MatchString(inst) {
+		return false
+	}
+	return inst[:strings.LastIndex(inst, "-")] == m.From
+}
+
 func acceptBodyPath(sub, req string) string {
 	_, inst, _ := strings.Cut(req, "/")
 	return filepath.Join(sub, inst+".md")
@@ -515,9 +556,13 @@ func readAcceptBody(sub, req string) (string, error) {
 	return string(b), err
 }
 
-// attributable：回报 rep 对请求 q 的证据能否填入收件人 g 的索引项 it。
+// attributable：回报 rep 对请求 q 的证据能否填入收件人 g 的索引项 it（rep 已通过答复关系校验）。
 func (r *acceptRun) attributable(g *acceptGroup, rep, q ledgerMessage, it indexItem) (bool, string) {
-	if rep.From == g.recipient {
+	switch kindOf(rep.From) {
+	case "worker":
+		if it.Via == "review" {
+			return false, L("review 只接受 Advisor")
+		}
 		h := g.handoffFor(q.Req)
 		if h == nil {
 			return false, L("执行请求不是合格交接")
@@ -526,8 +571,13 @@ func (r *acceptRun) attributable(g *acceptGroup, rep, q ledgerMessage, it indexI
 			return false, L("旧索引")
 		}
 		return true, ""
-	}
-	if kindOf(rep.From) == "advisor" && kindOf(q.From) == "owner" && it.Via == "review" {
+	case "advisor":
+		if it.Via != "review" {
+			return false, L("Advisor 只能填 review 项")
+		}
+		if kindOf(q.From) != "owner" {
+			return false, L("审查请求不是 Owner 发出")
+		}
 		reviews := splitReqs(q.Fields["reviews"])
 		if len(reviews) == 0 {
 			return false, L("审查未引用执行请求")
@@ -546,9 +596,24 @@ func (r *acceptRun) attributable(g *acceptGroup, rep, q ledgerMessage, it indexI
 		if old {
 			return false, L("旧索引")
 		}
-		return false, L("审查未引用执行请求")
+		return false, L("审查引用的执行请求不存在或不合格")
 	}
-	return false, L("回报方不是该索引的执行者或审查方")
+	return false, L("回报方不是执行者或审查方")
+}
+
+// answerReason：回报不答复请求时的原因（与 send.go answers 的判定一一对应）。
+func answerReason(rep, q ledgerMessage) string {
+	versionOK := q.Fields["handoff"] == "" || rep.Fields["handoff"] == q.Fields["handoff"] ||
+		(rep.Fields["handoff"] == "" && rep.Fields["status"] == "DONE")
+	switch {
+	case rep.From != q.To || rep.To != q.From:
+		return L("回报方向不符")
+	case !versionOK:
+		return L("版本不符")
+	case rep.deliveredFrom < q.deliveredFrom:
+		return L("回报早于请求生效")
+	}
+	return L("回报未送达")
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -560,9 +625,18 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-func (a *app) runAccept(sub string, snap snapFunc) error {
-	rows := readLedger(sub)
+func (a *app) runAccept(sub, task string, snap snapFunc) error {
+	var rows []message
+	var errs []string // 形如 file:line 或「台账第 N 条」的错误
+	for i, m := range readLedger(sub) {
+		if rowOwned(task, m) {
+			rows = append(rows, m)
+		} else {
+			errs = append(errs, fmt.Sprintf(L("台账第 %d 条 req 不属于本任务或发送实例不符，不参与核对：%s"), i+1, m.Req))
+		}
+	}
 	last, _, delivered := indexLedger(rows)
+	dead := deadRequests(rows)
 	run := &acceptRun{snap: snap, cache: map[string]snapResult{}}
 	groups := map[string]*acceptGroup{}
 	group := func(k string) *acceptGroup {
@@ -574,17 +648,22 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 		return g
 	}
 
-	// 1. 合格交接按收件人分组，取生效索引来源（带块的最后一条）。
+	// 1. 索引来源：只认 Owner→Worker 的合格交接。
 	for _, m := range delivered {
 		if m.Delivery != "SENT" || kindOf(m.From) != "owner" || m.Fields["handoff"] == "" || m.Fields["reply"] != "async" {
+			continue
+		}
+		text, err := readAcceptBody(sub, m.Req)
+		if kindOf(m.To) != "worker" {
+			if err == nil && hasAcceptBlock(text) {
+				errs = append(errs, fmt.Sprintf(L("%s 不是 Owner→Worker 交接，索引块不生效"), m.Req))
+			}
 			continue
 		}
 		g := group(m.To)
 		h := &acceptHandoff{m: m}
 		g.handoffs = append(g.handoffs, h)
-		text, err := readAcceptBody(sub, m.Req)
 		if err != nil {
-			h.unreadable = true
 			if g.unreadReq == "" {
 				g.unreadReq = m.Req
 			}
@@ -597,9 +676,9 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 				continue
 			}
 			h.hasBlock = true
-			items, errs := parseIndexBlock(b, file, m.Req, seen)
+			items, es := parseIndexBlock(b, file, seen)
 			h.items = append(h.items, items...)
-			h.errs = append(h.errs, errs...)
+			h.errs = append(h.errs, es...)
 		}
 		if h.hasBlock {
 			h.eff = h
@@ -609,15 +688,15 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 		}
 	}
 
-	// 2. 证据归属（只有合格回报会进入候选；其余记为历史或未索引）。
-	var evErrs []string
+	// 2. 证据归属：每条证据行归入候选，或记录拒绝原因（进历史、未索引或全任务未归属段）。
+	var globals []acceptNote
 	for _, m := range delivered {
 		if (m.Delivery != "SENT" && m.Delivery != "SYNC") || m.Fields["status"] == "" {
 			continue
 		}
 		text, err := readAcceptBody(sub, m.Req)
 		if err != nil {
-			evErrs = append(evErrs, fmt.Sprintf("%s %s", acceptBodyPath(sub, m.Req), L("正文无法读取，未计入证据")))
+			errs = append(errs, fmt.Sprintf("%s %s", acceptBodyPath(sub, m.Req), L("正文无法读取，未计入证据")))
 			continue
 		}
 		var evs []evidence
@@ -625,37 +704,55 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 			if b.kind != "evidence" {
 				continue
 			}
-			es, errs := parseEvidenceBlock(b, acceptBodyPath(sub, m.Req))
+			es, ee := parseEvidenceBlock(b, acceptBodyPath(sub, m.Req))
 			evs = append(evs, es...)
-			evErrs = append(evErrs, errs...)
+			errs = append(errs, ee...)
 		}
 		if len(evs) == 0 {
 			continue
 		}
-		q, ok := last[m.Fields["responds_to"]]
-		if !ok || q.Delivery != "SENT" || !m.answers(q.message, false) || m.deliveredFrom < q.deliveredFrom {
+		q, found := last[m.Fields["responds_to"]]
+		reject := ""
+		switch {
+		case !found:
+			reject = L("回报指向的请求不存在")
+		case q.Delivery != "SENT" && q.Delivery != "SYNC":
+			reject = L("回报指向的请求未送达")
+		case !m.answers(q.message, false):
+			reject = answerReason(m, q)
+		case m.deliveredFrom < q.deliveredFrom:
+			reject = L("回报早于请求生效")
+		}
+		var targets []string
+		if found && m.From == q.To && groups[q.To] != nil {
+			targets = append(targets, q.To)
+		}
+		if found && kindOf(m.From) == "advisor" {
+			for _, p := range splitReqs(q.Fields["reviews"]) {
+				if pm, ok := last[p]; ok && groups[pm.To] != nil && !slices.Contains(targets, pm.To) {
+					targets = append(targets, pm.To)
+				}
+			}
+		}
+		slices.Sort(targets)
+		if len(targets) == 0 {
+			why := reject
+			if why == "" {
+				switch {
+				case kindOf(m.From) != "advisor":
+					why = L("执行请求不是合格交接")
+				case len(splitReqs(q.Fields["reviews"])) == 0:
+					why = L("审查未引用执行请求")
+				default:
+					why = L("审查引用的执行请求不存在或不合格")
+				}
+			}
+			for _, e := range evs {
+				globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why})
+			}
 			continue
 		}
-		related := map[string]bool{}
-		if _, ok := groups[q.To]; ok && q.To == m.From {
-			related[q.To] = true
-		}
-		if kindOf(m.From) == "advisor" {
-			reviews := splitReqs(q.Fields["reviews"])
-			if len(reviews) == 0 {
-				for k := range groups {
-					related[k] = true
-				}
-			}
-			for _, p := range reviews {
-				if pm, ok := last[p]; ok {
-					if _, ok := groups[pm.To]; ok {
-						related[pm.To] = true
-					}
-				}
-			}
-		}
-		for _, x := range sortedKeys(related) {
+		for _, x := range targets {
 			g := groups[x]
 			if g.unreadReq != "" || g.cur == nil {
 				continue
@@ -668,21 +765,33 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 					}
 				}
 				if it == nil {
-					g.unindexed = append(g.unindexed, fmt.Sprintf("%s %s", e.ID, m.Req))
+					g.unindexed = append(g.unindexed, acceptNote{id: e.ID, req: m.Req})
 					continue
 				}
-				ok, why := run.attributable(g, m, q, *it)
+				ok, why := false, reject
+				if reject == "" {
+					ok, why = run.attributable(g, m, q, *it)
+				}
+				if ok && e.Via != it.Via {
+					ok, why = false, L("via 不符")
+				}
 				g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q, ok: ok, reason: why})
 			}
 		}
 	}
 
-	// 3. 每项选当前证据并判定。
+	// 3. 选取当前证据：先分流（不合格、via 不符、失效）全部入历史，只在剩余合格候选中取最后一条。
+	indexed := false
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
-		if g.unreadReq != "" || g.cur == nil {
+		if g.unreadReq != "" {
+			indexed = true
 			continue
 		}
+		if g.cur == nil {
+			continue
+		}
+		indexed = true
 		for _, it := range g.cur.items {
 			cands := g.cands[it.ID]
 			sort.SliceStable(cands, func(i, j int) bool {
@@ -691,57 +800,57 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 				}
 				return cands[i].ev.Line < cands[j].ev.Line
 			})
-			var live, all []acceptCand
+			var pool []acceptCand
 			for _, c := range cands {
-				if !c.ok {
-					g.history = append(g.history, fmt.Sprintf(L("%s（%s）：%s"), it.ID, c.r.Req, c.reason))
-					continue
+				switch {
+				case !c.ok:
+					g.history = append(g.history, acceptNote{id: it.ID, req: c.r.Req, validity: "-", reason: c.reason})
+				case !requestLiveWith(dead, c.r.message) || !requestLiveWith(dead, c.q.message):
+					g.history = append(g.history, acceptNote{id: it.ID, req: c.r.Req, validity: "stale", reason: L("已有替代/取消记录（可能尚未送达），待核对")})
+				default:
+					pool = append(pool, c)
 				}
-				all = append(all, c)
-				if requestLive(rows, c.r.message) && requestLive(rows, c.q.message) {
-					live = append(live, c)
-				}
-			}
-			var pick *acceptCand
-			dead := false
-			switch {
-			case len(live) > 0:
-				p := live[len(live)-1]
-				pick = &p
-			case len(all) > 0:
-				p := all[len(all)-1]
-				pick, dead = &p, true
-			}
-			for _, c := range all {
-				if pick != nil && c.r.Req == pick.r.Req && c.ev.Line == pick.ev.Line {
-					continue
-				}
-				why := L("被较新证据取代")
-				if !requestLive(rows, c.r.message) || !requestLive(rows, c.q.message) {
-					why = L("失效（已有替代或取消记录，可能尚未送达）")
-				}
-				g.history = append(g.history, fmt.Sprintf(L("%s（%s）：%s"), it.ID, c.r.Req, why))
 			}
 			row := acceptRow{item: it}
-			if pick != nil && pick.ev.Via != it.Via {
-				g.history = append(g.history, fmt.Sprintf(L("%s（%s）：%s"), it.ID, pick.r.Req, L("via 不符")))
-				pick = nil
-			}
-			if pick != nil {
-				row.cur = pick
-				if dead {
-					row.validity, row.reason = "stale", L("已有替代/取消记录（可能尚未送达），待核对")
-				} else {
-					row.validity, row.reason, row.snapUsed = run.judge(it, pick.ev)
+			if len(pool) > 0 {
+				c := pool[len(pool)-1]
+				for _, o := range pool[:len(pool)-1] {
+					g.history = append(g.history, acceptNote{id: it.ID, req: o.r.Req, validity: "-", reason: L("被较新证据取代")})
 				}
+				row.cur = &c
 			}
 			g.rows = append(g.rows, row)
 		}
 	}
+	if !indexed {
+		a.outf("%s\n", L("本任务未启用验收索引"))
+		return nil
+	}
 
-	// 4. 核对期间代码变化：所有快照相关项改为 unknown。
+	// 4. 判定前一次性取齐当前索引全部不同的 scope 快照；判定只用这份。
+	for _, k := range sortedKeys(groups) {
+		g := groups[k]
+		if g.cur == nil || g.unreadReq != "" {
+			continue
+		}
+		for _, it := range g.cur.items {
+			_, _ = run.snapshotOf(it.Repo, it.Base, it.pathsArg())
+		}
+	}
+	for _, k := range sortedKeys(groups) {
+		g := groups[k]
+		for i := range g.rows {
+			row := &g.rows[i]
+			if row.cur != nil {
+				row.validity, row.reason, row.snapUsed = run.judge(row.item, row.cur.ev)
+			}
+		}
+	}
+
+	// 5. 判定后整体重算；任一不同则所有快照相关项为 unknown。
 	moved := run.changed()
 	if moved {
+		a.outf("%s\n", L("核对期间代码变化"))
 		for _, g := range groups {
 			for i := range g.rows {
 				if g.rows[i].snapUsed {
@@ -749,20 +858,9 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 				}
 			}
 		}
-		a.outf("%s\n", L("核对期间代码变化"))
 	}
 
-	// 5. 输出。
-	indexed := false
-	for _, g := range groups {
-		if g.cur != nil || g.unreadReq != "" {
-			indexed = true
-		}
-	}
-	if !indexed {
-		a.outf("%s\n", L("本任务未启用验收索引"))
-		return nil
-	}
+	// 6. 输出。
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
 		if g.unreadReq != "" {
@@ -803,19 +901,29 @@ func (a *app) runAccept(sub string, snap snapFunc) error {
 			if val == "" {
 				val = "-"
 			}
-			a.outf(L("  %s（%s）：结果 %s，有效性 %s，证据 %s %s\n"), row.item.ID, kind, res, val, req, row.reason)
+			if row.reason != "" {
+				a.outf(L("  %s（%s）：结果 %s，有效性 %s，证据 %s，%s\n"), row.item.ID, kind, res, val, req, row.reason)
+			} else {
+				a.outf(L("  %s（%s）：结果 %s，有效性 %s，证据 %s\n"), row.item.ID, kind, res, val, req)
+			}
 		}
 		for _, h := range g.history {
-			a.outf(L("  历史 %s\n"), h)
+			a.outf(L("  历史 %s 证据 %s：有效性 %s，%s\n"), h.id, h.req, h.validity, h.reason)
 		}
 		for _, u := range g.unindexed {
-			a.outf(L("  未索引 %s\n"), u)
+			a.outf(L("  未索引 %s 证据 %s\n"), u.id, u.req)
 		}
 		a.outf(L("  汇总：必需 %d；已记录且快照匹配 %d/%d；外部证据 %d 项需人工核对；必需项缺证据 %d%s\n"), M, N, M, K, X, incomplete)
 	}
-	if len(evErrs) > 0 {
+	if len(globals) > 0 {
+		a.outf("%s\n", L("未归属证据："))
+		for _, n := range globals {
+			a.outf(L("  证据 %s（%s）：%s\n"), n.id, n.req, n.reason)
+		}
+	}
+	if len(errs) > 0 {
 		a.outf("%s\n", L("错误行："))
-		for _, e := range evErrs {
+		for _, e := range errs {
 			a.outf("  %s\n", e)
 		}
 	}

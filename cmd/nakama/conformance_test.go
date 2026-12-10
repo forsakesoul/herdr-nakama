@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -688,7 +689,7 @@ func TestConformanceAcceptance(t *testing.T) {
 	loadFixture(t, "common/acceptance.json", &f)
 	for _, c := range f.IndexLines {
 		b := fencedBlock{kind: "acceptance", closed: true, lines: []acceptLine{{no: 1, text: c.Line}}}
-		if _, errs := parseIndexBlock(b, "f", "src", map[string]bool{}); (len(errs) == 0) != c.OK {
+		if _, errs := parseIndexBlock(b, "f", map[string]bool{}); (len(errs) == 0) != c.OK {
 			t.Errorf("index %s: want ok=%v, errs=%v", c.Name, c.OK, errs)
 		}
 	}
@@ -705,5 +706,63 @@ func TestConformanceAcceptance(t *testing.T) {
 		if got, _, _ := r.judge(it, ev); got != c.Expect {
 			t.Errorf("judge %s: want %s, got %s", c.Name, c.Expect, got)
 		}
+	}
+}
+
+// 场景 fixture：经 runAccept 的实际归属与选取路径运行（不直接调用 judge）。
+func TestConformanceAcceptanceScenarios(t *testing.T) {
+	var f struct {
+		Scenarios []struct {
+			Name string `json:"name"`
+			Rows []struct {
+				Req    string            `json:"req"`
+				From   string            `json:"from"`
+				To     string            `json:"to"`
+				Fields map[string]string `json:"fields"`
+			} `json:"rows"`
+			Bodies map[string]string `json:"bodies"`
+			Expect []string          `json:"expect"`
+		} `json:"scenarios"`
+	}
+	loadFixture(t, "common/acceptance.json", &f)
+	indexRe := regexp.MustCompile(`\{INDEX:(\w+):(\w+)\}`)
+	evidRe := regexp.MustCompile(`\{EVID:(\w+):(\w+):(\w+)\}`)
+	for _, sc := range f.Scenarios {
+		t.Run(sc.Name, func(t *testing.T) {
+			sub, repo, base := acceptFixture(t)
+			fill := func(s string) string {
+				s = indexRe.ReplaceAllStringFunc(s, func(m string) string {
+					g := indexRe.FindStringSubmatch(m)
+					return "```nakama-acceptance\n" + indexLine(g[1], g[2], repo, base) + "\n```\n"
+				})
+				s = evidRe.ReplaceAllStringFunc(s, func(m string) string {
+					g := evidRe.FindStringSubmatch(m)
+					var snap any
+					if g[2] == "local" {
+						snap = gateSnapJSON(t, repo, base, nil)
+					}
+					return "```nakama-evidence\n" + evidenceLineResult(t, g[1], g[2], g[3], snap) + "\n```\n"
+				})
+				return s
+			}
+			var rows []message
+			for _, r := range sc.Rows {
+				fields := map[string]string{}
+				for k, v := range r.Fields {
+					fields[k] = strings.ReplaceAll(v, "{REPO}", repo)
+				}
+				rows = append(rows, message{Req: r.Req, From: r.From, To: r.To, Title: "t", Delivery: "SENT", Fields: fields})
+			}
+			for req, text := range sc.Bodies {
+				acceptBody(t, sub, req, fill(text))
+			}
+			acceptRowsFile(t, sub, rows...)
+			out := runAcceptOut(t, sub, takeSnapshot)
+			for _, want := range sc.Expect {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
