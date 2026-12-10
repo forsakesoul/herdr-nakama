@@ -181,6 +181,18 @@ Roles deliver every business message with `nakama send` instead of a hand-writte
 
 It is only a fingerprint that proves "the code has not changed" between two points; it says nothing about whether the change is acceptable.
 
+## Acceptance view
+
+`nakama accept --team <id> --task <task_id>` is read-only. It aligns the `nakama-acceptance` index block in the handoff body with the `nakama-evidence` blocks in each delivered report and reports every item as one of: result (`pass`, `fail`, `not_run`, `blocked`, or missing evidence) plus validity (`match`, `stale`, `unknown` or `external`). It never prints `ACCEPTED`; the last line is "the final verdict is the Owner's". Exit status is 0 whenever the view is produced, including for failures, blocked or unknown items and an incomplete index.
+
+- Index line (JSON Lines in the handoff): `{"id":"gate","required":true,"via":"local|ci|browser|manual|review","scope":{"repo":"<absolute worktree root>","base":"<rev>","paths":["cmd/nakama"]|"*"},"ref":"<clause>"}`. A malformed line, a duplicate `id` or an unclosed block is reported with `file:line` and marks the index incomplete; the readable items are still judged.
+- Evidence line (JSON Lines in a report): `{"id":"gate","result":"pass","check":"go test ./...","env":"local","artifact":"<path>","artifact_sha256":"<hex>","snapshot":<output of nakama snapshot, unchanged>}`. `env` is `local`, `ci:<run>`, `browser[:x]`, `manual[:x]`, or `review[:x]`; `via` is the part before the colon. A local result cannot fill a browser item.
+- Only a report that answers a qualifying handoff from the Owner counts (async, carrying `handoff`, delivered). Preheat requests and requests without `handoff` provide no index and cannot fill it. Advisor evidence fills only `via=review` items, through a review request that names the reviewed execution with `--set reviews=<req>`. When an index block is replaced, earlier evidence stays in the history as superseded.
+- `local` and `review` items are `match` only when the recorded snapshot still matches the current code: the same repository, base, paths, `patch_sha256` and untracked hashes. `ci`, `browser` and `manual` items are `external`, with a note when the snapshot still matches. A snapshot that changes while the view is being computed turns all snapshot-based items into `unknown`.
+- A report whose body exceeds the 64 KiB message limit cannot be sent. Its evidence is therefore missing, not truncated, and the item shows as missing evidence.
+
+The command does not write the ledger or the task directory, run the `check` commands or deliver messages. Running it twice on the same task gives the same output. The rules are in `spec/v1/08-acceptance.md`.
+
 ## Disbanding a team
 
 `nakama down --team <id>` (or `d` in the management menu) moves the team's state file to `$HERDR_PLUGIN_STATE_DIR/archive/<id>.json`. The anchor pane can then host a new team, and `init` / `send` / `rebind` / `status` no longer see the old one.

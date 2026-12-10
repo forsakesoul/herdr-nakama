@@ -98,6 +98,7 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
   nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]  # 替换角色实例（旧 pane 保留）
   nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录
   nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)        # 只读：输出代码快照指纹（JSON 一行）
+  nakama accept --team <id> --task <task_id>                                 # 只读：按交接包索引与回报证据逐项报告有效性（最终裁决由 Owner 作出）
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）
   nakama rules --team <id> [--from <成员键>] [--section <章节>]              # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节
   ` + restoreRulesUsage + `
@@ -142,6 +143,8 @@ func (a *app) dispatch(args []string) error {
 		return a.cmdSend(args)
 	case "snapshot":
 		return a.cmdSnapshot(args)
+	case "accept":
+		return a.cmdAccept(args)
 	case "restore-rules":
 		return a.cmdRestoreRules(args)
 	case "rules":

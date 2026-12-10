@@ -663,3 +663,47 @@ func TestConformanceOrcaLockKey(t *testing.T) {
 		t.Error("invalid UTF-8 must error")
 	}
 }
+
+// nakama accept 的块解析与 via/result 判定反例（spec/v1/08-acceptance.md）。
+func TestConformanceAcceptance(t *testing.T) {
+	var f struct {
+		IndexLines []struct {
+			Name string `json:"name"`
+			OK   bool   `json:"ok"`
+			Line string `json:"line"`
+		} `json:"index_lines"`
+		EvidenceLines []struct {
+			Name string `json:"name"`
+			OK   bool   `json:"ok"`
+			Line string `json:"line"`
+		} `json:"evidence_lines"`
+		Judge []struct {
+			Name   string `json:"name"`
+			Via    string `json:"via"`
+			Result string `json:"result"`
+			Check  string `json:"check"`
+			Expect string `json:"expect"`
+		} `json:"judge"`
+	}
+	loadFixture(t, "common/acceptance.json", &f)
+	for _, c := range f.IndexLines {
+		b := fencedBlock{kind: "acceptance", closed: true, lines: []acceptLine{{no: 1, text: c.Line}}}
+		if _, errs := parseIndexBlock(b, "f", "src", map[string]bool{}); (len(errs) == 0) != c.OK {
+			t.Errorf("index %s: want ok=%v, errs=%v", c.Name, c.OK, errs)
+		}
+	}
+	for _, c := range f.EvidenceLines {
+		b := fencedBlock{kind: "evidence", closed: true, lines: []acceptLine{{no: 1, text: c.Line}}}
+		if _, errs := parseEvidenceBlock(b, "f"); (len(errs) == 0) != c.OK {
+			t.Errorf("evidence %s: want ok=%v, errs=%v", c.Name, c.OK, errs)
+		}
+	}
+	for _, c := range f.Judge {
+		r := &acceptRun{cache: map[string]snapResult{}}
+		it := indexItem{ID: "x", Required: true, Via: c.Via}
+		ev := evidence{ID: "x", Result: c.Result, Check: c.Check, Env: c.Via, Via: c.Via}
+		if got, _, _ := r.judge(it, ev); got != c.Expect {
+			t.Errorf("judge %s: want %s, got %s", c.Name, c.Expect, got)
+		}
+	}
+}

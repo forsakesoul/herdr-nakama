@@ -39,7 +39,8 @@ MUST、MUST NOT、SHOULD、MAY 按 RFC 2119 理解。
 | `v1/05-compaction-gate.md` | 压缩窗口与输入锁 |
 | `v1/06-runtime-contract.md` | 运行时按操作的能力契约 |
 | `v1/07-rebind.md` | 重启后的重绑 |
+| `v1/08-acceptance.md` | 验收快照、验收索引与证据块、有效性判定（`nakama accept`） |
 | `v1/profiles/herdr.md` | Herdr 档案 |
-| `conformance/v1/common/` | 与运行时无关的 fixture：req 语法与上限、消息头、身份补全、台账状态视图与崩溃后补投、重绑判定与分步重放 |
+| `conformance/v1/common/` | 与运行时无关的 fixture：req 语法与上限、消息头、身份补全、台账状态视图与崩溃后补投、重绑判定与分步重放、验收块解析与判定反例 |
 | `conformance/v1/herdr/` | Herdr 档案 fixture：锁键 D0、输入框判定、门内换键场景、sync 等待与回读 |
 | `conformance/v1/MANIFEST.sha256` | 全部 fixture 的摘要，供外部副本核对 |

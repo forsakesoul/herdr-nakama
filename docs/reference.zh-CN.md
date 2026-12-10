@@ -181,6 +181,18 @@ nakama update [--check] [--yes]
 
 它只是证明两个时间点之间“代码未变”的指纹，不代表验收结论。
 
+## 验收视图
+
+`nakama accept --team <id> --task <task_id>` 只读。它把交接包正文中的 `nakama-acceptance` 索引块与各已送达回报中的 `nakama-evidence` 证据块对齐，逐项报告结果（`pass`、`fail`、`not_run`、`blocked` 或缺证据）与有效性（`match`、`stale`、`unknown` 或 `external`）。输出从不包含 ACCEPTED，末行固定为“最终裁决由 Owner 作出”。只要成功生成视图（包括 fail、blocked、unknown 与索引不完整），退出码都是 0。
+
+- 索引行（交接包中的 JSON Lines）：`{"id":"gate","required":true,"via":"local|ci|browser|manual|review","scope":{"repo":"<工作树根绝对路径>","base":"<rev>","paths":["cmd/nakama"]|"*"},"ref":"<条款>"}`。行格式错误、`id` 重复或块未闭合会以 `file:line` 报告并使索引标为不完整；其余可读项照常判定。
+- 证据行（回报中的 JSON Lines）：`{"id":"gate","result":"pass","check":"go test ./...","env":"local","artifact":"<路径>","artifact_sha256":"<hex>","snapshot":<nakama snapshot 原样输出>}`。`env` 为 `local`、`ci:<run>`、`browser[:x]`、`manual[:x]` 或 `review[:x]`，`via` 为冒号前的部分。本地证据不能填补 browser 项。
+- 只有针对 Owner 合格交接（异步、带 `handoff`、已送达）的回报才计入；预热请求与无 `handoff` 的请求不提供索引，也不能填入。Advisor 证据只填 `via=review` 的项，且审查请求须用 `--set reviews=<req>` 指明所审执行。换块后，旧块下的证据转入历史。
+- `local` 与 `review` 项只有在当前代码仍与记录快照一致（同一仓库、base、范围、`patch_sha256` 与 untracked 哈希）时才为 `match`；`ci`、`browser`、`manual` 项为 `external`，快照仍一致时附注“代码未变”。视图计算期间代码发生变化，所有快照相关项改为 `unknown`。
+- 正文超过 64 KiB 消息上限的回报无法发出，因此其证据缺失（显示为缺证据），实现不会截断快照。
+
+该命令不写台账与任务目录，不执行 `check` 命令，也不投递消息。同一任务目录重复运行结果一致。规则见 `spec/v1/08-acceptance.md`。
+
 ## 解散编组
 
 `nakama down --team <id>`（或管理菜单的 `d`）把编组的状态文件移到 `$HERDR_PLUGIN_STATE_DIR/archive/<id>.json`。此后锚点 pane 可以重新建组，`init` / `send` / `rebind` / `status` 都不再看到旧编组。
