@@ -747,11 +747,7 @@ func TestConformanceAcceptanceScenarios(t *testing.T) {
 			}
 			var rows []message
 			for _, r := range sc.Rows {
-				fields := map[string]string{}
-				for k, v := range r.Fields {
-					fields[k] = strings.ReplaceAll(v, "{REPO}", repo)
-				}
-				rows = append(rows, message{Req: r.Req, From: r.From, To: r.To, Title: "t", Delivery: "SENT", Fields: fields})
+				rows = append(rows, message{Req: r.Req, From: r.From, To: r.To, Title: "t", Delivery: "SENT", Fields: r.Fields})
 			}
 			for req, text := range sc.Bodies {
 				acceptBody(t, sub, req, fill(text))

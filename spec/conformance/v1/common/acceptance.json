@@ -1,5 +1,5 @@
 {
-  "_doc": "nakama accept 的块解析与少量判定反例（spec/v1/08-acceptance.md）。index_lines 与 evidence_lines 每行一个对象：ok=false 表示该行必须被记为错误，ok=true 表示必须解析通过且不产生错误。judge 为 via 与结果的判定反例，只使用不依赖快照的路径。 scenarios 经实际归属与选取路径运行（{REPO}、{BASE} 由驱动替换；{INDEX:id:via} 生成一行索引块；{EVID:id:via:result} 生成证据块，带当前快照（仅 local 与 review）；bodies 的键为请求号；expect 为输出中必须出现的子串）。",
+  "_doc": "nakama accept 的块解析与少量判定反例（spec/v1/08-acceptance.md）。index_lines 与 evidence_lines 每行一个对象：ok=false 表示该行必须被记为错误，ok=true 表示必须解析通过且不产生错误。judge 为 via 与结果的判定反例，只使用不依赖快照的路径。 scenarios 经实际归属与选取路径运行（{INDEX:id:via} 生成一行索引块；{EVID:id:via:result} 生成证据块，带当前快照（仅 local 与 review）；bodies 的键为请求号；expect 为输出中必须出现的子串）。",
   "index_lines": [
     {
       "name": "local_repo_all",

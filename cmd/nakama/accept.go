@@ -305,16 +305,25 @@ func decodeSnapshot(raw json.RawMessage) (snapshot, string) {
 	if v.Untracked == nil {
 		return snapshot{}, bad
 	}
+	s.Untracked = []snapFile{}
 	for _, u := range *v.Untracked {
 		if u.Path == nil || *u.Path == "" || u.Sha256 == nil || *u.Sha256 == "" {
 			return snapshot{}, bad
 		}
 		s.Untracked = append(s.Untracked, snapFile{Path: *u.Path, Sha256: *u.Sha256})
 	}
-	if s.Untracked == nil {
-		s.Untracked = []snapFile{}
-	}
 	return s, ""
+}
+
+// pathsKey 把快照或索引的范围归一为可比较的键：「*」或排序去重后的路径集合。
+func pathsKey(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []string:
+		return "list:" + strings.Join(normalizePaths(x), "\x00")
+	}
+	return fmt.Sprint(v)
 }
 
 func pathsMatch(raw any, it indexItem) bool {
@@ -323,26 +332,33 @@ func pathsMatch(raw any, it indexItem) bool {
 		return ok && s == "*"
 	}
 	list, ok := raw.([]string)
-	if !ok {
-		return false
-	}
-	return slices.Equal(normalizePaths(list), it.Paths)
+	return ok && slices.Equal(normalizePaths(list), it.Paths)
 }
 
-// sameSnapshot 比较快照身份：解析后的 base、patch 与 untracked。head 不比较（提交不改变内容）。
+// diffFields 返回两个快照身份中不同的项：解析后的 base、paths 集合、patch_sha256、untracked。head 不比较。
+func diffFields(a, b snapshot) []string {
+	var out []string
+	if a.Base != b.Base {
+		out = append(out, L("解析后的 base"))
+	}
+	if pathsKey(a.Paths) != pathsKey(b.Paths) {
+		out = append(out, L("paths 集合"))
+	}
+	if a.PatchSha != b.PatchSha {
+		out = append(out, "patch_sha256")
+	}
+	if !slices.Equal(a.Untracked, b.Untracked) {
+		out = append(out, "untracked")
+	}
+	return out
+}
+
+// sameSnapshot 比较快照身份：解析后的 base、paths 集合、patch 与 untracked。
 func sameSnapshot(a, b snapshot) bool {
-	if a.Base != b.Base || a.PatchSha != b.PatchSha || len(a.Untracked) != len(b.Untracked) {
-		return false
-	}
-	for i := range a.Untracked {
-		if a.Untracked[i] != b.Untracked[i] {
-			return false
-		}
-	}
-	return true
+	return len(diffFields(a, b)) == 0
 }
 
-// ---- 运行态：快照缓存。判定用第一次结果；判定后整体重算核对。 ----
+// ---- 运行态：快照缓存。判定用第一次结果；判定后对每个键再取一次。 ----
 
 type snapResult struct {
 	snap snapshot
@@ -363,7 +379,7 @@ type acceptRun struct {
 func (r *acceptRun) snapshotOf(repo, base string, paths []string) (snapshot, error) {
 	key := repo + "\x00" + base + "\x00" + "*"
 	if paths != nil {
-		key = repo + "\x00" + base + "\x00" + "list:" + strings.Join(paths, "\x00")
+		key = repo + "\x00" + base + "\x00" + "list:" + strings.Join(normalizePaths(paths), "\x00")
 	}
 	if res, ok := r.cache[key]; ok {
 		return res.snap, res.err
@@ -374,22 +390,30 @@ func (r *acceptRun) snapshotOf(repo, base string, paths []string) (snapshot, err
 	return s, err
 }
 
-// changed 对每个已取过的快照重算一次；任一失败或不同即为核对期间变化。
-func (r *acceptRun) changed() bool {
+// moved 对每个键再取一次快照，不在首个失败或差异处返回；返回全部原因。空结果表示未变化。
+func (r *acceptRun) moved() []string {
+	var out []string
 	for _, c := range r.calls {
+		name := c.repo + " " + pathsKey(c.paths)
 		first := r.cache[c.key]
 		if first.err != nil {
-			continue
+			out = append(out, fmt.Sprintf(L("首轮读取失败：%s：%v"), name, first.err))
 		}
 		s, err := r.snap(c.repo, c.base, c.paths)
-		if err != nil || !sameSnapshot(first.snap, s) {
-			return true
+		if err != nil {
+			out = append(out, fmt.Sprintf(L("次轮读取失败：%s：%v"), name, err))
+			continue
+		}
+		if first.err == nil {
+			if d := diffFields(first.snap, s); len(d) > 0 {
+				out = append(out, fmt.Sprintf(L("身份不同：%s（%s）"), name, strings.Join(d, "、")))
+			}
 		}
 	}
-	return false
+	return out
 }
 
-// checkSnapshot 比对证据快照与当前快照（3.4 第 5 步）。
+// checkSnapshot 比对证据快照与当前快照（3.4 第 2 步）。
 func (r *acceptRun) checkSnapshot(it indexItem, raw json.RawMessage) (string, string) {
 	if raw == nil {
 		return "unknown", L("快照缺失")
@@ -445,7 +469,7 @@ func artifactCheck(it indexItem, ev evidence) (string, string) {
 	return "", ""
 }
 
-// judge 按 3.4 判定有效性。via 与选取在调用方完成；缺 check 排在快照与产物失败之后。
+// judge 按 3.4 判定有效性；缺 check 排在快照与产物失败之后。
 func (r *acceptRun) judge(it indexItem, ev evidence) (validity, reason string, snapUsed bool) {
 	if ev.Artifact != "" {
 		if v, why := artifactCheck(it, ev); v != "" {
@@ -470,21 +494,69 @@ func (r *acceptRun) judge(it indexItem, ev evidence) (validity, reason string, s
 	return "external", note, snapUsed
 }
 
+// ---- 台账输入边界 ----
+
+// readOwnedLedger 按原始行号读取台账。空 req、外任务 req、实例段不合法、实例与发送者不符、非成员键的行给出带行号的诊断，不参与核对；其余行交给 indexLedger。
+func readOwnedLedger(path, task string) ([]message, []string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil
+	}
+	var rows []message
+	var diags []string
+	for i, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var m message
+		if json.Unmarshal([]byte(line), &m) != nil {
+			diags = append(diags, fmt.Sprintf("%s:%d %s", path, i+1, L("无法解析的台账行")))
+			continue
+		}
+		if reason := ledgerRowFault(task, m); reason != "" {
+			diags = append(diags, fmt.Sprintf("%s:%d %s", path, i+1, reason))
+			continue
+		}
+		rows = append(rows, m)
+	}
+	return rows, diags
+}
+
+func ledgerRowFault(task string, m message) string {
+	if m.Req == "" {
+		return L("req 为空")
+	}
+	t, inst, ok := strings.Cut(m.Req, "/")
+	if !ok || t != task {
+		return L("req 不属于本任务")
+	}
+	if !msgIDRe.MatchString(inst) {
+		return L("req 实例段不合法")
+	}
+	if inst[:strings.LastIndex(inst, "-")] != m.From {
+		return L("req 实例与发送者不符")
+	}
+	if !memberKeyRe.MatchString(m.From) {
+		return L("发送者不是成员键")
+	}
+	if !memberKeyRe.MatchString(m.To) {
+		return L("收件人不是成员键")
+	}
+	return ""
+}
+
 // ---- 分组、归属与输出 ----
 
 type acceptHandoff struct {
-	m        ledgerMessage
-	hasBlock bool
-	items    []indexItem
-	errs     []string
-	eff      *acceptHandoff // 生效索引来源：自身带块则是自身，否则是此前最近的带块交接
+	m     ledgerMessage
+	items []indexItem
+	errs  []string
+	eff   *acceptHandoff // 生效索引来源：自身带块则是自身，否则是此前最近的带块交接
 }
 
 type acceptCand struct {
-	ev     evidence
-	r, q   ledgerMessage
-	ok     bool
-	reason string
+	ev   evidence
+	r, q ledgerMessage
 }
 
 type acceptRow struct {
@@ -497,6 +569,7 @@ type acceptRow struct {
 
 type acceptNote struct {
 	id, req, validity, reason string
+	flagged                   bool // 全局段：id 不在任何有效索引中
 }
 
 type acceptGroup struct {
@@ -510,10 +583,21 @@ type acceptGroup struct {
 	unindexed []acceptNote
 }
 
+func (g *acceptGroup) displayable() bool { return g.cur != nil && g.unreadReq == "" }
+
 func (g *acceptGroup) handoffFor(req string) *acceptHandoff {
 	for _, h := range g.handoffs {
 		if h.m.Req == req {
 			return h
+		}
+	}
+	return nil
+}
+
+func (g *acceptGroup) item(id string) *indexItem {
+	for i := range g.cur.items {
+		if g.cur.items[i].ID == id {
+			return &g.cur.items[i]
 		}
 	}
 	return nil
@@ -527,15 +611,6 @@ func splitReqs(s string) []string {
 		}
 	}
 	return out
-}
-
-// rowOwned：台账行的 req 必须属于本任务，实例段合法，且实例与发送者一致。否则该行不参与。
-func rowOwned(task string, m message) bool {
-	t, inst, ok := strings.Cut(m.Req, "/")
-	if !ok || t != task || !msgIDRe.MatchString(inst) {
-		return false
-	}
-	return inst[:strings.LastIndex(inst, "-")] == m.From
 }
 
 func acceptBodyPath(sub, req string) string {
@@ -556,25 +631,59 @@ func readAcceptBody(sub, req string) (string, error) {
 	return string(b), err
 }
 
-// attributable：回报 rep 对请求 q 的证据能否填入收件人 g 的索引项 it（rep 已通过答复关系校验）。
-func (r *acceptRun) attributable(g *acceptGroup, rep, q ledgerMessage, it indexItem) (bool, string) {
-	switch kindOf(rep.From) {
-	case "worker":
-		if it.Via == "review" {
-			return false, L("review 只接受 Advisor")
+// buildGroups 把 Owner→Worker 的合格交接按收件人分组，并取生效索引来源。
+func buildGroups(sub string, delivered []ledgerMessage) (map[string]*acceptGroup, []string) {
+	groups := map[string]*acceptGroup{}
+	var errs []string
+	for _, m := range delivered {
+		if m.Delivery != "SENT" || kindOf(m.From) != "owner" || m.Fields["handoff"] == "" || m.Fields["reply"] != "async" {
+			continue
 		}
-		h := g.handoffFor(q.Req)
-		if h == nil {
-			return false, L("执行请求不是合格交接")
+		text, err := readAcceptBody(sub, m.Req)
+		if kindOf(m.To) != "worker" {
+			if err == nil && hasAcceptBlock(text) {
+				errs = append(errs, fmt.Sprintf(L("%s 不是 Owner→Worker 交接，索引块不生效"), m.Req))
+			}
+			continue
 		}
-		if h.eff != g.cur {
-			return false, L("旧索引")
+		g := groups[m.To]
+		if g == nil {
+			g = &acceptGroup{recipient: m.To, cands: map[string][]acceptCand{}}
+			groups[m.To] = g
 		}
-		return true, ""
-	case "advisor":
-		if it.Via != "review" {
-			return false, L("Advisor 只能填 review 项")
+		h := &acceptHandoff{m: m}
+		g.handoffs = append(g.handoffs, h)
+		if err != nil {
+			if g.unreadReq == "" {
+				g.unreadReq = m.Req
+			}
+			continue
 		}
+		seen := map[string]bool{}
+		file := acceptBodyPath(sub, m.Req)
+		hasBlock := false
+		for _, b := range extractFenced(text) {
+			if b.kind != "acceptance" {
+				continue
+			}
+			hasBlock = true
+			items, es := parseIndexBlock(b, file, seen)
+			h.items = append(h.items, items...)
+			h.errs = append(h.errs, es...)
+		}
+		if hasBlock {
+			h.eff = h
+			g.cur = h
+		} else {
+			h.eff = g.cur
+		}
+	}
+	return groups, errs
+}
+
+// attributable：回报 rep 对请求 q 的证据能否填入组 g 的索引项（回报方向与版本已由调用方核对）。
+func attributable(g *acceptGroup, rep, q ledgerMessage) (bool, string) {
+	if kindOf(rep.From) == "advisor" {
 		if kindOf(q.From) != "owner" {
 			return false, L("审查请求不是 Owner 发出")
 		}
@@ -598,105 +707,58 @@ func (r *acceptRun) attributable(g *acceptGroup, rep, q ledgerMessage, it indexI
 		}
 		return false, L("审查引用的执行请求不存在或不合格")
 	}
-	return false, L("回报方不是执行者或审查方")
+	h := g.handoffFor(q.Req)
+	if h == nil {
+		return false, L("执行请求不是合格交接")
+	}
+	if h.eff != g.cur {
+		return false, L("旧索引")
+	}
+	return true, ""
 }
 
-// answerReason：回报不答复请求时的原因（与 send.go answers 的判定一一对应）。
+// roleReason：按回报方角色与证据行的 env 判定（先于与索引项 via 的比较）。
+func roleReason(rep ledgerMessage, e evidence) string {
+	switch kindOf(rep.From) {
+	case "worker":
+		if e.Via == "review" {
+			return L("review 只接受 Advisor")
+		}
+	case "advisor":
+		if e.Via != "review" {
+			return L("Advisor 只能填 review 项")
+		}
+	}
+	return ""
+}
+
+// answerReason：与 send.go answers(q,false) 的严格规则一一对应，给出拒绝原因。
 func answerReason(rep, q ledgerMessage) string {
-	versionOK := q.Fields["handoff"] == "" || rep.Fields["handoff"] == q.Fields["handoff"] ||
-		(rep.Fields["handoff"] == "" && rep.Fields["status"] == "DONE")
 	switch {
 	case rep.From != q.To || rep.To != q.From:
 		return L("回报方向不符")
-	case !versionOK:
+	case q.Fields["handoff"] != "" && rep.Fields["handoff"] != q.Fields["handoff"]:
 		return L("版本不符")
+	case rep.Delivery != "SENT" && rep.Delivery != "SYNC":
+		return L("回报未送达")
 	case rep.deliveredFrom < q.deliveredFrom:
 		return L("回报早于请求生效")
 	}
-	return L("回报未送达")
+	return L("回报与请求不匹配")
 }
 
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (a *app) runAccept(sub, task string, snap snapFunc) error {
-	var rows []message
-	var errs []string // 形如 file:line 或「台账第 N 条」的错误
-	for i, m := range readLedger(sub) {
-		if rowOwned(task, m) {
-			rows = append(rows, m)
-		} else {
-			errs = append(errs, fmt.Sprintf(L("台账第 %d 条 req 不属于本任务或发送实例不符，不参与核对：%s"), i+1, m.Req))
-		}
-	}
-	last, _, delivered := indexLedger(rows)
-	dead := deadRequests(rows)
-	run := &acceptRun{snap: snap, cache: map[string]snapResult{}}
-	groups := map[string]*acceptGroup{}
-	group := func(k string) *acceptGroup {
-		g := groups[k]
-		if g == nil {
-			g = &acceptGroup{recipient: k, cands: map[string][]acceptCand{}}
-			groups[k] = g
-		}
-		return g
-	}
-
-	// 1. 索引来源：只认 Owner→Worker 的合格交接。
-	for _, m := range delivered {
-		if m.Delivery != "SENT" || kindOf(m.From) != "owner" || m.Fields["handoff"] == "" || m.Fields["reply"] != "async" {
-			continue
-		}
-		text, err := readAcceptBody(sub, m.Req)
-		if kindOf(m.To) != "worker" {
-			if err == nil && hasAcceptBlock(text) {
-				errs = append(errs, fmt.Sprintf(L("%s 不是 Owner→Worker 交接，索引块不生效"), m.Req))
-			}
-			continue
-		}
-		g := group(m.To)
-		h := &acceptHandoff{m: m}
-		g.handoffs = append(g.handoffs, h)
-		if err != nil {
-			if g.unreadReq == "" {
-				g.unreadReq = m.Req
-			}
-			continue
-		}
-		seen := map[string]bool{}
-		file := acceptBodyPath(sub, m.Req)
-		for _, b := range extractFenced(text) {
-			if b.kind != "acceptance" {
-				continue
-			}
-			h.hasBlock = true
-			items, es := parseIndexBlock(b, file, seen)
-			h.items = append(h.items, items...)
-			h.errs = append(h.errs, es...)
-		}
-		if h.hasBlock {
-			h.eff = h
-			g.cur = h
-		} else {
-			h.eff = g.cur
-		}
-	}
-
-	// 2. 证据归属：每条证据行归入候选，或记录拒绝原因（进历史、未索引或全任务未归属段）。
+// routeEvidence 把每条回报的证据行归入组（候选或历史），无法归入可展示组的进入全局段。
+func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledgerMessage, groups map[string]*acceptGroup) ([]acceptNote, []string) {
 	var globals []acceptNote
+	var errs []string
 	for _, m := range delivered {
 		if (m.Delivery != "SENT" && m.Delivery != "SYNC") || m.Fields["status"] == "" {
 			continue
 		}
+		file := acceptBodyPath(sub, m.Req)
 		text, err := readAcceptBody(sub, m.Req)
 		if err != nil {
-			errs = append(errs, fmt.Sprintf("%s %s", acceptBodyPath(sub, m.Req), L("正文无法读取，未计入证据")))
+			errs = append(errs, fmt.Sprintf("%s %s", file, L("正文无法读取，未计入证据")))
 			continue
 		}
 		var evs []evidence
@@ -704,7 +766,7 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 			if b.kind != "evidence" {
 				continue
 			}
-			es, ee := parseEvidenceBlock(b, acceptBodyPath(sub, m.Req))
+			es, ee := parseEvidenceBlock(b, file)
 			evs = append(evs, es...)
 			errs = append(errs, ee...)
 		}
@@ -720,78 +782,119 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 			reject = L("回报指向的请求未送达")
 		case !m.answers(q.message, false):
 			reject = answerReason(m, q)
-		case m.deliveredFrom < q.deliveredFrom:
-			reject = L("回报早于请求生效")
 		}
-		var targets []string
-		if found && m.From == q.To && groups[q.To] != nil {
-			targets = append(targets, q.To)
+		// 目标组：Worker 回报按被引用的交接定位；Advisor 回报按 reviews 引用的交接定位。
+		var targets []*acceptGroup
+		add := func(k string) {
+			if g := groups[k]; g != nil && g.displayable() && !slices.Contains(targets, g) {
+				targets = append(targets, g)
+			}
+		}
+		if found && m.From == q.To {
+			add(q.To)
 		}
 		if found && kindOf(m.From) == "advisor" {
 			for _, p := range splitReqs(q.Fields["reviews"]) {
-				if pm, ok := last[p]; ok && groups[pm.To] != nil && !slices.Contains(targets, pm.To) {
-					targets = append(targets, pm.To)
+				if pm, ok := last[p]; ok {
+					add(pm.To)
 				}
 			}
 		}
-		slices.Sort(targets)
+		slices.SortFunc(targets, func(a, b *acceptGroup) int { return strings.Compare(a.recipient, b.recipient) })
 		if len(targets) == 0 {
 			why := reject
 			if why == "" {
 				switch {
-				case kindOf(m.From) != "advisor":
-					why = L("执行请求不是合格交接")
-				case len(splitReqs(q.Fields["reviews"])) == 0:
-					why = L("审查未引用执行请求")
-				default:
+				case kindOf(m.From) == "advisor" && found && len(splitReqs(q.Fields["reviews"])) > 0:
 					why = L("审查引用的执行请求不存在或不合格")
+				case kindOf(m.From) == "advisor":
+					why = L("审查未引用执行请求")
+				case !found || groups[q.To] == nil:
+					why = L("执行请求不是合格交接")
+				default:
+					why = L("收件人没有可展示的索引")
 				}
 			}
 			for _, e := range evs {
-				globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why})
+				globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why, flagged: !indexHas(groups, e.ID)})
 			}
 			continue
 		}
-		for _, x := range targets {
-			g := groups[x]
-			if g.unreadReq != "" || g.cur == nil {
-				continue
-			}
+		for _, g := range targets {
 			for _, e := range evs {
-				var it *indexItem
-				for i := range g.cur.items {
-					if g.cur.items[i].ID == e.ID {
-						it = &g.cur.items[i]
-					}
+				why := reject
+				if why == "" {
+					why = roleReason(m, e)
 				}
+				it := g.item(e.ID)
 				if it == nil {
-					g.unindexed = append(g.unindexed, acceptNote{id: e.ID, req: m.Req})
+					g.unindexed = append(g.unindexed, acceptNote{id: e.ID, req: m.Req, reason: why})
 					continue
 				}
-				ok, why := false, reject
-				if reject == "" {
-					ok, why = run.attributable(g, m, q, *it)
+				if why == "" {
+					var ok bool
+					ok, why = attributable(g, m, q)
+					if ok && e.Via != it.Via {
+						ok, why = false, L("via 不符")
+					}
+					if ok {
+						g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q})
+						continue
+					}
 				}
-				if ok && e.Via != it.Via {
-					ok, why = false, L("via 不符")
-				}
-				g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q, ok: ok, reason: why})
+				g.history = append(g.history, acceptNote{id: e.ID, req: m.Req, validity: "-", reason: why})
 			}
 		}
 	}
+	return globals, errs
+}
 
-	// 3. 选取当前证据：先分流（不合格、via 不符、失效）全部入历史，只在剩余合格候选中取最后一条。
+// indexHas 报告 id 是否出现在任一可展示组的当前索引中。
+func indexHas(groups map[string]*acceptGroup, id string) bool {
+	for _, g := range groups {
+		if g.displayable() && g.item(id) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (a *app) runAccept(sub, task string, snap snapFunc) error {
+	rows, errs := readOwnedLedger(filepath.Join(sub, ledgerName), task)
+	last, _, delivered := indexLedger(rows)
+	dead := deadRequests(rows)
+	groups, gerrs := buildGroups(sub, delivered)
+	errs = append(errs, gerrs...)
+	globals, rerrs := routeEvidence(sub, delivered, last, groups)
+	errs = append(errs, rerrs...)
+
 	indexed := false
+	for _, g := range groups {
+		if g.cur != nil || g.unreadReq != "" {
+			indexed = true
+		}
+	}
+	if !indexed {
+		a.outf("%s\n", L("本任务未启用验收索引"))
+		return nil
+	}
+
+	// 选取当前证据：可展示组内，失效候选入历史（stale），只在剩余候选中取最后一条。
+	run := &acceptRun{snap: snap, cache: map[string]snapResult{}}
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
-		if g.unreadReq != "" {
-			indexed = true
+		if !g.displayable() {
 			continue
 		}
-		if g.cur == nil {
-			continue
-		}
-		indexed = true
 		for _, it := range g.cur.items {
 			cands := g.cands[it.ID]
 			sort.SliceStable(cands, func(i, j int) bool {
@@ -802,14 +905,11 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 			})
 			var pool []acceptCand
 			for _, c := range cands {
-				switch {
-				case !c.ok:
-					g.history = append(g.history, acceptNote{id: it.ID, req: c.r.Req, validity: "-", reason: c.reason})
-				case !requestLiveWith(dead, c.r.message) || !requestLiveWith(dead, c.q.message):
+				if !requestLiveWith(dead, c.r.message) || !requestLiveWith(dead, c.q.message) {
 					g.history = append(g.history, acceptNote{id: it.ID, req: c.r.Req, validity: "stale", reason: L("已有替代/取消记录（可能尚未送达），待核对")})
-				default:
-					pool = append(pool, c)
+					continue
 				}
+				pool = append(pool, c)
 			}
 			row := acceptRow{item: it}
 			if len(pool) > 0 {
@@ -822,15 +922,11 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 			g.rows = append(g.rows, row)
 		}
 	}
-	if !indexed {
-		a.outf("%s\n", L("本任务未启用验收索引"))
-		return nil
-	}
 
-	// 4. 判定前一次性取齐当前索引全部不同的 scope 快照；判定只用这份。
+	// 判定前一次性取齐当前索引全部不同的 scope 快照（含首轮失败）；判定只用这份。
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
-		if g.cur == nil || g.unreadReq != "" {
+		if !g.displayable() {
 			continue
 		}
 		for _, it := range g.cur.items {
@@ -840,18 +936,20 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
 		for i := range g.rows {
-			row := &g.rows[i]
-			if row.cur != nil {
+			if row := &g.rows[i]; row.cur != nil {
 				row.validity, row.reason, row.snapUsed = run.judge(row.item, row.cur.ev)
 			}
 		}
 	}
 
-	// 5. 判定后整体重算；任一不同则所有快照相关项为 unknown。
-	moved := run.changed()
-	if moved {
+	// 判定后对每个键再取一次；任一失败或不同，所有快照相关项为 unknown。
+	if reasons := run.moved(); len(reasons) > 0 {
 		a.outf("%s\n", L("核对期间代码变化"))
-		for _, g := range groups {
+		for _, r := range reasons {
+			a.outf(L("  核对：%s\n"), r)
+		}
+		for _, k := range sortedKeys(groups) {
+			g := groups[k]
 			for i := range g.rows {
 				if g.rows[i].snapUsed {
 					g.rows[i].validity, g.rows[i].reason = "unknown", L("核对期间代码变化")
@@ -860,14 +958,14 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 		}
 	}
 
-	// 6. 输出。
+	// 输出。
 	for _, k := range sortedKeys(groups) {
 		g := groups[k]
 		if g.unreadReq != "" {
 			a.outf(L("== 收件人 %s ==\n  索引来源 %s 正文无法读取：unknown\n"), g.recipient, g.unreadReq)
 			continue
 		}
-		if g.cur == nil {
+		if !g.displayable() {
 			continue
 		}
 		incomplete := ""
@@ -911,14 +1009,22 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 			a.outf(L("  历史 %s 证据 %s：有效性 %s，%s\n"), h.id, h.req, h.validity, h.reason)
 		}
 		for _, u := range g.unindexed {
-			a.outf(L("  未索引 %s 证据 %s\n"), u.id, u.req)
+			if u.reason != "" {
+				a.outf(L("  未索引 %s 证据 %s：%s\n"), u.id, u.req, u.reason)
+			} else {
+				a.outf(L("  未索引 %s 证据 %s\n"), u.id, u.req)
+			}
 		}
 		a.outf(L("  汇总：必需 %d；已记录且快照匹配 %d/%d；外部证据 %d 项需人工核对；必需项缺证据 %d%s\n"), M, N, M, K, X, incomplete)
 	}
 	if len(globals) > 0 {
 		a.outf("%s\n", L("未归属证据："))
 		for _, n := range globals {
-			a.outf(L("  证据 %s（%s）：%s\n"), n.id, n.req, n.reason)
+			if n.flagged {
+				a.outf(L("  证据 %s（%s）：%s（未索引）\n"), n.id, n.req, n.reason)
+			} else {
+				a.outf(L("  证据 %s（%s）：%s\n"), n.id, n.req, n.reason)
+			}
 		}
 	}
 	if len(errs) > 0 {
