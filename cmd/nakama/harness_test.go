@@ -358,7 +358,12 @@ func fakeHerdr(args []string) {
 			errOut("server_unavailable")
 		}
 		if get(6) == "ansi" {
-			if screen := os.Getenv("FAKE_COMPOSER"); screen != "" {
+			screen := os.Getenv("FAKE_COMPOSER")
+			if path := os.Getenv("FAKE_COMPOSER_FILE"); path != "" {
+				b, _ := os.ReadFile(path) // 用例可在运行中改写这个文件来模拟对话框消失；缺失或为空时用默认屏
+				screen = string(b)
+			}
+			if screen != "" {
 				fmt.Println(screen)
 				break
 			}

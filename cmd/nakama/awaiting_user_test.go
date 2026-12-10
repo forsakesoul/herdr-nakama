@@ -14,7 +14,7 @@ const (
 		"\x1b[38;2;102;102;102m────────\x1b[0m\r\n  4. Chat about this\r\n\r\n" +
 		"\x1b[0m\x1b[38;2;102;102;102mEnter to select · ↑/↓ to navigate · Esc to cancel\x1b[0m"
 	claudePerm  = " Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n Esc to cancel · Tab to amend\r\n"
-	claudeTrust = "Do you trust the files in this folder?\r\n\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n\r\n Enter to confirm · Esc to cancel"
+	claudeTrust = "Do you trust the files in this folder?\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel"
 	claudeEmpty = "────────\r\n❯ \r\n────────\r\n  ⏵⏵ accept edits on"
 )
 
@@ -64,19 +64,25 @@ func TestSendAwaitingUserDialog(t *testing.T) {
 
 	// 对话框持续约 1.5 秒后消失：--wait-idle 1s 也能送达，等待用户期间不消耗额度。
 	t.Setenv("FAKE_STATUS", "done")
-	t.Setenv("FAKE_COMPOSER", claudeAsk)
+	t.Setenv("FAKE_COMPOSER", "")
+	screenFile := filepath.Join(e.root, "composer.txt")
+	os.WriteFile(screenFile, []byte(claudeAsk), 0o644)
+	t.Setenv("FAKE_COMPOSER_FILE", screenFile)
+	cleared := make(chan struct{})
 	go func() {
+		defer close(cleared)
 		time.Sleep(1500 * time.Millisecond)
-		os.Setenv("FAKE_COMPOSER", "")
+		os.WriteFile(screenFile, nil, 0o644)
 	}()
 	has(t, e.mustRun("send", "--team", id, "--from", "O1", "--resend", "op/O1-000", "--wait-idle", "1s"), "delivery=SENT", "对话框消失后送达")
+	<-cleared
 	eq(t, len(e.prompts(name)), prompts+1, "一次投递")
 
 	// 硬上限：对话框一直不消失，累计等待到上限后 timeout，仍为 NOT_SENT。
 	old := awaitingUserCap
 	awaitingUserCap = 300 * time.Millisecond
 	defer func() { awaitingUserCap = old }()
-	t.Setenv("FAKE_COMPOSER", claudeAsk)
+	os.WriteFile(screenFile, []byte(claudeAsk), 0o644)
 	has(t, e.mustFail("send", "--team", id, "--from", "O1", "--resend", "op/O1-001", "--wait-idle", "30m"), "timeout", "硬上限")
 	eq(t, lastRow(sub, "op/O1-001").Delivery, "NOT_SENT", "台账保留未投递")
 }
