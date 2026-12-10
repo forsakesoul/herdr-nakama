@@ -110,7 +110,7 @@
 
 - 发送命令在投递前核对收件人身份与状态：仅 idle/done 才投递；working 时最多等待 60 秒一次，仍不可用、blocked/unknown 或身份漂移则不投递，输出 delivery=NOT_SENT 并以非零退出。
 - NOT_SENT 时正文与 req 已落盘：标 RELAY_PENDING 并停止受影响推进，不代答审批、不循环等待。用宿主的后台任务运行发送命令的 --resend <req> --wait-idle 30m 补投，以后台任务的完成通知为结果；不用定时唤醒或循环轮询补投。原因为 compacting（收件人处于压缩窗口）或 context_full（收件人上下文将满）时同样后台补投，不改投他人；命令拒绝后台补投（收件人引擎的空闲状态不可靠、缺少冻结身份、请求已取消或替代）时，按其提示人工核对后再 --resend <req>。
-- 读到对方 delivery 仍为 NOT_SENT/UNKNOWN 的回报文件只算补读：可据此准备下一步，但发出依赖它的恢复、续接或新业务请求前，先结束本轮，等它实际送达（后台补投完成）再推进；不轮询任务目录等待消息文件出现，收到与否以投递的 prompt 或台账 delivery=SENT 为准。
+- 读到对方 delivery 仍为 NOT_SENT 的回报文件只算补读：可据此准备下一步，但发出依赖它的恢复前，先结束本轮；暂停/阻塞事件仍为 NOT_SENT 时，收到该通知后再发恢复。不轮询任务目录等待消息文件出现，收到与否以投递的 prompt 或台账 delivery=SENT 为准。
 - delivery=UNKNOWN 表示投递结果不明：先 get/read 核对是否已送达，确认未送达才 --resend；接收方对同 req 只推进一次。
 
 ## reply 状态机与恢复

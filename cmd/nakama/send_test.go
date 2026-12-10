@@ -928,7 +928,7 @@ func TestReportCannotConsumeAnUndeliveredResume(t *testing.T) {
 	send := func(from, to string, flags ...string) []string {
 		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", e.ctx, "--title", "test"}, flags...)
 	}
-	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-002"
 	e.mustRun(send("O1", "W1", "--reply", "async")...)
 	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req)...)
 	sub := filepath.Join(e.str("task_dir"), "op")
@@ -1169,17 +1169,18 @@ func TestResumeControlRefusedWhileEventUndelivered(t *testing.T) {
 		return len(readLedger(sub)), len(ents)
 	}
 	resumeArgs := send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+stop)
-	for _, d := range []string{"NOT_SENT", "UNKNOWN"} {
-		setEvent(d)
-		rows, files := state()
-		has(t, e.mustFail(resumeArgs...), "尚未送达（delivery="+d+"）", "事件 "+d+" 时拒绝恢复")
-		r2, f2 := state()
-		if r2 != rows || f2 != files {
-			t.Fatalf("%s：拒绝后台账行 %d→%d、文件 %d→%d 应不变", d, rows, r2, files, f2)
-		}
+	setEvent("NOT_SENT")
+	rows, files := state()
+	has(t, e.mustFail(resumeArgs...), "仍为 NOT_SENT", "事件 NOT_SENT 时拒绝恢复")
+	if r2, f2 := state(); r2 != rows || f2 != files {
+		t.Fatalf("拒绝后台账行 %d→%d、文件 %d→%d 应不变", rows, r2, files, f2)
 	}
+	setEvent("UNKNOWN")
+	has(t, e.mustRun(resumeArgs...), "投递结果不明（UNKNOWN）", "事件 UNKNOWN 时警告并放行")
 	setEvent("SENT")
-	e.mustRun(resumeArgs...)
+	if out := e.mustRun(resumeArgs...); strings.Contains(out, "UNKNOWN") {
+		t.Fatalf("事件 SENT 不应警告：%s", out)
+	}
 	has(t, e.mustRun("status", "--team", id), "WAITING  "+req, "事件送达后恢复生效")
 	// 带 status 的消费回报不受新守卫影响。
 	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "resumes="+stop, "--set", "resume_req="+resume)...)
