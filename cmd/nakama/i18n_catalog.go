@@ -15,10 +15,12 @@ var catalog = map[string][2]string{
 	"%s 记录 session=%s，观测到 session=%s（请以引擎的前台会话 ID 核对候选）":                                                      {"%s recorded session=%s, observed session=%s (verify the candidate against the foreground session ID in the engine)", "%s は記録 session=%s、観測 session=%s（エンジンの前面セッション ID と候補を照合してください）"},
 	"%s %s 会话绑定失配（binding=candidate，pane 与 terminal 未变）。请先运行 %s rebind --team %s --preflight，按预检证据核对前台会话 ID。": {"%s %s session binding mismatch (binding=candidate, same pane and terminal). Run %s rebind --team %s --preflight and check the foreground session ID against the evidence.", "%s %s のセッションのバインドが一致しません（binding=candidate、pane と terminal は変更なし）。まず %s rebind --team %s --preflight を実行し、結果を前面セッションの ID と照合してください。"},
 
-	"恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。":                       {"Resume control %s has not been delivered. End this turn and report after receiving its actual notification.", "再開指示 %s は未配信です。このターンを終え、実際の通知を受け取ってから報告してください。"},
-	"当前实例没有可读取的初始化请求。":                                       {"There is no pending initialization request for this instance.", "このインスタンスには読める初期化要求がありません。"},
-	"运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial": {"Run this command, read the full output, and initialize according to its role instructions: %s rules --team %s --initial", "次のコマンドを実行し、出力の全文を読み、役割の指示に従って初期化してください：%s rules --team %s --initial"},
-	"回报须使用原请求的任务：请设置 --task %s。":                             {"Use the original request's task for the reply: set --task %s.", "元のリクエストと同じタスクを指定してください：--task %s。"},
+	"暂停/阻塞事件 %s 仍为 NOT_SENT；请结束本轮，收到该通知后再发恢复。":                          {"pause/block event %s is still NOT_SENT; end this turn and send the resume after you are notified.", "一時停止・ブロックのイベント %s はまだ NOT_SENT です。このターンを終え、通知を受けてから再開を送ってください。"},
+	"暂停/阻塞事件 %s 的投递结果不明（UNKNOWN）：先用 herdr agent read 核实它是否已送达；仍继续发送恢复。": {"delivery of pause/block event %s is unknown (UNKNOWN): check with herdr agent read whether it arrived; the resume is sent anyway.", "一時停止・ブロックのイベント %s の配信結果が不明です（UNKNOWN）。herdr agent read で届いたか確認してください。再開は送信されます。"},
+	"恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。":                                  {"Resume control %s has not been delivered. End this turn and report after receiving its actual notification.", "再開指示 %s は未配信です。このターンを終え、実際の通知を受け取ってから報告してください。"},
+	"当前实例没有可读取的初始化请求。":                                                  {"There is no pending initialization request for this instance.", "このインスタンスには読める初期化要求がありません。"},
+	"运行以下命令，读取完整输出并按其中的角色指令初始化：%s rules --team %s --initial":            {"Run this command, read the full output, and initialize according to its role instructions: %s rules --team %s --initial", "次のコマンドを実行し、出力の全文を読み、役割の指示に従って初期化してください：%s rules --team %s --initial"},
+	"回报须使用原请求的任务：请设置 --task %s。":                                        {"Use the original request's task for the reply: set --task %s.", "元のリクエストと同じタスクを指定してください：--task %s。"},
 
 	"规则文件不是普通文件：%s": {"Rule file is not a regular file: %s", "ルールファイルが通常のファイルではありません: %s"},
 	"共享协议有变化：已有规则快照的编组会继续使用原规则。旧组若提示漂移，请按提示运行 restore-rules。\n":    {"The shared protocol changed. Teams with snapshots keep their rules. For a legacy team reporting drift, follow its restore-rules instructions.\n", "共有プロトコルが変わりました。スナップショットのあるチームは元のルールを使います。旧チームで差異が報告された場合は restore-rules の案内に従ってください。\n"},
