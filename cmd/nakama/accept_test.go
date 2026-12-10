@@ -735,6 +735,11 @@ func TestAcceptTable(t *testing.T) {
 			return runAcceptOut(t, sub, takeSnapshot)
 		}, want: []string{"未索引 old 证据 t/W1-000：旧索引"}},
 
+		{name: "h5-审查请求被cancels后两组只列一次", run: func(t *testing.T) string { return deadReviewCase(t, "cancels") },
+			want: []string{"（有效性 stale）", "涉及组 W1,W2", "已有替代/取消记录"}},
+		{name: "h5-审查请求被replaces后两组只列一次", run: func(t *testing.T) string { return deadReviewCase(t, "replaces") },
+			want: []string{"（有效性 stale）", "涉及组 W1,W2", "已有替代/取消记录"}},
+
 		{name: "h4-2-多组引用被拒的Advisor证据只在全局输出一次", run: func(t *testing.T) string {
 			sub, repo, base := acceptFixture(t)
 			indexBody(t, sub, "t/O1-001", scopeLine("review", "review", true, repo, base, `"*"`))
@@ -877,4 +882,32 @@ func groupSection(out, recipient string) string {
 		}
 	}
 	return rest[:end]
+}
+
+// deadReviewCase：审查请求 O1-003 同时引用 W1、W2 的有效交接且两组索引同一 review 项，随后被 field（cancels 或 replaces）失效。
+func deadReviewCase(t *testing.T, field string) string {
+	t.Helper()
+	sub, repo, base := acceptFixture(t)
+	indexBody(t, sub, "t/O1-001", scopeLine("review", "review", true, repo, base, `"*"`))
+	indexBody(t, sub, "t/O1-002", scopeLine("review", "review", true, repo, base, `"*"`))
+	acceptBody(t, sub, "t/O1-003", "审查请求\n")
+	acceptBody(t, sub, "t/O1-004", "失效\n")
+	evBody(t, sub, "t/A1-000", evLine(t, "review", "pass", "review", gateSnapJSON(t, repo, base, nil), nil))
+	acceptRowsFile(t, sub, handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h2"),
+		message{Req: "t/O1-003", From: "O1", To: "A1", Title: "审查", Delivery: "SENT", File: "t/O1-003",
+			Fields: map[string]string{"reviews": "t/O1-001,t/O1-002", "reply": "async"}},
+		replyRow("t/A1-000", "A1", "t/O1-003", ""),
+		message{Req: "t/O1-004", From: "O1", To: "A1", Title: "失效", Delivery: "SENT", File: "t/O1-004",
+			Fields: map[string]string{field: "t/O1-003", "reply": "async"}})
+	out := runAcceptOut(t, sub, takeSnapshot)
+	if n := strings.Count(out, "t/A1-000"); n != 1 {
+		t.Errorf("同一被拒行应只出现一次，实际 %d：\n%s", n, out)
+	}
+	for _, g := range []string{"W1", "W2"} {
+		sec := groupSection(out, g)
+		if !strings.Contains(sec, "已记录且快照匹配 0/1") || !strings.Contains(sec, "必需项缺证据 1") {
+			t.Errorf("%s 组应 0/1 缺证据 1：\n%s", g, out)
+		}
+	}
+	return out
 }

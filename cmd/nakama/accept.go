@@ -744,7 +744,7 @@ func answerReason(rep, q ledgerMessage) string {
 }
 
 // routeEvidence 把每条回报的证据行归入组（候选或历史），无法归入可展示组的进入全局段。
-func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledgerMessage, groups map[string]*acceptGroup) ([]acceptNote, []string) {
+func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledgerMessage, dead map[string]bool, groups map[string]*acceptGroup) ([]acceptNote, []string) {
 	var globals []acceptNote
 	var errs []string
 	for _, m := range delivered {
@@ -821,8 +821,8 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 		for _, e := range evs {
 			type outcome struct {
 				g         *acceptGroup
-				cand      bool
 				unindexed bool
+				stale     bool
 				reason    string
 			}
 			var outs []outcome
@@ -842,6 +842,8 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 					outs = append(outs, outcome{g: g, unindexed: true, reason: why})
 				case ok && e.Via != it.Via:
 					outs = append(outs, outcome{g: g, reason: L("via 不符")})
+				case ok && (!requestLiveWith(dead, m.message) || !requestLiveWith(dead, q.message)):
+					outs = append(outs, outcome{g: g, stale: true, reason: L("已有替代/取消记录（可能尚未送达），待核对")})
 				case ok:
 					g.cands[e.ID] = append(g.cands[e.ID], acceptCand{ev: e, r: m, q: q})
 					accepted = true
@@ -857,13 +859,18 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 				if o.unindexed {
 					o.g.unindexed = append(o.g.unindexed, acceptNote{id: e.ID, req: m.Req, reason: o.reason})
 				} else {
-					o.g.history = append(o.g.history, acceptNote{id: e.ID, req: m.Req, validity: "-", reason: o.reason})
+					validity := "-"
+					if o.stale {
+						validity = "stale"
+					}
+					o.g.history = append(o.g.history, acceptNote{id: e.ID, req: m.Req, validity: validity, reason: o.reason})
 				}
 				continue
 			}
-			names, why := make([]string, 0, len(outs)), ""
+			names, why, stale := make([]string, 0, len(outs)), "", false
 			for _, o := range outs {
 				names = append(names, o.g.recipient)
+				stale = stale || o.stale
 				if why == "" {
 					why = o.reason
 				}
@@ -871,7 +878,7 @@ func routeEvidence(sub string, delivered []ledgerMessage, last map[string]ledger
 			if why == "" {
 				why = L("id 不在涉及组的索引中")
 			}
-			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why, flagged: !indexHas(groups, e.ID), groups: strings.Join(names, ",")})
+			globals = append(globals, acceptNote{id: e.ID, req: m.Req, reason: why, flagged: !indexHas(groups, e.ID), groups: strings.Join(names, ","), validity: map[bool]string{true: "stale"}[stale]})
 		}
 	}
 	return globals, errs
@@ -902,7 +909,7 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 	dead := deadRequests(rows)
 	groups, gerrs := buildGroups(sub, delivered)
 	errs = append(errs, gerrs...)
-	globals, rerrs := routeEvidence(sub, delivered, last, groups)
+	globals, rerrs := routeEvidence(sub, delivered, last, dead, groups)
 	errs = append(errs, rerrs...)
 
 	indexed := false
@@ -931,14 +938,7 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 				}
 				return cands[i].ev.Line < cands[j].ev.Line
 			})
-			var pool []acceptCand
-			for _, c := range cands {
-				if !requestLiveWith(dead, c.r.message) || !requestLiveWith(dead, c.q.message) {
-					g.history = append(g.history, acceptNote{id: it.ID, req: c.r.Req, validity: "stale", reason: L("已有替代/取消记录（可能尚未送达），待核对")})
-					continue
-				}
-				pool = append(pool, c)
-			}
+			pool := cands
 			row := acceptRow{item: it}
 			if len(pool) > 0 {
 				c := pool[len(pool)-1]
@@ -1048,6 +1048,9 @@ func (a *app) runAccept(sub, task string, snap snapFunc) error {
 		a.outf("%s\n", L("未归属证据："))
 		for _, n := range globals {
 			a.outf(L("  证据 %s（%s）：%s"), n.id, n.req, n.reason)
+			if n.validity == "stale" {
+				a.outf("%s", L("（有效性 stale）"))
+			}
 			if n.groups != "" {
 				a.outf(L("（涉及组 %s）"), n.groups)
 			}

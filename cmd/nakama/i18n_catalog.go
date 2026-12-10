@@ -595,6 +595,7 @@ var catalog = map[string][2]string{
 	"  未索引 %s 证据 %s：%s\n":                             {"  unindexed %s evidence %s: %s\n", "  未索引 %s 証拠 %s：%s\n"},
 	"req 不属于本任务":                                      {"req does not belong to this task", "req がこのタスクに属しません"},
 	"无法解析的台账行":                                        {"unparseable ledger row", "解析できない台帳行"},
+	"（有效性 stale）":                                     {" (validity stale)", "（有効性 stale）"},
 	"（未索引）":                                           {" (unindexed)", "（未索引）"},
 	"（涉及组 %s）":                                        {" (groups involved: %s)", "（関係グループ %s）"},
 	"id 不在涉及组的索引中":                                    {"id is not in the index of the involved groups", "id が関係グループの索引にありません"},

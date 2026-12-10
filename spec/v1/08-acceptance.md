@@ -37,7 +37,7 @@
 ## 证据归属 `[impl]`
 
 - **ACC-12** 回报 R 只有满足以下全部条件才参与归属：已生效送达（delivered）、带 `status`、`responds_to=Q`、R 答复 Q（方向、版本、同步规则与 `send.go` `answers(q,false)` 的严格规则一致）、R 的生效行不早于 Q 的生效行。不满足时按 `answers` 的同一规则给出原因（回报方向不符、版本不符、回报早于请求生效、回报未送达、请求不存在）；例如 Q 带 `handoff` 而 R 漏写时报「版本不符」，不报「回报未送达」。并按下文 ACC-17 归入对应位置。
-- **ACC-13** 执行证据（worker）：Q 是 Owner 发给收件人 X 的合格交接（ACC-8），Q 属于 X 的当前索引，且 `R.From == X`。`env` 为 `review` 的行在 worker 回报中不合格，原因「review 只接受 Advisor」；该判定先于与索引项 `via` 的比较，故 Worker 的 review 证据填 local 项时也报此原因，而不是「via 不符」。`review` 项因此保持缺证据。`manual` 项由执行 Worker 以 `env=manual[:x]` 自填，正常结果为 external；有效性中的 artifact 失配或不可读、快照缺失或错误、缺 check 等 stale/unknown 仍优先于 external。
+- **ACC-13** 执行证据（worker）：Q 是 Owner 发给收件人 X 的合格交接（ACC-8），Q 属于 X 的当前索引，且 `R.From == X`。`env` 为 `review` 的行在 worker 回报中不合格，原因「review 只接受 Advisor」；该判定先于与索引项 `via` 的比较，故 Worker 的 review 证据填 local 项时也报此原因，而不是「via 不符」。`review` 项因此保持缺证据。`manual` 项由执行 Worker 以 `env=manual[:x]` 自填，正常结果为 external；有效性中的 artifact 失配或不可读、所附快照不完整或错误、缺 check 等 stale/unknown 仍优先于 external。
 - **ACC-14** 审查证据（advisor）：只能填 `via=review` 的项，且只走 reviews 分支。Q 是 Owner 发给 Advisor 的请求，且带 `reviews=<req>[,<req>…]`，其中至少一个 req 是某 Worker 的合格交接，并属于该 Worker 的当前索引。没有 `reviews` → 原因「审查未引用执行请求」；引用不存在或不合格的请求 → 原因「审查引用的执行请求不存在或不合格」。Advisor 回报只能填 `review` 项。
 - **ACC-15** 没有 Advisor 的编组中，`review` 项保持缺证据，由 Owner 裁决。独立审查要求只能由 Advisor 满足；Worker 自审不计入。
 - **ACC-16** 同一请求的重发（resend / RESULT_REPLAY）不抬高旧结果：按请求的首次登记顺序去重。转交（`via`）不改变 `From`，不赋予转交者身份。
