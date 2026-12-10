@@ -44,7 +44,7 @@
   - 输入框可证明为空（`05`、`06`）；
   - 不在压缩窗口内。
 
-  收件人 working 时最多等待 60 秒；不满足条件则记 `NOT_SENT` 并给出原因，原因包括 `compacting`、`context_full`、草稿未清等。发件人仅会话漂移时，MUST 登记 NOT_SENT（`note=sender_identity_drift`）且不投递，sender 记录观测身份；作者重绑之前，MUST 拒绝任何成员对这条消息的转交与补投。
+  收件人 working 时最多等待 60 秒；不满足条件则记 `NOT_SENT` 并给出原因，原因包括 `compacting`、`context_full`、`awaiting_user`、草稿未清等。收件人停在等待用户答复的对话框时记 `awaiting_user` 且不投递；后台补投在此期间不消耗等待额度，累计硬上限 24 小时。发件人仅会话漂移时，MUST 登记 NOT_SENT（`note=sender_identity_drift`）且不投递，sender 记录观测身份；作者重绑之前，MUST 拒绝任何成员对这条消息的转交与补投。
 
 ## 同步回报 `[impl]`
 
