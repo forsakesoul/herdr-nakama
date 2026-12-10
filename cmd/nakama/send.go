@@ -195,33 +195,59 @@ func (a *app) senderKey(t *Team, cliFrom string) (string, error) {
 // 发件人：在册、已初始化且冻结身份仍匹配的成员；send 与 rules 共用。
 // pane 被别的实例占用后，不能再以原成员名义写台账、发消息或读取规则。
 func (a *app) verifiedSender(t *Team, cliFrom string) (string, error) {
-	from, err := a.senderKey(t, cliFrom)
+	from, drift, err := a.senderOrDrift(t, cliFrom)
 	if err != nil {
 		return "", err
 	}
-	sr := t.role(from)
-	if !sr.Inited || sr.Stale || sr.Identity == nil {
-		return "", a.fail(L("发件人 %s 尚未初始化。"), from)
-	}
-	if obj, msg := a.verifyIdentity(t, from, sr.Identity, false); msg != "" {
-		if _, ok := fillSession(*sr.Identity, identOf(obj)); !ok {
-			return "", a.fail("%s", a.messageIdentityError(t, from, L("发件人"), *sr.Identity, obj, msg))
-		}
+	if drift != nil {
+		return "", a.fail("%s", a.driftText(t, L("发件人"), from))
 	}
 	return from, nil
 }
 
-func (a *app) messageIdentityError(t *Team, key, party string, expected Ident, obj runtime.Agent, reason string) string {
+// 同 verifiedSender，但把“仅会话漂移”单独交还（pane、terminal、name 都不变，只有 session 不同，fillSession 也不放行）：
+// 只有 cmdSend 新建消息的路径接受它，用来落账 NOT_SENT；其余调用方（rules、--resend、--wait-idle）仍按拒绝处理。
+func (a *app) senderOrDrift(t *Team, cliFrom string) (string, *Ident, error) {
+	from, err := a.senderKey(t, cliFrom)
+	if err != nil {
+		return "", nil, err
+	}
+	sr := t.role(from)
+	if !sr.Inited || sr.Stale || sr.Identity == nil {
+		return "", nil, a.fail(L("发件人 %s 尚未初始化。"), from)
+	}
+	if obj, msg := a.verifyIdentity(t, from, sr.Identity, false); msg != "" {
+		if _, ok := fillSession(*sr.Identity, identOf(obj)); !ok {
+			if observed, drifted := sessionDrift(t, from, *sr.Identity, obj); drifted {
+				return from, &observed, nil
+			}
+			return "", nil, a.fail("%s", a.messageIdentityError(t, from, L("发件人"), *sr.Identity, obj, msg))
+		}
+	}
+	return from, nil, nil
+}
+
+// 只有 session 变化：观测身份完整、任务名等于冻结名，且除 session 外与冻结身份（pane、terminal 等）一致。
+func sessionDrift(t *Team, key string, expected Ident, obj runtime.Agent) (Ident, bool) {
 	r, observed := t.role(key), identOf(obj)
 	if observed.complete() && obj.Name == r.Name &&
 		expected.Session != "" && observed.Session != "" && observed.Session != expected.Session {
 		expected.PaneID = string(r.Pane)
 		expected.Session = observed.Session
-		if sameIdent(expected, observed) {
-			return fmt.Sprintf(L("%s %s 会话绑定失配（binding=candidate，pane 与 terminal 未变）。请先运行 %s rebind --team %s --preflight，按预检证据核对前台会话 ID。"), party, key, a.cliPrefix(), t.TeamID)
-		}
+		return observed, sameIdent(expected, observed)
+	}
+	return Ident{}, false
+}
+
+func (a *app) messageIdentityError(t *Team, key, party string, expected Ident, obj runtime.Agent, reason string) string {
+	if _, drifted := sessionDrift(t, key, expected, obj); drifted {
+		return a.driftText(t, party, key)
 	}
 	return fmt.Sprintf(L("%s身份核验失败：%s"), party, reason)
+}
+
+func (a *app) driftText(t *Team, party, key string) string {
+	return fmt.Sprintf(L("%s %s 会话绑定失配（binding=candidate，pane 与 terminal 未变）。请先运行 %s rebind --team %s --preflight，按预检证据核对前台会话 ID。"), party, key, a.cliPrefix(), t.TeamID)
 }
 
 // 分配请求号并落盘：序号取本实例已有文件的最大值加一，硬链接已存在就换下一个号重试。
@@ -510,9 +536,14 @@ func (a *app) cmdSend(args []string) error {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	from, err := a.verifiedSender(t, first(v["--from"]))
+	from, drift, err := a.senderOrDrift(t, first(v["--from"]))
 	if err != nil {
 		return err
+	}
+	// 发件人仅会话漂移时只有“新建消息”可以落账（见下方）；补投、转交与同步答复仍按拒绝处理。
+	_, noDeliver := v["--no-deliver"]
+	if drift != nil && (first(v["--wait-idle"]) != "" || first(v["--resend"]) != "" || noDeliver) {
+		return a.fail("%s", a.driftText(t, L("发件人"), from))
 	}
 	if w := first(v["--wait-idle"]); w != "" {
 		d, err := time.ParseDuration(w)
@@ -625,8 +656,11 @@ func (a *app) cmdSend(args []string) error {
 			a.warnf(L("本编组已有 %d 个任务目录：交付后的新独立需求建议用户新建编组，已结任务可交由用户清理。"), n)
 		}
 	}
-	_, noDeliver := v["--no-deliver"]
 	m := message{From: from, To: to, Title: title, Fields: fields, Delivery: "NOT_SENT", Target: identCopy(t.role(to).Identity), Sender: identCopy(t.role(from).Identity)}
+	if drift != nil {
+		m.Sender = identCopy(drift)
+		m.Note = "sender_identity_drift"
+	}
 	if noDeliver {
 		m.Delivery = "SYNC"
 	}
@@ -646,7 +680,26 @@ func (a *app) cmdSend(args []string) error {
 		a.outf("req=%s delivery=%s to=%s file=%s\n", m.Req, m.Delivery, m.To, m.File)
 		return nil
 	}
+	if drift != nil {
+		// 已登记 NOT_SENT 且不投递；重绑确认新会话后，由本 pane 的 --resend 补投。
+		a.outf("req=%s delivery=%s to=%s file=%s\n", m.Req, m.Delivery, m.To, m.File)
+		return a.fail(L("发件人会话 ID 已漂移；消息已登记为 NOT_SENT（req=%s）；先运行 %s rebind --team %s --preflight 核对，重绑后在本 pane 运行 %s send --team %s --resend %s"),
+			m.Req, a.cliPrefix(), t.TeamID, a.cliPrefix(), t.TeamID, posixQuote(m.Req))
+	}
 	return a.finishSend(t, sub, &m, fields["reply"] == "sync")
+}
+
+// 漂移登记的消息在作者重绑确认新会话之前不得被任何人转交或补投：按消息本身判断，不看调用者。
+// 取首个登记行的 note（补投失败会追加新行覆盖末行 note）；作者重绑后在册身份与 sender 重新兼容，即解除。
+func senderDriftPending(t *Team, sub, req string) bool {
+	for _, row := range readLedger(sub) {
+		if row.Req != req {
+			continue
+		}
+		r := t.role(row.From)
+		return row.Note == "sender_identity_drift" && row.Sender != nil && r != nil && r.Identity != nil && !rosterMatches(*row.Sender, *r.Identity)
+	}
+	return false
 }
 
 // resend：沿用原请求号重投（重试、RESULT_REPLAY 补报）；发件人不是原作者时即为转交，原 from 不变。
@@ -668,6 +721,9 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	m := lastRow(sub, req)
 	if m == nil || m.File != filepath.Join(sub, inst+".md") || !readableFile(m.File) {
 		return a.fail(L("台账中没有可重投的消息：%s"), req)
+	}
+	if senderDriftPending(t, sub, req) {
+		return a.fail("%s", a.driftText(t, L("发件人"), m.From))
 	}
 	if cliTo != "" {
 		if m.To, err = a.memberRef(t, cliTo); err != nil {
@@ -762,7 +818,7 @@ func (a *app) statusTasks(t *Team) {
 			m := last[req].message
 			if m.Delivery == "NOT_SENT" || m.Delivery == "UNKNOWN" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", m.Delivery, req, m.From, m.To, m.Title))
-				hints[len(lines)-1] = a.resendHint(t, req, m)
+				hints[len(lines)-1] = a.resendHint(t, filepath.Join(t.TaskDir, k.name), req, m)
 			}
 			// 确证没送出去的请求只列为未送达，不再同时算作等待答复。
 			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || (m.Fields["status"] == "" && m.Fields["resumes"] != "") {
@@ -941,6 +997,9 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		if !rosterMatches(*m.Target, *r.Identity) {
 			return a.fail(L("%s 的在册身份与首次发送时不同（可能已重绑），不自动补投：按 status 提示人工核对。"), m.To)
 		}
+		if senderDriftPending(t, sub, req) {
+			return a.fail("%s", a.driftText(t, L("发件人"), m.From))
+		}
 		if from == m.From && m.Sender != nil && !rosterMatches(*m.Sender, *t.role(from).Identity) {
 			return a.fail(L("发件人 %s 的身份与首次发送时不同，不自动补投。"), from)
 		}
@@ -1040,7 +1099,7 @@ func (a *app) recipientBusy(r *Role, target Ident) bool {
 	return ok && sameTarget(target, identOf(o)) && o.Status == "working"
 }
 
-func (a *app) resendHint(t *Team, req string, m message) string {
+func (a *app) resendHint(t *Team, sub, req string, m message) string {
 	resender := m.From
 	if m.Via != "" {
 		resender = m.Via
@@ -1054,6 +1113,9 @@ func (a *app) resendHint(t *Team, req string, m message) string {
 			return fmt.Sprintf(L("收件人 %s 未完成初始化：先完成 init，再重跑 status 按提示处理。"), m.To)
 		}
 		return fmt.Sprintf(L("收件人 %s 身份待核对：由 Owner 核对身份并按协议处理。"), m.To)
+	}
+	if senderDriftPending(t, sub, req) {
+		return fmt.Sprintf(L("发件人 %s 会话 ID 已漂移，重绑前任何人都不能补投：先运行 %s rebind --team %s --preflight 核对并重绑，再在 %s 的 pane 中运行 %s send --team %s --resend %s"), m.From, a.cliPrefix(), t.TeamID, m.From, a.cliPrefix(), t.TeamID, posixQuote(req))
 	}
 	if m.Delivery == "UNKNOWN" {
 		return fmt.Sprintf(L("先确认原 send 已结束并重跑 status；仍为 UNKNOWN 时用 herdr agent read %s 核对 %s 是否已送达，确认未送达再在 %s 的 pane 中运行 %s send --team %s --resend %s"),
