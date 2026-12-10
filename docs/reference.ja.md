@@ -181,6 +181,18 @@ nakama update [--check] [--yes]
 
 これは 2 つの時点で「コードが変わっていない」ことを示す指紋にすぎず、受け入れの結論ではありません。
 
+## 受け入れビュー
+
+`nakama accept --team <id> --task <task_id>` は読み取り専用です。交接パケット本文の `nakama-acceptance` 索引ブロックと、配信済みの各回報の `nakama-evidence` 証拠ブロックを突き合わせ、各項目について結果（`pass`、`fail`、`not_run`、`blocked`、または証拠なし）と有効性（`match`、`stale`、`unknown`、`external`）を報告します。出力に ACCEPTED は含まれず、末行は常に「最終判定は Owner が行います」です。索引がない場合は「このタスクでは受け入れ索引が有効になっていません。」の 1 行だけを出力します。ビューが生成できた場合は、失敗・ブロック・unknown・索引不完全を含めて終了コードは 0 です。
+
+- 索引行（交接パケット内の JSON Lines）：`{"id":"gate","required":true,"via":"local|ci|browser|manual|review","scope":{"repo":"<ワークツリーの絶対ルート>","base":"<rev>","paths":["cmd/nakama"]|"*"},"ref":"<条項>"}`。形式不正・`id` の重複・未閉鎖のブロックは `file:line` で報告され、索引は不完全となります。読める項目は通常どおり判定されます。
+- 証拠行（回報内の JSON Lines）：`{"id":"gate","result":"pass","check":"go test ./...","env":"local","artifact":"<パス>","artifact_sha256":"<hex>","snapshot":<nakama snapshot の出力をそのまま>}`。`env` は `local`、`ci:<run>`、`browser[:x]`、`manual[:x]`、`review[:x]` のいずれかで、`via` はコロンより前の部分です。ローカルの証拠で browser 項目は埋められません。
+- Owner から Worker への適格な引き継ぎ（非同期、`handoff` 付き、配信済み）に対する回報だけが数えられます。Advisor 宛ての引き継ぎに含まれる索引ブロックは効力を持ちません。予熱の依頼や `handoff` のない依頼は索引を提供せず、埋めることもできません。チームに Advisor がいない場合、review 項目は証拠なしのままで Owner が判断します。Advisor の証拠は `via=review` の項目だけを埋め、レビュー依頼では `--set reviews=<req>` で対象の実行を指定します。索引ブロックが差し替えられると、旧いブロックの下の証拠は履歴に移ります。
+- `local` と `review` の項目は、記録されたスナップショットが現在のコードと一致する（同じリポジトリ、base、範囲、`patch_sha256`、untracked のハッシュ）場合にのみ `match` です。`ci`、`browser`、`manual` の項目は `external` で、スナップショットが一致する場合は「コードは変わっていません」と注記されます。ビューの計算中にコードが変わると、スナップショットに依存する項目はすべて `unknown` になります。
+- 本文が 64 KiB のメッセージ上限を超える回報は送信できないため、その証拠は欠落（証拠なしとして表示）になります。スナップショットは切り詰められません。
+
+このコマンドは台帳もタスクディレクトリも書き込まず、`check` コマンドを実行せず、メッセージも配信しません。同じタスクディレクトリで繰り返し実行すると結果は同じです。規則は `spec/v1/08-acceptance.md` を参照してください。
+
 ## チームの解散
 
 `nakama down --team <id>`（または管理メニューの `d`）は、チームの状態ファイルを `$HERDR_PLUGIN_STATE_DIR/archive/<id>.json` に移します。以後、アンカー pane で新しいチームを作成でき、`init` / `send` / `rebind` / `status` から古いチームは見えなくなります。

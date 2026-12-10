@@ -1,0 +1,216 @@
+{
+  "_doc": "nakama accept 的块解析与少量判定反例（spec/v1/08-acceptance.md）。index_lines 与 evidence_lines 每行一个对象：ok=false 表示该行必须被记为错误，ok=true 表示必须解析通过且不产生错误。judge 为 via 与结果的判定反例，只使用不依赖快照的路径。 scenarios 经实际归属与选取路径运行（{INDEX:id:via} 生成一行索引块；{EVID:id:via:result} 生成证据块，带当前快照（仅 local 与 review）；bodies 的键为请求号；expect 为输出中必须出现的子串）。",
+  "index_lines": [
+    {
+      "name": "local_repo_all",
+      "ok": true,
+      "line": "{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"/tmp/repo\",\"base\":\"abc123\",\"paths\":\"*\"}}"
+    },
+    {
+      "name": "list_paths_with_ref",
+      "ok": true,
+      "line": "{\"id\":\"ui\",\"required\":false,\"via\":\"browser\",\"scope\":{\"repo\":\"/tmp/repo\",\"base\":\"abc123\",\"paths\":[\"cmd/nakama\"]},\"ref\":\"x\",\"unknown\":1}"
+    },
+    {
+      "name": "missing_id",
+      "ok": false,
+      "line": "{\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"/tmp/repo\",\"base\":\"abc\",\"paths\":\"*\"}}"
+    },
+    {
+      "name": "bad_via",
+      "ok": false,
+      "line": "{\"id\":\"a\",\"required\":true,\"via\":\"tv\",\"scope\":{\"repo\":\"/tmp/repo\",\"base\":\"abc\",\"paths\":\"*\"}}"
+    },
+    {
+      "name": "relative_repo",
+      "ok": false,
+      "line": "{\"id\":\"a\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"repo\",\"base\":\"abc\",\"paths\":\"*\"}}"
+    },
+    {
+      "name": "empty_paths_array",
+      "ok": false,
+      "line": "{\"id\":\"a\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"/tmp/repo\",\"base\":\"abc\",\"paths\":[]}}"
+    },
+    {
+      "name": "not_json",
+      "ok": false,
+      "line": "{\"id\":\"a\""
+    }
+  ],
+  "evidence_lines": [
+    {
+      "name": "local_pass",
+      "ok": true,
+      "line": "{\"id\":\"gate\",\"result\":\"pass\",\"check\":\"go test\",\"env\":\"local\",\"snapshot\":{}}"
+    },
+    {
+      "name": "ci_with_run",
+      "ok": true,
+      "line": "{\"id\":\"ci\",\"result\":\"pass\",\"check\":\"job\",\"env\":\"ci:12345\"}"
+    },
+    {
+      "name": "ci_without_run",
+      "ok": false,
+      "line": "{\"id\":\"ci\",\"result\":\"pass\",\"check\":\"job\",\"env\":\"ci\"}"
+    },
+    {
+      "name": "unknown_result",
+      "ok": false,
+      "line": "{\"id\":\"gate\",\"result\":\"ACCEPTED\",\"env\":\"local\"}"
+    },
+    {
+      "name": "missing_env",
+      "ok": false,
+      "line": "{\"id\":\"gate\",\"result\":\"pass\",\"check\":\"go test\"}"
+    }
+  ],
+  "judge": [
+    {
+      "name": "external_with_check",
+      "via": "ci",
+      "result": "pass",
+      "check": "job",
+      "expect": "external"
+    },
+    {
+      "name": "pass_without_check_is_unknown",
+      "via": "ci",
+      "result": "pass",
+      "check": "",
+      "expect": "unknown"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "via_mismatch_keeps_pass",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        },
+        {
+          "req": "t/W1-001",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:gate:local}",
+        "t/W1-000": "{EVID:gate:local:pass}",
+        "t/W1-001": "{EVID:gate:browser:pass}"
+      },
+      "expect": [
+        "有效性 match",
+        "快照匹配 1/1",
+        "历史 gate 证据 t/W1-001：有效性 -，via 不符"
+      ]
+    },
+    {
+      "name": "wrong_req_same_id",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h2",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:gate:local}",
+        "t/O1-002": "{INDEX:gate:local}",
+        "t/W1-000": "{EVID:gate:local:pass}"
+      },
+      "expect": [
+        "结果 缺证据",
+        "历史 gate 证据 t/W1-000：有效性 -，旧索引",
+        "必需项缺证据 1"
+      ]
+    },
+    {
+      "name": "replaced_request_is_stale",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h2",
+            "reply": "async",
+            "replaces": "t/O1-001"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:gate:local}",
+        "t/O1-002": "替代交接",
+        "t/W1-000": "{EVID:gate:local:pass}"
+      },
+      "expect": [
+        "结果 缺证据",
+        "历史 gate 证据 t/W1-000：有效性 stale",
+        "必需项缺证据 1"
+      ]
+    }
+  ]
+}

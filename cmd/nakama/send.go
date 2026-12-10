@@ -943,6 +943,11 @@ func rosterMatches(target, roster Ident) bool {
 // 指令仍有效：它本身、它关联的执行请求（execution_request / resumes / responds_to）都没有出现在任何一行的
 // cancels / replaces / invalidates 中。尚未送达的取消也算：后台补投不得抢在取消之前补发。
 func requestLive(ledger []message, m message) bool {
+	return requestLiveWith(deadRequests(ledger), m)
+}
+
+// deadRequests 收集台账中已被取消、替代或失效的请求号；一次构造，多次判定时复用。
+func deadRequests(ledger []message) map[string]bool {
 	dead := map[string]bool{}
 	for _, e := range ledger {
 		for _, k := range []string{"cancels", "replaces", "invalidates"} {
@@ -953,6 +958,10 @@ func requestLive(ledger []message, m message) bool {
 			}
 		}
 	}
+	return dead
+}
+
+func requestLiveWith(dead map[string]bool, m message) bool {
 	if dead[m.Req] {
 		return false
 	}
