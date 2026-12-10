@@ -928,7 +928,7 @@ func TestReportCannotConsumeAnUndeliveredResume(t *testing.T) {
 	send := func(from, to string, flags ...string) []string {
 		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", e.ctx, "--title", "test"}, flags...)
 	}
-	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-002"
+	req, stop, resume := "op/O1-000", "op/W1-000", "op/O1-001"
 	e.mustRun(send("O1", "W1", "--reply", "async")...)
 	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", req)...)
 	sub := filepath.Join(e.str("task_dir"), "op")
