@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
-	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -268,11 +266,6 @@ func scaledEngine(eng string, n int) string {
 // watcher 要覆盖到锁释放之后，否则信号落在两者之间会绕过 defer 遗留锁。
 func (a *app) guarded(run func() error, okMsg, failMsg string) error {
 	stop := a.watchSignals()
-	// 真实 stderr 照旧收到原文；另存一份给失败结果页（#89：overlay 关掉后用户看不到 stderr）。
-	var captured bytes.Buffer
-	realStderr := a.stderr
-	a.stderr = io.MultiWriter(realStderr, &captured)
-	defer func() { a.stderr = realStderr }()
 	runErr := run()
 	if a.beforeUnlock != nil {
 		a.beforeUnlock()
@@ -286,10 +279,6 @@ func (a *app) guarded(run func() error, okMsg, failMsg string) error {
 	if runErr == nil {
 		a.outf("%s", okMsg)
 	} else {
-		// 失败原因留在结果页：前后各留一个换行，避免与菜单输出粘连。
-		if captured.Len() > 0 {
-			a.outf("\n%s\n", captured.String())
-		}
 		a.outf("%s", failMsg)
 	}
 	a.waitEnter()
@@ -397,7 +386,7 @@ func (a *app) teamMenu(cfg *config, id string) error {
 			a.outf("%s", m.text)
 		}
 	}
-	a.outf("%s", L("按字母选择操作，回车关闭（Ctrl-C 取消）。\n"))
+	a.outf("%s", L("按字母选择上面的操作（Ctrl-C 取消）。\n"))
 	a.outf("%s", L("选择 [回车关闭]: "))
 	in, err := a.readLine()
 	if err != nil {

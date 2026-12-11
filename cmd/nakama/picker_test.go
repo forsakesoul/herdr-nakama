@@ -458,9 +458,9 @@ func TestPickHeaderPerBranch(t *testing.T) {
 		hasNot(t, out, "管理编组", "不出现管理标题")
 	})
 	for lang, want := range map[string][2]string{
-		"zh": {"nakama：管理编组 ", "按字母选择操作，回车关闭"},
-		"en": {"nakama: manage team ", "Choose an action by letter"},
-		"ja": {"nakama：チーム ", "文字キーで操作を選び"},
+		"zh": {"nakama：管理编组 ", "按字母选择上面的操作"},
+		"en": {"nakama: manage team ", "Choose an action above by its letter"},
+		"ja": {"nakama：チーム ", "上の操作を文字キーで選んで"},
 	} {
 		t.Run("管理分支 "+lang, func(t *testing.T) {
 			e := newEnv(t)
@@ -478,28 +478,36 @@ func TestPickHeaderPerBranch(t *testing.T) {
 	}
 }
 
-// #89b：菜单里的动作失败时，原因留在结果页（stdout）；真实 stderr 仍收到原文。
-func TestPickMenuFailureShowsReasonOnStdout(t *testing.T) {
-	e := newEnv(t)
-	e.config("normal")
-	e.mustRun("up")
-	e.mustRun("init", "--team", e.teamID()) // add 的 phase 门槛：成员全部稳定
-	e.anchorEnv(t)
-	withTTY(t, true)
-	// 失败注入按 split 的全局计数判定：让下一次 split 失败。
-	b, _ := os.ReadFile(e.log + ".split")
-	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-	t.Setenv("NAKAMA_FAKE_SPLIT_FAIL_AT", strconv.Itoa(n+1))
-
-	var out, errOut syncBuf
-	a := &app{stdout: &out, stderr: &errOut, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader("n\n\ny\n\n"))}
-	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
-	defer a.unlockAll()
-	eq(t, a.cmdPick(nil) == nil, false, "split 失败应非零")
-	has(t, out.String(), "ERROR: ", "原因复制到结果页")
-	has(t, out.String(), "split 失败", "原因原文")
-	has(t, out.String(), "编组变更未完成，见上方信息。", "既有失败文案保留")
-	has(t, out.String(), "按回车关闭", "结果页仍等回车")
-	has(t, errOut.String(), "ERROR: ", "真实 stderr 照旧收到原文")
-	has(t, errOut.String(), "split 失败", "stderr 原文与结果页一致")
+// #89b：经真实入口运行 pick，stdout / stderr 分开收集：动作失败与菜单拒绝的原因都必须出现在
+// overlay 显示的 stdout 上（含 herdr 子进程的 stderr），不能只留在 stderr。
+func TestPickErrorsGoToStdout(t *testing.T) {
+	for name, c := range map[string]struct{ in, reason string }{
+		"动作失败": {"n\n\ny\n\n", "split 失败"},
+		"菜单拒绝": {"z\n\n", "未知选项：z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("normal")
+			e.mustRun("up")
+			e.mustRun("init", "--team", e.teamID()) // add 的 phase 门槛：成员全部稳定
+			e.anchorEnv(t)
+			// 失败注入按 split 的全局计数判定：让下一次 split 失败。
+			b, _ := os.ReadFile(e.log + ".split")
+			n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+			t.Setenv("NAKAMA_FAKE_SPLIT_FAIL_AT", strconv.Itoa(n+1))
+			exe, _ := os.Executable()
+			cmd := exec.Command(exe, "--hr-run-main", "pick")
+			cmd.Env = append(os.Environ(), "HERDR_PLUGIN_ROOT="+e.repoRoot, "NAKAMA_TEST_TTY=1")
+			cmd.Stdin = strings.NewReader(c.in)
+			var out, errOut syncBuf
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			if err := cmd.Run(); err == nil {
+				t.Fatalf("应非零退出：\n%s", out.String())
+			}
+			has(t, out.String(), "ERROR: ", "原因在 stdout")
+			has(t, out.String(), c.reason, "原因原文")
+			has(t, out.String(), "按回车关闭", "结果页仍等回车")
+			eq(t, errOut.String(), "", "stderr 不另留一份")
+		})
+	}
 }

@@ -177,6 +177,10 @@ func (a *app) dispatch(args []string) error {
 // 遗留锁按「不自动接管」fail-closed。
 func run(args []string) int {
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, root: pluginRoot(), st: newStore(), poll: time.Second, in: bufio.NewReader(os.Stdin)}
+	// pick 在 overlay 里运行，没有程序读它的 stderr：错误（含 herdr 子进程的）一律写到用户看得到的 stdout（#89）。
+	if len(args) > 0 && args[0] == "pick" {
+		a.stderr = a.stdout
+	}
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	// pick 的输入阶段不持锁、无副作用，让默认信号处理直接终止；执行阶段由 pick 自己启用。

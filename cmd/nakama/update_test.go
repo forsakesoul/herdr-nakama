@@ -156,6 +156,12 @@ func TestVersionWarnsOnStaleBinary(t *testing.T) {
 	eq(t, strings.Count(errOut, "WARN: "), 1, "单次命令只告警一次")
 }
 
+// #89a：插件根未知时不能拿当前目录去比对；cwd 设为本仓库根，那里有真实的 .git。
+func TestGitHeadEmptyRoot(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	eq(t, gitHead(""), "", "root 为空时静默")
+}
+
 // #89a：没有 VCS 信息的二进制与改动前逐字一致、完全静默。
 func TestNoBuildInfoNoWarning(t *testing.T) {
 	e := newEnv(t)

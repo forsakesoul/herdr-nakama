@@ -40,7 +40,11 @@ var (
 var (
 	readBuildInfo = debug.ReadBuildInfo
 	gitHead       = func(root string) string {
+		// 插件根未知时 git -C "" 会落到当前目录（可能是用户项目），只能静默；
 		// 不是 Git 工作树（发布包里 .git 不存在）：不启动子进程。
+		if root == "" {
+			return ""
+		}
 		if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
 			return ""
 		}
@@ -54,7 +58,7 @@ var (
 	}
 )
 
-// buildStamp：当前二进制自己的构建信息；ok=false 表示没有 VCS 信息（release 包、-buildvcs=false、go run）。
+// buildStamp：当前二进制自己的构建信息；ok=false 表示没有 VCS 信息（-buildvcs=false、go run、在非 Git 目录构建）。
 type buildStamp struct {
 	ok       bool
 	revision string
@@ -96,10 +100,10 @@ func (a *app) checkBinaryDrift() {
 		return
 	}
 	head := gitHead(a.root)
-	if head == "" || strings.HasPrefix(head, st.revision) {
+	if head == "" || head == st.revision {
 		return
 	}
-	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 已过期，请重新构建：go build -trimpath -o bin/nakama ./cmd/nakama"), short(st.revision), short(head))
+	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 可能已过期，请重新构建：go build -trimpath -o bin/nakama ./cmd/nakama"), short(st.revision), short(head))
 }
 
 func releaseBase() string {
