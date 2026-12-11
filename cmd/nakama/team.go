@@ -1056,6 +1056,7 @@ func (a *app) initRole(t *Team, rn string) int {
 		return 2
 	}
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
+	// Wait 必须远大于 herdr 的 5s stall 窗口：超时才能证明输入已被接受（stall 会先于超时报出）。
 	var res runtime.SubmitOutcome
 	if why := a.withComposerGate(*r.Identity, func() {
 		res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
@@ -1065,10 +1066,13 @@ func (a *app) initRole(t *Team, rn string) int {
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
 		return 2
 	}
-	if res.Kind != runtime.SubmitSent {
+	if res.Kind == runtime.SubmitTimeout {
+		// 已越过 stall 窗口仍在处理：输入已送达，按已发送收尾。
+		a.outf("%s\n", fmt.Sprintf(L("%s 初始化已送达，对端仍在处理（%s）；不重发。"), r.Name, res.Code))
+	} else if res.Kind != runtime.SubmitSent {
 		switch res.Kind {
-		case runtime.SubmitTimeout, runtime.SubmitStalled:
-			// 提交后超时：视为已投递未确认，不重发。
+		case runtime.SubmitStalled:
+			// 提交后停滞：视为已投递未确认，不重发。
 			a.warnf(L("%s 初始化已提交但未确认完成（%s）；不要重发，read 核对其回复。"), r.Name, res.Code)
 			t.Pending.Delivery = "UNKNOWN"
 			_ = a.save(t)
