@@ -110,7 +110,7 @@ func withGit(t *testing.T, head, builtVersion string) {
 		if args[0] == "rev-parse" {
 			return head
 		}
-		if args[0] == "show" && builtVersion != "" {
+		if args[0] == "show" && builtVersion != "" && args[1] == currentBuild().revision+":herdr-plugin.toml" {
 			return "version = \"" + builtVersion + "\"\n"
 		}
 		return ""
