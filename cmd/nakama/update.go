@@ -39,7 +39,7 @@ var (
 // 用构建时嵌入的 VCS 信息与源码树 HEAD 对比，让「二进制已过期」可见；两者缺一就静默。
 var (
 	readBuildInfo = debug.ReadBuildInfo
-	gitHead       = func(root string) string {
+	gitOut        = func(root string, args ...string) string {
 		// 插件根未知时 git -C "" 会落到当前目录（可能是用户项目），只能静默；
 		// 不是 Git 工作树（发布包里 .git 不存在）：不启动子进程。
 		if root == "" {
@@ -50,7 +50,7 @@ var (
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "HEAD").Output()
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output()
 		if err != nil { // git 缺失、超时、非零退出：静默降级。
 			return ""
 		}
@@ -99,11 +99,32 @@ func (a *app) checkBinaryDrift() {
 	if !st.ok {
 		return
 	}
-	head := gitHead(a.root)
+	head := gitOut(a.root, "rev-parse", "HEAD")
 	if head == "" || head == st.revision {
 		return
 	}
-	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 可能已过期，请重新构建：go build -trimpath -o bin/nakama ./cmd/nakama"), short(st.revision), short(head))
+	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 可能已过期。请由用户在 %s 重新构建（go build -trimpath -o bin/nakama ./cmd/nakama）；Agent 不要自行重建，告知用户即可"), short(st.revision), short(head), a.root)
+	// 二进制的版本号取自构建提交里的清单；构建提交不在本仓库时读不到，只保留上面的告警。
+	if m := versionLineRe.FindSubmatch([]byte(gitOut(a.root, "show", st.revision+":herdr-plugin.toml"))); m != nil {
+		a.noteBreaking(string(m[1]), a.localVersion())
+	}
+}
+
+// 版本约定（AGENTS.md）：不兼容变更在 0.x 升 minor，1.0 起升 major。from → to 跨过这类版本即为不兼容。
+func breaking(from, to string) bool {
+	f, t := strings.Split(strings.TrimPrefix(from, "v"), "."), strings.Split(strings.TrimPrefix(to, "v"), ".")
+	if len(f) < 2 || len(t) < 2 {
+		return false
+	}
+	return f[0] != t[0] || (f[0] == "0" && f[1] != t[1])
+}
+
+func (a *app) noteBreaking(from, to string) {
+	if !breaking(from, to) {
+		return
+	}
+	from, to = strings.TrimPrefix(from, "v"), strings.TrimPrefix(to, "v")
+	a.warnf(L("%s → %s 含不兼容变更：请用户先阅读发布说明 %s，按其中步骤处理已有编组与配置"), from, to, releaseBase()+"/releases/tag/v"+to)
 }
 
 func releaseBase() string {
@@ -177,6 +198,7 @@ func (a *app) cmdVersion(args []string) error {
 	}
 	if newer(tag, cur) {
 		a.outf(L("有新版本 %s，运行 nakama update 升级。\n"), tag)
+		a.noteBreaking(cur, tag)
 	} else {
 		a.outf(L("已是最新版本（最新发布 %s）。\n"), tag)
 	}
@@ -272,6 +294,7 @@ func (a *app) cmdUpdate(args []string) error {
 		return nil
 	}
 	a.outf(L("有新版本 %s（当前 %s）。\n"), tag, cur)
+	a.noteBreaking(cur, tag) // 确认与源码检出拒绝之前给出，用户能先读说明再决定
 	if check {
 		return nil
 	}

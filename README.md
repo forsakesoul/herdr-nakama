@@ -31,7 +31,7 @@ The name is a tribute, not an affiliation: this project is not associated with *
 Requires macOS and Herdr 0.9.3 or later. The install command below builds the plugin on your machine and needs Go 1.24 or later; without Go, use the release package that follows.
 
 ```sh
-# 1. Install (runs the build declared in the manifest). For local development use: go build … && herdr plugin link "$PWD" --enabled
+# 1. Install (runs the build declared in the manifest). For local development use: go build … && herdr plugin link "$PWD" --enabled, and rebuild after every git pull
 herdr plugin install forsakesoul/herdr-nakama
 # 2. Private config: create config.local.json from the example only if neither config file exists (0600). Set your model aliases, pi_provider and cc_env_file there.
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
@@ -167,7 +167,7 @@ nakama update [--check] [--yes]
 
 ## Upgrading
 
-Check what you have and what is available with `herdr plugin action invoke version --plugin forsakesoul.nakama`, and upgrade with the `update` action (or `bin/nakama update` in the plugin directory). How it upgrades depends on how you installed: a GitHub install is handed to `herdr plugin update`; a linked release package is downloaded, checked against `SHA256SUMS` and replaced in place; a source checkout is left alone and you are told to `git pull` and rebuild. Run `herdr server reload-config` afterwards.
+Check what you have and what is available with `herdr plugin action invoke version --plugin forsakesoul.nakama`, and upgrade with the `update` action (or `bin/nakama update` in the plugin directory). How it upgrades depends on how you installed: a GitHub install is handed to `herdr plugin update`; a linked release package is downloaded, checked against `SHA256SUMS` and replaced in place; a source checkout is left alone and you are told to `git pull` and rebuild. A linked source checkout must be rebuilt after every `git pull`: until you do, every `nakama` command warns on stderr that the binary is older than the checkout. Incompatible changes bump the minor version (`0.0.x → 0.1.0`); upgrades and that warning then point you to the release notes, so read them before continuing with existing teams. Run `herdr server reload-config` afterwards.
 
 Teams created with 0.0.16 keep their shared protocol and role templates across upgrades. An older team reporting drift can recover from the trusted templates used at creation. Run `nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en` with the team's original language, then reread `rules` in each affected member pane.
 

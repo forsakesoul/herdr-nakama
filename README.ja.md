@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 macOS と Herdr 0.9.3 以降が必要です。下のインストールコマンドは手元でプラグインをビルドするため、Go 1.24 以降が必要です。Go がない場合は、その後のリリースパッケージを使ってください。
 
 ```sh
-# 1. インストール（manifest のビルドが実行されます）。ローカル開発時は：go build … && herdr plugin link "$PWD" --enabled
+# 1. インストール（manifest のビルドが実行されます）。ローカル開発時は：go build … && herdr plugin link "$PWD" --enabled。git pull のたびに再ビルドしてください
 herdr plugin install forsakesoul/herdr-nakama
 # 2. 非公開設定：両方の設定ファイルがなければ、例から config.local.json を作成（0600）。モデルの別名、pi_provider、cc_env_file はここで設定します。
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
@@ -167,7 +167,7 @@ nakama update [--check] [--yes]
 
 ## アップグレード
 
-現在のバージョンと最新リリースは `herdr plugin action invoke version --plugin forsakesoul.nakama` で確認でき、`update` アクション（またはプラグインディレクトリで `bin/nakama update`）でアップグレードします。方法はインストール方法によって変わります。GitHub からインストールした場合は `herdr plugin update` に任せます。link したリリースパッケージは、新しいパッケージをダウンロードし、`SHA256SUMS` で検証してからその場で置き換えます。ソースのチェックアウトは変更せず、`git pull` して再ビルドするよう案内します。アップグレード後は `herdr server reload-config` を実行してください。
+現在のバージョンと最新リリースは `herdr plugin action invoke version --plugin forsakesoul.nakama` で確認でき、`update` アクション（またはプラグインディレクトリで `bin/nakama update`）でアップグレードします。方法はインストール方法によって変わります。GitHub からインストールした場合は `herdr plugin update` に任せます。link したリリースパッケージは、新しいパッケージをダウンロードし、`SHA256SUMS` で検証してからその場で置き換えます。ソースのチェックアウトは変更せず、`git pull` して再ビルドするよう案内します。link したソースのチェックアウトは `git pull` のたびに再ビルドが必要です。再ビルドするまで、すべての `nakama` コマンドがバイナリがチェックアウトより古いことを stderr で警告します。互換性のない変更ではマイナーバージョンを上げます（`0.0.x → 0.1.0`）。アップグレードや上記の警告はそのときリリースノートを案内するので、読んでから既存のチームを使い続けてください。アップグレード後は `herdr server reload-config` を実行してください。
 
 0.0.16 で作成したチームは共有プロトコルとロールテンプレートを保持します。旧チームで差異が出たら、編組時の信頼できる版から `nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/ja` で復元し、元の `rules` を対象メンバーの pane で再実行してください。
 
