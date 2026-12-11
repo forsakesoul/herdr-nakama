@@ -170,6 +170,40 @@ func TestInitAndTeamUpdateUseInputGate(t *testing.T) {
 	eq(t, e.count("agent", "prompt"), n+sent+1, "W1 补发一次")
 }
 
+// 调用者 pane 就是投递目标时，前台运行 nakama 期间它不会空闲：被拒后必须给出可行出路，非自 pane 的输出不变。
+func TestSelfPaneDeliveryHint(t *testing.T) {
+	draft := "────────\n❯ 会议草稿\n第二行\n────────"
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	w1 := e.str("roles", "W1", "pane")
+	t.Setenv("FAKE_COMPOSER", draft)
+
+	t.Setenv("HERDR_PANE_ID", w1)
+	out := e.mustFail("init", "--team", id)
+	has(t, out, "input_draft_or_unknown", "原 reason 保留")
+	has(t, out, "herdr agent wait "+id+"_execute", "给出后台等待出路")
+	has(t, out, "init --team "+id, "给出重跑命令")
+	eq(t, e.count("agent", "prompt"), 0, "未投递")
+	eq(t, e.str("pending"), "<nil>", "pending 已清")
+
+	t.Setenv("HERDR_PANE_ID", "")
+	out = e.mustFail("init", "--team", id)
+	has(t, out, "暂不能接收初始化输入", "原提示保留")
+	hasNot(t, out, "herdr agent wait", "非自 pane 不加出路")
+
+	t.Setenv("FAKE_COMPOSER", "")
+	e.mustRun("init", "--team", id)
+	t.Setenv("FAKE_COMPOSER", draft)
+	t.Setenv("HERDR_PANE_ID", w1)
+	out = e.mustFail("drop", "--team", id)
+	has(t, out, "[TEAM_UPDATE] 未投递", "原提示保留")
+	has(t, out, "herdr agent wait "+id+"_execute", "TEAM_UPDATE 也给出路")
+	t.Setenv("HERDR_PANE_ID", "")
+	hasNot(t, e.mustFail("init", "--team", id), "herdr agent wait", "非自 pane 不加出路")
+}
+
 // 自动补投：首次 send 仍在等待时启动的补投不会双投；已送达即退出；结果不明停下；提交前超时保留 NOT_SENT。
 func TestAutoResendNeverDoubleDelivers(t *testing.T) {
 	e, id, body := ccSetup(t)
