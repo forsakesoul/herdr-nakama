@@ -230,9 +230,9 @@ func TestRulesBeforeInitIsNotAnError(t *testing.T) {
 
 // 按需章节：rules 默认输出只含核心章节；init 仍含全文；--section 只输出所列章节。
 var sectionHeads = map[string][]string{
-	"zh": {"## Skill 使用", "## 架构任务", "## Claude 模型分工（仅使用 Claude 时）", "## Claude 调整边界", "### 恢复对账", "## 取消", "### 漏报补救", "### 多 Worker 与多 Advisor", "### 用户主动压缩（所有角色）", "### Owner 压缩", "### 执行巡检（Owner）", "### 编组变更"},
-	"en": {"## Skill use", "## Architecture tasks", "## Claude model allocation (only when using Claude)", "## Claude adjustment boundary", "### Resume reconciliation", "## Cancellation", "### Missed-report remedy", "### Multiple Workers and multiple Advisors", "### User-requested compaction (all roles)", "### Owner compaction", "### Execution patrol (Owner)", "### Team changes"},
-	"ja": {"## Skill の使用", "## アーキテクチャタスク", "## Claude のモデル分担（Claude 使用時のみ）", "## Claude の調整境界", "### 再開の照合", "## キャンセル", "### 報告漏れの救済", "### 複数の Worker と複数の Advisor", "### ユーザー主導の圧縮（全ロール）", "### Owner による圧縮", "### 実行の巡回（Owner）", "### チーム変更"},
+	"zh": {"## Skill 使用", "## 架构任务", "## Claude 模型分工（仅使用 Claude 时）", "## Claude 调整边界", "### 恢复对账", "## 取消", "### 漏报补救", "### 多 Worker 与多 Advisor", "### 用户主动压缩（所有角色）", "### Owner 压缩", "### 执行巡检（Owner）", "### 编组变更", "## 关注点（focus）"},
+	"en": {"## Skill use", "## Architecture tasks", "## Claude model allocation (only when using Claude)", "## Claude adjustment boundary", "### Resume reconciliation", "## Cancellation", "### Missed-report remedy", "### Multiple Workers and multiple Advisors", "### User-requested compaction (all roles)", "### Owner compaction", "### Execution patrol (Owner)", "### Team changes", "## Focus points (focus)"},
+	"ja": {"## Skill の使用", "## アーキテクチャタスク", "## Claude のモデル分担（Claude 使用時のみ）", "## Claude の調整境界", "### 再開の照合", "## キャンセル", "### 報告漏れの救済", "### 複数の Worker と複数の Advisor", "### ユーザー主導の圧縮（全ロール）", "### Owner による圧縮", "### 実行の巡回（Owner）", "### チーム変更", "## 関心点（focus）"},
 }
 var sectionIndexHead = map[string]string{"zh": "## 按需章节", "en": "## On-demand sections", "ja": "## オンデマンドの章"}
 var sectionCancelBody = map[string]string{"zh": "取消控制", "en": "Cancellation control", "ja": "取り消し制御"}

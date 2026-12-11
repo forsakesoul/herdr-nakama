@@ -12,6 +12,7 @@
 - **ROLE-6** `delivery=UNKNOWN` MUST 先核对是否已送达，确认未送达后才能 `--resend`（protocol「发送前置与投递等待」）。
 - **ROLE-7** 被唤醒时先补送自身的 RELAY_PENDING。结束本轮之前，对尚未收齐回报的目标各补读一次（protocol「回报闭环」）。
 - **ROLE-8** 不派生 Agent；commit、push、发布等动作只按明确授权执行（owner/worker/advisor「授权」）。
+- **ROLE-9** focus 请求 MUST 附「关注点」节（整份请求合计 3–5 个具体术语，每项含可验证行为、阈值（有则写）与验收）；focus 不改变角色权限，不替代 Standards、Spec 与过度设计检查（protocol「关注点（focus）」）。
 
 ## Owner `[role:owner]`
 
@@ -21,7 +22,7 @@
   - 有独立 Advisor 时，同一仓库没有未结的 Advisor 审查；
   - 写入期间不派执行单，提交时在 add 之后核对暂存文件清单；
   - 写完后下一份交接包的基线包含该改动，并告知 Worker。
-- **OWN-2** 首次派给某个 Worker 的执行交接包 MUST 自包含：需求、权威 seam、不变量、修改范围、验收、基线、已有修改保护、动作授权，以及摘录的仓库规范原文。同一存活且未压缩的 Worker 的后续修复可以只列增量（增量交接）。有 Advisor 时，设计核验期间可先给空闲 Worker 发独立的只读预热请求，它不是执行交接（owner「收到需求后」，`team-rule:advisor`「编组分工」）。
+- **OWN-2** 首次派给某个 Worker 的执行交接包 MUST 自包含：需求、权威 seam、不变量、修改范围、验收、基线、已有修改保护、动作授权，以及摘录的仓库规范原文。同一存活且未压缩的 Worker 的后续修复可以只列增量（增量交接）。有 Advisor 时，设计核验期间可先给空闲 Worker 发独立的只读预热请求，它不是执行交接；预计改动满足档 A/档 B 判据时可跳过设计核验（owner「收到需求后」，`team-rule:advisor`「编组分工」）。
 - **OWN-3** 有多个 Worker 时 MUST 拆分出互不重叠的写入范围（protocol「多 Worker 与多 Advisor」）。
 - **OWN-4** 交付前 MUST 审查实际 diff 与测试，按 Standards、Spec、过度设计分别核对（owner「派发、审查与交付」）。
 
