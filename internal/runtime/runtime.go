@@ -16,6 +16,8 @@ type Host interface {
 	NameOwner(name string) (pane, state string)
 	// Pane / CurrentPane：ok 仅表示命令成功，字段是否齐全由调用方判定。
 	Pane(id string) (Pane, bool)
+	// PaneGone：宿主明确报告 pane 不存在才为 true；其他失败（含无法判断）一律 false。
+	PaneGone(id string) bool
 	CurrentPane() (Pane, bool)
 	// Screen：当前可见屏幕；ansi 保留样式。ok=false 表示读不到。
 	Screen(pane string, ansi bool) (string, bool)

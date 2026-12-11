@@ -981,3 +981,21 @@ func mustReadDir(t *testing.T, dir string) []os.DirEntry {
 	}
 	return ents
 }
+
+// #92：锚点已关闭时 rebind 只重绑成员，锚点记录原样保留；之后编组恢复可管理。
+func TestRebindWithClosedAnchor(t *testing.T) {
+	for _, anchorIdentity := range []bool{false, true} {
+		e, id := rebindSetup(t, true, anchorIdentity)
+		restart(e, restartOpt{})
+		t.Setenv("FAKE_CLOSED_PANES", "w0:p1")
+		anchorBefore := e.str("anchor")
+		has(t, e.mustFail("add", "--team", id, "--engine", "cc"), "rebind --team "+id+" --preflight", "成员重启后先 rebind")
+		out := e.mustRun("rebind", "--team", id)
+		has(t, out, "锚点 pane w0:p1 已关闭", "预检说明跳过锚点")
+		eq(t, e.str("roles", "W1", "identity", "terminal_id"), "term_new_"+e.str("roles", "W1", "pane"), "成员已重绑")
+		eq(t, e.str("anchor"), anchorBefore, "锚点记录不变")
+		eq(t, e.str("rebind_pending"), "<nil>", "计划已提交")
+		e.mustRun("add", "--team", id, "--engine", "cc")
+		t.Setenv("FAKE_CLOSED_PANES", "")
+	}
+}

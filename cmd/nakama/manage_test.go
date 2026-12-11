@@ -483,3 +483,48 @@ func TestTaskDirMissingNeedsCWD(t *testing.T) {
 	os.RemoveAll(cwd)
 	eq(t, taskDirState(tm), "not_dir", "cwd 已不在：不重建")
 }
+
+// #92：锚点 pane 关闭后，成员身份仍与记录一致时编组照常可管理；新 Worker 没有前序同类时从 Owner 向下。
+func TestAnchorClosedTeamStaysManageable(t *testing.T) {
+	e := newEnv(t)
+	t.Setenv("NAKAMA_FAKE_RENAME_INPLACE", "1") // 成员 bound 判定要求按 pane 读回角色名，与真实 Herdr 一致
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	t.Setenv("FAKE_CLOSED_PANES", "w0:p1")
+	has(t, e.mustRun("status", "--team", id), "binding=closed", "status 显示锚点已关闭")
+	e.anchorEnv(t)
+	t.Setenv("NAKAMA_ANCHOR_PANE", e.str("roles", "O1", "pane"))
+	withTTY(t, true)
+	_, menu := e.pick("\n")
+	has(t, menu, "锚点 pane w0:p1 已关闭：成员身份均与记录一致时仍可增删", "菜单一进入就提示锚点已关闭")
+
+	lastSplitBase := func() string {
+		base := ""
+		for _, v := range e.argvs() {
+			if len(v) > 3 && v[0] == "pane" && v[1] == "split" {
+				base = v[3]
+			}
+		}
+		return base
+	}
+	out := e.mustRun("swap", "--team", id, "--role", "worker")
+	has(t, out, "锚点 pane w0:p1 已关闭", "放行时提示一次")
+	eq(t, lastSplitBase(), e.str("roles", "O1", "pane"), "唯一 Worker 被替换后，新 Worker 从 Owner 分出")
+	e.mustRun("init", "--team", id)
+	e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
+	eq(t, lastSplitBase(), e.str("roles", "W2", "pane"), "已有 Worker 时仍从前序 Worker 分出")
+	e.mustRun("init", "--team", id)
+	e.mustRun("drop", "--team", id, "--role", "worker", "--instance", "3")
+	eq(t, e.str("phase"), "initialized", "变更后仍 initialized")
+
+	// 成员身份变化（如 Herdr 重启）时不放行，指向 rebind；宿主其他失败仍按原样拒绝。
+	splits := e.count("pane", "split")
+	e.rowSet(e.str("roles", "W2", "name"), e.str("roles", "W2", "pane"), "term_other", "pi", "")
+	has(t, e.mustFail("add", "--team", id, "--engine", "cc"), "rebind --team "+id+" --preflight", "成员漂移时提示先 rebind")
+	t.Setenv("FAKE_CLOSED_PANES", "")
+	t.Setenv("NAKAMA_FAKE_PANE_GET_FAIL", "1")
+	has(t, e.mustFail("add", "--team", id, "--engine", "cc"), "无法读取 anchor pane", "非 not_found 失败照旧拒绝")
+	eq(t, e.count("pane", "split"), splits, "拒绝路径零 split")
+}

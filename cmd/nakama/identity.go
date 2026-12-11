@@ -80,7 +80,15 @@ func (a *app) checkAnchorServer(t *Team) error {
 	}
 	p, ok := a.rt.Pane(an.PaneID)
 	if !ok {
-		return a.fail(L("无法读取 anchor pane %s；拒绝继续。"), an.PaneID)
+		if !a.rt.PaneGone(an.PaneID) {
+			return a.fail(L("无法读取 anchor pane %s；拒绝继续。"), an.PaneID)
+		}
+		if !a.membersBound(t) {
+			return a.fail(L("锚点 pane %s 已关闭，且成员身份无法与记录核对一致；先运行 nakama rebind --team %s --preflight 核对成员。"), an.PaneID, t.TeamID)
+		}
+		a.anchorGone = true
+		a.warnf(L("锚点 pane %s 已关闭；已初始化成员的身份均与记录一致，继续。"), an.PaneID)
+		return nil
 	}
 	if p.TerminalID == "" {
 		return a.fail(L("anchor pane %s 缺少 terminal_id；拒绝继续。"), an.PaneID)
@@ -104,6 +112,27 @@ func (a *app) checkAnchorServer(t *Team) error {
 		}
 	}
 	return nil
+}
+
+// membersBound：至少一个、并且每个已冻结身份的成员仍与记录一致。锚点被宿主确证关闭时以此放行：
+// 建组后锚点只是查组入口与 split 起点，成员身份逐个核验，所以锚点关闭本身不构成歧义；
+// 同号 pane 被复用时 pane get 成功，走不到放行分支，仍由 terminal/身份比对拒绝。
+// Herdr 重启后成员身份同样会变化，这里不放行，交给 rebind。
+func (a *app) membersBound(t *Team) bool {
+	bound := 0
+	for _, rn := range t.members() {
+		r := t.role(rn)
+		if r.Identity == nil {
+			continue // 未初始化成员由 init 的首次冻结核验
+		}
+		label, o := a.rebindRoleBinding(r)
+		// codex/agy 冻结时 session 可能为空，init 复核时才单向补全，这里同样接受。
+		if _, filled := fillSession(*r.Identity, identOf(o)); label != "bound" && !(filled && o.Name == r.Name) {
+			return false
+		}
+		bound++
+	}
+	return bound > 0
 }
 
 // codex/agy 在首次 prompt 开始会话后才上报 session，所以已冻结 session 为空时，允许在 inited 复核中

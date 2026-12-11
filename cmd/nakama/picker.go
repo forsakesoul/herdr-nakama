@@ -362,6 +362,9 @@ func (a *app) teamMenu(cfg *config, id string) error {
 		}
 		a.outf("  %-4s %-7s %s pane=%s\n", key, kindOf(key), r.Engine, pane)
 	}
+	if a.rebindAnchorBinding(t) == "closed" {
+		a.outf(L("\n锚点 pane %s 已关闭：成员身份均与记录一致时仍可增删、替换成员；有成员变化时先重绑，否则只能解散。\n"), t.Anchor.PaneID)
+	}
 	a.outf("\n")
 	// 添加 / 替换 / 移除按显式选项区分；数量上限与最少人数在这里即判定可用性。
 	nW, nA := len(t.membersOf("worker")), len(t.membersOf("advisor"))

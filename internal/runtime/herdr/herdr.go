@@ -189,6 +189,11 @@ func (h Runtime) Pane(id string) (runtime.Pane, bool) {
 	return parsePane(r.Stdout), r.OK()
 }
 
+func (h Runtime) PaneGone(id string) bool {
+	r := h.combined("pane", "get", id)
+	return !r.OK() && errorCode(r.Stdout) == "pane_not_found"
+}
+
 func (h Runtime) CurrentPane() (runtime.Pane, bool) {
 	r := h.Exec("pane", "current", "--current")
 	return parsePane(r.Stdout), r.OK()
