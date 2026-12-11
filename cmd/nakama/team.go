@@ -679,9 +679,10 @@ func (a *app) resumeHalf(t *Team) error {
 func (a *app) splitMember(t *Team, key string) error {
 	kind := kindOf(key)
 	base := a.anchor.PaneID
-	if kind == "advisor" {
+	// 锚点已关闭时，Worker 若没有前序同类成员，改从 Owner 向下。
+	if kind == "advisor" || (kind == "worker" && a.anchorGone) {
 		if base = string(t.owner().Pane); base == "" {
-			return a.fail(L("半组恢复失败：advisor 需要先有 owner pane。人工核验后重建。"))
+			return a.fail(L("半组恢复失败：%s 需要先有 owner pane。人工核验后重建。"), key)
 		}
 	}
 	for _, k := range t.membersOf(kind) {

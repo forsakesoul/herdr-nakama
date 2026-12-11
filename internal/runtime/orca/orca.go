@@ -253,6 +253,9 @@ func (r Runtime) Pane(handle string) (runtime.Pane, bool) {
 	return paneOf(t), true
 }
 
+// Orca 不支持编组变更与 rebind，无需区分 pane 已关闭，按无法判断处理。
+func (r Runtime) PaneGone(string) bool { return false }
+
 func (r Runtime) CurrentPane() (runtime.Pane, bool) {
 	self, err := r.Caller()
 	if err != nil {

@@ -508,7 +508,18 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 func (a *app) observeRebindAnchor(t *Team, o rebindOpts, res *rebindResult) {
 	an := t.Anchor
 	p, msg := a.rebindPaneCtx(t, an.PaneID)
-	if msg != "" {
+	switch {
+	case msg != "" && a.rt.PaneGone(an.PaneID) && (an.Identity != nil || an.TerminalID != ""):
+		// 锚点已关闭：没有可核对的对象。计划快照新=旧，提交时锚点记录原样保留，只重绑成员。
+		if an.Identity != nil {
+			old, nw := *an.Identity, *an.Identity
+			res.anchorOld, res.anchorNew, res.anchorIdent, res.anchorIdentOld = old.TerminalID, nw.TerminalID, &nw, &old
+		} else {
+			res.anchorOld, res.anchorNew = an.TerminalID, an.TerminalID
+		}
+		a.outf(L("  锚点 pane %s 已关闭：不核对锚点，锚点记录保持不变。\n"), an.PaneID)
+		return
+	case msg != "":
 		res.problems = append(res.problems, L("锚点：")+msg)
 		return
 	}
@@ -756,7 +767,7 @@ func validatePlanAgainstTeam(t *Team, p *RebindPlan) error {
 		if nw.PaneID != an.PaneID || nw.Kind != an.Identity.Kind || p.AnchorNew != nw.TerminalID {
 			return fmt.Errorf("%s", L("锚点新身份与计划快照不一致"))
 		}
-		if nw.Session == "" {
+		if nw.Session == "" && nw != old { // 新=旧（锚点已关闭）时提交不改锚点，不要求 session
 			return fmt.Errorf("%s", L("锚点新 session 为空"))
 		}
 		if an.Identity.Session != "" && nw.Session != an.Identity.Session {
@@ -835,6 +846,11 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 	}
 	anchorPane, msg := a.rebindPaneCtx(t, t.Anchor.PaneID)
 	if msg != "" {
+		// 锚点已关闭且计划不改锚点：无可核对对象，也无可写入的变化。
+		unchanged := p.AnchorNew == p.AnchorOld && (p.AnchorIdentityNew == nil || *p.AnchorIdentityNew == *p.AnchorIdentityOld)
+		if unchanged && a.rt.PaneGone(t.Anchor.PaneID) {
+			return nil
+		}
 		return a.fail(L("锚点上下文漂移（%s）：计划保留，零新增 rename。"), msg)
 	}
 	if t.Anchor.Identity == nil {
@@ -1025,10 +1041,12 @@ func (a *app) rebindRoleBinding(r *Role) (string, runtime.Agent) {
 	return "unverified", o
 }
 
-// rebindAnchorBinding 只读：锚点 pane 的 workspace/tab/cwd 仍一致时，terminal 不同即 candidate。
+// rebindAnchorBinding 只读：锚点 pane 的 workspace/tab/cwd 仍一致时，terminal 不同即 candidate；宿主确证 pane 不存在为 closed。
 func (a *app) rebindAnchorBinding(t *Team) string {
 	p, msg := a.rebindPaneCtx(t, t.Anchor.PaneID)
 	switch {
+	case msg != "" && a.rt.PaneGone(t.Anchor.PaneID):
+		return "closed"
 	case msg != "":
 		return "unverified"
 	case p.TerminalID == t.Anchor.TerminalID:

@@ -38,6 +38,7 @@ type app struct {
 
 	// 单次命令的上下文
 	anchor     Anchor
+	anchorGone bool // checkAnchorServer 确认锚点已关闭并放行
 	piProvider string
 	ccEnvFile  string
 	ccEnvFiles map[string]any

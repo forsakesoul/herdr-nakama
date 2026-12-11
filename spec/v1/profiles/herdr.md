@@ -15,6 +15,7 @@
 | launch（半组恢复中已有但未启动的 pane） | pane 占用状态为 idle、引擎前置满足；不再核 tab（`ensureRole`） |
 | 首次冻结 | 启动取证的身份；pane-run 引擎另核 pane 的 terminal 等于 split 时记录的值（`verifyFirstFreeze`） |
 | rebind | 另核 workspace、tab、cwd，名字归属，原生会话 transcript 元数据 |
+| 已有编组的 add / swap / drop / init / up | 锚点 `pane get` 的 workspace、terminal 与身份须与记录一致；`pane get` 报 `pane_not_found` 时改为要求至少一名、且每名已冻结身份的成员仍为 bound（允许 ID-2 补全），此时 Worker 没有前序同类成员就从 Owner 向下 split（`checkAnchorServer`、`splitMember`） |
 
 - 调用者证据（见 `03-identity.md` ID-5）：
   - 建组锚点：`--pane`，否则插件上下文 `HERDR_PLUGIN_CONTEXT_JSON.focused_pane_id`，否则 `HERDR_PANE_ID`，再用 `pane get` 读回；三者都没有时用 `pane current --current`（`identity.go` `normalizeAnchor`）。

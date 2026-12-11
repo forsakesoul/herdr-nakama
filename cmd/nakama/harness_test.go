@@ -117,6 +117,9 @@ func fakeHerdr(args []string) {
 		if get(1) == "get" && get(2) != "" {
 			pane = get(2)
 		}
+		if strings.Contains(","+os.Getenv("FAKE_CLOSED_PANES")+",", ","+pane+",") {
+			errOut("pane_not_found") // 真实 Herdr 0.9.5：已关闭的 pane 在 stderr 报 pane_not_found
+		}
 		cwd := env("FAKE_ANCHOR_CWD", "/tmp")
 		tab := "w0:t1"
 		if other := os.Getenv("FAKE_OTHER_TAB_PANE"); other != "" && pane == other {

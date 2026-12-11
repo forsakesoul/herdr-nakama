@@ -33,6 +33,7 @@
 - **RB-5a 锚点**（`observeRebindAnchor`）与成员分开判定，锚点 pane 的 workspace、tab、cwd 也须与记录一致：
   - 锚点有冻结的 agent 身份：agent 观测完整、pane 一致、agent 与 pane 报告的 terminal 一致、kind 未变，session 再按 RB-3 / RB-5 判定（键为 `anchor`）；
   - shell 锚点（无 agent 身份）：没有记录的 terminal 时拒绝；terminal 未变时通过（若给了 `--confirm-anchor` 却与观测不同，拒绝）；terminal 变化时需要 `--confirm-anchor <观测值>`，值不同则拒绝。
+  - 锚点已关闭（运行时确证 pane 不存在，Herdr 为 `pane_not_found`；须有冻结身份或记录的 terminal）：不核对锚点，计划的锚点快照新值等于旧值，提交时锚点记录不变，只重绑成员；此时 `--confirm-anchor` 与 `--confirm-session anchor=…` 视为未使用而拒绝。执行与提交前的复核同样只在锚点仍确证不存在且快照未变时跳过锚点。其他读取失败照旧拒绝。锚点只读分类（`rebindAnchorBinding`，`status` 的 `binding`）相应为 `closed`。
 - **RB-5b 绑定分类**（只读，`status` 与 init 共用，`rebindRoleBinding`）：
 
 按顺序取第一个命中的分类：
