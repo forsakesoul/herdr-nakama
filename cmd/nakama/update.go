@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +12,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +34,98 @@ var (
 	releaseTagRe  = regexp.MustCompile(`^v[0-9]+(\.[0-9]+){2}$`)
 	httpClient    = &http.Client{Timeout: 60 * time.Second}
 )
+
+// #89：version 只读 herdr-plugin.toml，旧二进制也会显示源码树里的新版本号。
+// 用构建时嵌入的 VCS 信息与源码树 HEAD 对比，让「二进制已过期」可见；两者缺一就静默。
+var (
+	readBuildInfo = debug.ReadBuildInfo
+	gitOut        = func(root string, args ...string) string {
+		// 插件根未知时 git -C "" 会落到当前目录（可能是用户项目），只能静默；
+		// 不是 Git 工作树（发布包里 .git 不存在）：不启动子进程。
+		if root == "" {
+			return ""
+		}
+		if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output()
+		if err != nil { // git 缺失、超时、非零退出：静默降级。
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+)
+
+// buildStamp：当前二进制自己的构建信息；ok=false 表示没有 VCS 信息（-buildvcs=false、go run、在非 Git 目录构建）。
+type buildStamp struct {
+	ok       bool
+	revision string
+	modified bool
+}
+
+func currentBuild() buildStamp {
+	info, ok := readBuildInfo()
+	if !ok || info == nil {
+		return buildStamp{}
+	}
+	settings := map[string]string{}
+	for _, s := range info.Settings {
+		settings[s.Key] = s.Value
+	}
+	rev := settings["vcs.revision"]
+	if rev == "" {
+		return buildStamp{}
+	}
+	return buildStamp{ok: true, revision: rev, modified: settings["vcs.modified"] == "true"}
+}
+
+// short：展示用短 rev（前 12 位，不足则原样）。
+func short(rev string) string {
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+// checkBinaryDrift 只告警：不改变退出码、不阻断任何命令；每进程最多一次。
+func (a *app) checkBinaryDrift() {
+	if a.driftChecked {
+		return
+	}
+	a.driftChecked = true
+	st := currentBuild()
+	if !st.ok {
+		return
+	}
+	head := gitOut(a.root, "rev-parse", "HEAD")
+	if head == "" || head == st.revision {
+		return
+	}
+	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 可能已过期。请由用户在 %s 重新构建（go build -trimpath -o bin/nakama ./cmd/nakama）；Agent 不要自行重建，告知用户即可"), short(st.revision), short(head), a.root)
+	// 二进制的版本号取自构建提交里的清单；构建提交不在本仓库时读不到，只保留上面的告警。
+	if m := versionLineRe.FindSubmatch([]byte(gitOut(a.root, "show", st.revision+":herdr-plugin.toml"))); m != nil {
+		a.noteBreaking(string(m[1]), a.localVersion())
+	}
+}
+
+// 版本约定（AGENTS.md）：不兼容变更在 0.x 升 minor，1.0 起升 major。from → to 跨过这类版本即为不兼容。
+func breaking(from, to string) bool {
+	f, t := strings.Split(strings.TrimPrefix(from, "v"), "."), strings.Split(strings.TrimPrefix(to, "v"), ".")
+	if len(f) < 2 || len(t) < 2 {
+		return false
+	}
+	return f[0] != t[0] || (f[0] == "0" && f[1] != t[1])
+}
+
+func (a *app) noteBreaking(from, to string) {
+	if !breaking(from, to) {
+		return
+	}
+	from, to = strings.TrimPrefix(from, "v"), strings.TrimPrefix(to, "v")
+	a.warnf(L("%s → %s 含不兼容变更：请用户先阅读发布说明 %s，按其中步骤处理已有编组与配置"), from, to, releaseBase()+"/releases/tag/v"+to)
+}
 
 func releaseBase() string {
 	if b := os.Getenv("NAKAMA_RELEASE_BASE_URL"); b != "" { // 测试用
@@ -86,6 +181,14 @@ func (a *app) cmdVersion(args []string) error {
 		return a.fail(L("无法从 %s 读取版本号。"), filepath.Join(a.root, "herdr-plugin.toml"))
 	}
 	a.outf("nakama %s\n", cur)
+	// 第二行是二进制自己的身份：源码树里的版本号会变，二进制不会跟着变。
+	if st := currentBuild(); st.ok {
+		if st.modified {
+			a.outf(L("binary %s（构建时有未提交改动）\n"), short(st.revision))
+		} else {
+			a.outf("binary %s\n", short(st.revision))
+		}
+	}
 	if _, check := v["--check"]; !check {
 		return nil
 	}
@@ -95,6 +198,7 @@ func (a *app) cmdVersion(args []string) error {
 	}
 	if newer(tag, cur) {
 		a.outf(L("有新版本 %s，运行 nakama update 升级。\n"), tag)
+		a.noteBreaking(cur, tag)
 	} else {
 		a.outf(L("已是最新版本（最新发布 %s）。\n"), tag)
 	}
@@ -190,6 +294,7 @@ func (a *app) cmdUpdate(args []string) error {
 		return nil
 	}
 	a.outf(L("有新版本 %s（当前 %s）。\n"), tag, cur)
+	a.noteBreaking(cur, tag) // 确认与源码检出拒绝之前给出，用户能先读说明再决定
 	if check {
 		return nil
 	}

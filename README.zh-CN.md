@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
 需要 macOS 和 Herdr 0.9.3 及以上。下面的安装命令会在本机构建插件，需要 Go 1.24 及以上；没有 Go 就用后面的发布包。
 
 ```sh
-# 1. 安装（会执行 manifest 中的构建）；本地开发改用：go build … && herdr plugin link "$PWD" --enabled
+# 1. 安装（会执行 manifest 中的构建）；本地开发改用：go build … && herdr plugin link "$PWD" --enabled，每次 git pull 后都要重新构建
 herdr plugin install forsakesoul/herdr-nakama
 # 2. 私有配置：两个配置文件都不存在时，从示例生成 config.local.json（0600）。模型别名、pi_provider 和 cc_env_file 在本地填写。
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
@@ -167,7 +167,7 @@ nakama update [--check] [--yes]
 
 ## 升级
 
-用 `herdr plugin action invoke version --plugin forsakesoul.nakama` 查看当前版本和最新发布，用 `update` action（或在插件目录执行 `bin/nakama update`）升级。升级方式取决于安装方式：从 GitHub 安装的交给 `herdr plugin update`；link 的发布包会下载新包、按 `SHA256SUMS` 校验后原地替换；源码检出不会被改动，只提示你 `git pull` 后重新构建。升级后执行 `herdr server reload-config`。
+用 `herdr plugin action invoke version --plugin forsakesoul.nakama` 查看当前版本和最新发布，用 `update` action（或在插件目录执行 `bin/nakama update`）升级。升级方式取决于安装方式：从 GitHub 安装的交给 `herdr plugin update`；link 的发布包会下载新包、按 `SHA256SUMS` 校验后原地替换；源码检出不会被改动，只提示你 `git pull` 后重新构建。link 的源码检出每次 `git pull` 后都要重新构建；重建之前，每条 `nakama` 命令都会在 stderr 提示二进制落后于源码树。不兼容变更会升 minor 版本（`0.0.x → 0.1.0`）；升级和上述提示遇到这种跨越时会指向发布说明，请读完再继续使用已有编组。升级后执行 `herdr server reload-config`。
 
 用 0.0.16 新建的编组会保存共享协议和三个角色模板，升级后继续使用原规则。更早的编组遇到协议漂移时，可从建组时的可信版本恢复：`nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh`。恢复后，在受影响的成员 pane 重读原来的 `rules` 即可。
 

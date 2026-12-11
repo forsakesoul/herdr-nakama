@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -81,6 +83,149 @@ func runAt(root, in string, args ...string) (bool, string) {
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	return a.dispatch(args) == nil, buf.String()
+}
+
+// runAtSplit：分离 stdout / stderr 在给定插件根跑一次 dispatch（#89b 要分别断言两路）。
+func runAtSplit(root string, args ...string) (bool, string, string) {
+	var out, errb syncBuf
+	a := &app{stdout: &out, stderr: &errb, root: root, st: newStore(), in: bufio.NewReader(strings.NewReader(""))}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
+	defer a.unlockAll()
+	return a.dispatch(args) == nil, out.String(), errb.String()
+}
+
+// 注入构建时 VCS 信息：t.Cleanup 恢复包级钩子，不依赖本机真实 Git 状态。
+func withBuildInfo(t *testing.T, info *debug.BuildInfo, ok bool) {
+	t.Helper()
+	old := readBuildInfo
+	readBuildInfo = func() (*debug.BuildInfo, bool) { return info, ok }
+	t.Cleanup(func() { readBuildInfo = old })
+}
+
+// 注入源码树 Git（不依赖本机真实仓库）：HEAD，与构建提交里清单的版本号（空串表示读不到）。
+func withGit(t *testing.T, head, builtVersion string) {
+	t.Helper()
+	old := gitOut
+	gitOut = func(_ string, args ...string) string {
+		if args[0] == "rev-parse" {
+			return head
+		}
+		if args[0] == "show" && builtVersion != "" && args[1] == currentBuild().revision+":herdr-plugin.toml" {
+			return "version = \"" + builtVersion + "\"\n"
+		}
+		return ""
+	}
+	t.Cleanup(func() { gitOut = old })
+}
+
+func buildInfo(rev string, modified bool) *debug.BuildInfo {
+	return &debug.BuildInfo{Settings: []debug.BuildSetting{
+		{Key: "vcs.revision", Value: rev},
+		{Key: "vcs.modified", Value: strconv.FormatBool(modified)},
+	}}
+}
+
+// #89a：第一行仍是源码树版本号，第二行是二进制自己的构建身份。
+func TestVersionBinaryIdentity(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	rev := "0123456789abcdef0123456789abcdef01234567"
+	for name, modified := range map[string]bool{"干净构建": false, "构建时有未提交改动": true} {
+		t.Run(name, func(t *testing.T) {
+			withBuildInfo(t, buildInfo(rev, modified), true)
+			withGit(t, rev, "")
+			ok, out, errOut := runAtSplit(root, "version")
+			eq(t, ok, true, "version")
+			has(t, out, "nakama 0.0.4\n", "第一行不变")
+			want := "binary 0123456789ab\n"
+			if modified {
+				want = "binary 0123456789ab（构建时有未提交改动）\n"
+			}
+			has(t, out, want, "第二行是二进制身份")
+			hasNot(t, errOut, "WARN", "同一提交不告警")
+		})
+	}
+}
+
+// #89a：二进制落后于源码树时告警走 stderr，退出码不变。
+func TestVersionWarnsOnStaleBinary(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	withBuildInfo(t, buildInfo("0123456789abcdef0123456789abcdef01234567", false), true)
+	withGit(t, "fedcba9876543210fedcba9876543210fedcba98", "")
+	ok, out, errOut := runAtSplit(root, "version")
+	eq(t, ok, true, "漂移不改变退出码")
+	has(t, out, "nakama 0.0.4\n", "第一行不变")
+	has(t, out, "binary 0123456789ab\n", "第二行仍是二进制身份")
+	has(t, errOut, "WARN: ", "告警走 stderr")
+	has(t, errOut, "0123456789ab", "构建时 rev")
+	has(t, errOut, "fedcba987654", "源码树 HEAD")
+	has(t, errOut, "go build -trimpath -o bin/nakama ./cmd/nakama", "重建命令")
+	eq(t, strings.Count(errOut, "WARN: "), 1, "单次命令只告警一次")
+}
+
+// #89a：插件根未知时不能拿当前目录去比对；cwd 设为本仓库根，那里有真实的 .git。
+func TestGitOutEmptyRoot(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	eq(t, gitOut("", "rev-parse", "HEAD"), "", "root 为空时静默")
+}
+
+// 版本约定：0.x 的 minor 变化、任何 major 变化都算不兼容；方向不限。
+func TestBreaking(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"0.0.36", "v0.0.37", false},
+		{"0.0.37", "v0.1.0", true},
+		{"0.1.2", "0.1.9", false},
+		{"0.9.0", "1.0.0", true},
+		{"1.2.0", "1.5.0", false},
+		{"1.2.0", "v2.0.0", true},
+		{"0.1.0", "0.0.9", true},
+		{"", "0.1.0", false},
+	} {
+		eq(t, breaking(c.from, c.to), c.want, c.from+" → "+c.to)
+	}
+}
+
+// 跨越不兼容版本时：update / version --check 在确认前提示，过期告警附带提示；补丁升级不提示。
+func TestBreakingNotice(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	releaseServer(t, "v0.1.0", nil, "x")
+	for _, args := range [][]string{{"update", "--check"}, {"version", "--check"}} {
+		_, out, errOut := runAtSplit(root, args...)
+		has(t, out, "v0.1.0", args[0]+" 报告新版本")
+		has(t, errOut, "WARN: 0.0.4 → 0.1.0 含不兼容变更", args[0]+" 提示不兼容")
+		has(t, errOut, "/releases/tag/v0.1.0", args[0]+" 给出发布说明")
+	}
+	_, _, errOut := runAtSplit(root, "update")
+	has(t, errOut, "含不兼容变更", "非交互拒绝之前已提示")
+	releaseServer(t, "v0.0.9", nil, "x")
+	_, _, errOut = runAtSplit(root, "update", "--check")
+	hasNot(t, errOut, "含不兼容变更", "补丁升级不提示")
+
+	withBuildInfo(t, buildInfo("0123456789abcdef0123456789abcdef01234567", false), true)
+	withGit(t, "fedcba9876543210fedcba9876543210fedcba98", "0.0.3")
+	_, _, errOut = runAtSplit(root, "status")
+	eq(t, strings.Count(errOut, "WARN: "), 1, "过期但同一 minor：只有过期告警")
+	root2 := pkgRoot(t, e, "0.1.0")
+	_, _, errOut = runAtSplit(root2, "status")
+	has(t, errOut, "可能已过期", "过期告警")
+	has(t, errOut, "WARN: 0.0.3 → 0.1.0 含不兼容变更", "二进制版本取自构建提交的清单")
+}
+
+// #89a：没有 VCS 信息的二进制与改动前逐字一致、完全静默。
+func TestNoBuildInfoNoWarning(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	withBuildInfo(t, nil, false)
+	withGit(t, "fedcba9876543210fedcba9876543210fedcba98", "")
+	ok, out, errOut := runAtSplit(root, "version")
+	eq(t, ok, true, "version")
+	eq(t, out, "nakama 0.0.4\n", "无第二行")
+	eq(t, errOut, "", "无告警")
 }
 
 func goodPkg(t *testing.T) []byte {

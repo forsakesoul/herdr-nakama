@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -442,4 +443,71 @@ func TestPickEnterDefaultIsValidatedLikeTypedInput(t *testing.T) {
 	ok, _ = e2.pick("\n\n")
 	eq(t, ok, false, "坏默认值下 EOF 应取消而不是死循环")
 	e2.noSideEffects(t)
+}
+
+// #88：标题按当前操作分分支，不再一律打印建组标题。
+func TestPickHeaderPerBranch(t *testing.T) {
+	t.Run("新建分支", func(t *testing.T) {
+		e := newEnv(t)
+		e.config("normal")
+		e.anchorEnv(t)
+		withTTY(t, true)
+		ok, out := e.pick("\n\n\n\nn\n")
+		eq(t, ok, true, "取消也要正常退出")
+		has(t, out, "nakama：选择引擎并建组", "新建分支才有建组标题")
+		hasNot(t, out, "管理编组", "不出现管理标题")
+	})
+	for lang, want := range map[string][2]string{
+		"zh": {"nakama：管理编组 ", "按字母选择上面的操作"},
+		"en": {"nakama: manage team ", "Choose an action above by its letter"},
+		"ja": {"nakama：チーム ", "上の操作を文字キーで選んで"},
+	} {
+		t.Run("管理分支 "+lang, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("normal")
+			e.mustRun("up")
+			e.anchorEnv(t)
+			withTTY(t, true)
+			t.Setenv("NAKAMA_LANG", lang)
+			ok, out := e.pick("\n")
+			eq(t, ok, true, "回车关闭")
+			has(t, out, want[0]+e.teamID(), "管理标题带编组 ID")
+			has(t, out, want[1], "给出菜单操作提示")
+			hasNot(t, out, "选择引擎并建组", "不再看起来像新建")
+		})
+	}
+}
+
+// #89b：经真实入口运行 pick，stdout / stderr 分开收集：动作失败与菜单拒绝的原因都必须出现在
+// overlay 显示的 stdout 上（含 herdr 子进程的 stderr），不能只留在 stderr。
+func TestPickErrorsGoToStdout(t *testing.T) {
+	for name, c := range map[string]struct{ in, reason string }{
+		"动作失败": {"n\n\ny\n\n", "split 失败"},
+		"菜单拒绝": {"z\n\n", "未知选项：z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("normal")
+			e.mustRun("up")
+			e.mustRun("init", "--team", e.teamID()) // add 的 phase 门槛：成员全部稳定
+			e.anchorEnv(t)
+			// 失败注入按 split 的全局计数判定：让下一次 split 失败。
+			b, _ := os.ReadFile(e.log + ".split")
+			n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+			t.Setenv("NAKAMA_FAKE_SPLIT_FAIL_AT", strconv.Itoa(n+1))
+			exe, _ := os.Executable()
+			cmd := exec.Command(exe, "--hr-run-main", "pick")
+			cmd.Env = append(os.Environ(), "HERDR_PLUGIN_ROOT="+e.repoRoot, "NAKAMA_TEST_TTY=1")
+			cmd.Stdin = strings.NewReader(c.in)
+			var out, errOut syncBuf
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			if err := cmd.Run(); err == nil {
+				t.Fatalf("应非零退出：\n%s", out.String())
+			}
+			has(t, out.String(), "ERROR: ", "原因在 stdout")
+			has(t, out.String(), c.reason, "原因原文")
+			has(t, out.String(), "按回车关闭", "结果页仍等回车")
+			eq(t, errOut.String(), "", "stderr 不另留一份")
+		})
+	}
 }

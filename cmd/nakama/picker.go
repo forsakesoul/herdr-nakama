@@ -135,7 +135,6 @@ func (a *app) cmdPick(args []string) error {
 	if !stdinIsTTY() {
 		return a.fail(L("pick 需要交互终端（stdin 不是 TTY），拒绝执行。"))
 	}
-	a.outf("%s", L("nakama：选择引擎并建组（Ctrl-C 取消）\n"))
 	// 锚点只信 open-picker 传入的 env；绝不回落 HERDR_PANE_ID（那是 overlay 自身）。
 	pane, cwd := os.Getenv("NAKAMA_ANCHOR_PANE"), os.Getenv("NAKAMA_ANCHOR_CWD")
 	if pane == "" || cwd == "" {
@@ -162,6 +161,8 @@ func (a *app) cmdPick(args []string) error {
 	if id != "" {
 		return a.teamMenu(cfg, id)
 	}
+	// 标题按分支打印：已有编组进的是管理菜单，不能看起来像在新建（#88）。
+	a.outf("%s", L("nakama：选择引擎并建组（Ctrl-C 取消）\n"))
 	a.outf(L("锚点 pane %s\n"), a.anchor.PaneID)
 
 	scope, err := lookupProject(a.anchor.CWD)
@@ -350,6 +351,8 @@ func (a *app) teamMenu(cfg *config, id string) error {
 	if err != nil {
 		return a.pickReject("%v", err)
 	}
+	// 管理菜单有自己的标题：这里不新建任何东西（#88）。
+	a.outf(L("nakama：管理编组 %s（Ctrl-C 取消）\n"), id)
 	a.outf(L("\n编组 %s（phase=%s，锚点 pane %s）：\n"), id, t.Phase, t.Anchor.PaneID)
 	for _, key := range t.members() {
 		r := t.role(key)
@@ -383,6 +386,7 @@ func (a *app) teamMenu(cfg *config, id string) error {
 			a.outf("%s", m.text)
 		}
 	}
+	a.outf("%s", L("按字母选择上面的操作（Ctrl-C 取消）。\n"))
 	a.outf("%s", L("选择 [回车关闭]: "))
 	in, err := a.readLine()
 	if err != nil {
