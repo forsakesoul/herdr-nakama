@@ -10,6 +10,7 @@
 - cancel: the user asks to cancel, a CANCEL_REQUEST arrives, a resume finds an open cancellation intent, or a late report arrives for a request whose cancellation was raised
 - user-compact: the user asks to compact the current session (read this section with --section user-compact before acting)
 - worker-recovery: native compaction during a Worker execution request
+- focus: the request header carries a focus field, or the Owner prepares a handoff or review request with focus
 <!-- role:owner -->
 - reconcile: a resume instruction has delivery unknown, or a PAUSED/BLOCKED request gets a consumption report
 - claude-model: choosing or adjusting a Claude model and effort
@@ -32,6 +33,14 @@
 
 - conventions that lint/type checks cannot catch (component usage, shared hooks/components, state and error handling, etc.) are the easiest to miss.
 - The Owner quotes the applicable rules verbatim in the handoff package with their source (file:line), never just "read some document first"; the Worker keeps checking each one, and the report lists one by one only the rules not passed, not verified or not applicable (with reasons), merges the passing ones into one line by the handoff's rule numbers, and states the search results for similar existing code; when the Owner and Advisor review Standards, beyond the command Gates they must check each of these rules one by one, and passing lint/type-check does not replace this.
+
+<!-- section:focus -->
+## Focus points (focus)
+
+- focus is an optional request-level field that only the Owner sets (`--set focus=<value>`; several values comma-separated, no whitespace inside a value, words joined with `-`); it is not a role or an instance and does not change the writer, write scope, authorization or review flow.
+- The request body must contain a "Focus points" section: 3–5 concrete terms in total for the whole request, each with a verifiable behavior, a threshold (where one exists) and an acceptance method, with no vague words such as "more usable" or "more professional"; applicable rules are quoted from the "Repository coding standards" section; without that section focus has no effect and the request is handled as an ordinary one.
+- Receivers: a Worker still fixes the root cause at the shared seam and refers any overreach beyond the frozen scope to the Owner, not patching only this layer because of focus; an Advisor does not reduce the Standards / Spec / over-design checks, and focus terms are extra checks (not a fourth dimension) listed one by one with their results in the conclusion.
+<!-- /section -->
 
 <!-- section:skill-arch -->
 ## Skill use
@@ -252,7 +261,7 @@ applies to every team and every role; the team only decides recipients and the r
 - Each Worker's write scope is non-overlapping by file or directory and is written in its handoff package; a Worker writes only its own frozen scope, stops writing on any overreach or scope conflict and refers it to the Owner; formatters and generators act only on the Worker's own scope and never stash, reset, checkout or clean up others' changes.
 - Git index/HEAD operations on the shared workspace (add, commit, branch switch, reset, etc.) are assigned by the Owner to one named executor and a serial window; other Workers do not touch the index/HEAD during that window. Before committing, after add, check that `git diff --cached --name-only` and the staged diff exactly match the approved set, and stop committing if this cannot be guaranteed. For stronger isolation, the Owner arranges a separate worktree for the specific task.
 - When several execution requests run in parallel, the Owner checks the merged diff once all related requests are DONE, then sends the final review; fixes go back to the originating Worker by scope. The Owner may first run stage reviews on independent slices; the final merged review still comes after all related executions finish.
-- With several Advisors, each design verification, local clarification or review request goes to exactly one Advisor, and may be split by dimension; the same Advisor is not sent requests concurrently. An Advisor handles only requests addressed to it.
+- With several Advisors, each design verification, local clarification or review request goes to exactly one Advisor, and may be split by review dimension or focus; the same Advisor is not sent requests concurrently. An Advisor handles only requests addressed to it.
 - Workers do not dispatch to each other; local questions go to an idle Advisor or the Owner.
 
 <!-- /section -->

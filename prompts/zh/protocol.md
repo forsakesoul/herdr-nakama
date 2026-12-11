@@ -10,6 +10,7 @@
 - cancel：用户要求取消，收到 CANCEL_REQUEST，恢复时存在未结的取消意图，或收到已提出取消的请求的晚到回报
 - user-compact：用户要求压缩当前会话（先用 --section user-compact 读取本节再行动）
 - worker-recovery: 同一 Worker 在执行请求中发生原生压缩
+- focus：请求消息头带 focus 字段，或 Owner 准备带 focus 的交接/审查请求
 <!-- role:owner -->
 - reconcile：恢复指令 delivery 不明，或 PAUSED/BLOCKED 收到消费回报
 - claude-model：选择或调整 Claude 模型与 effort
@@ -32,6 +33,14 @@
 
 - lint/类型检查抓不到的约定（组件用法、公共 Hook/组件、状态与错误处理等）最容易被漏。
 - Owner 在交接包摘录本次适用的规范条款原文及出处（文件:行号），不能只写“先读某文档”；Worker 核对仍逐条进行，回报只逐条列出未通过、未验证、不适用（附原因）的条款，通过项按交接包条款号合并一行，并说明同类现有写法的检索结果；Owner、Advisor 审查 Standards 时除命令 Gate 外必须逐条核对这些条款，不以 lint/type-check 通过代替。
+
+<!-- section:focus -->
+## 关注点（focus）
+
+- focus 是请求级可选字段，仅 Owner 设置（`--set focus=<值>`，多值逗号分隔，值内不含空白，用 `-` 连接）；不是角色或实例，不改变 writer、写入范围、授权与审查流程。
+- 正文须有「关注点」节：整份请求合计 3–5 个具体术语，每项写可验证行为、阈值（有则写）与验收方式，不写“更好用/更专业”等感觉词；适用规范条款按「仓库编码规范」节摘录；缺该节时 focus 不生效，按普通请求处理。
+- 接收方：Worker 仍在共同 seam 修根因，越出冻结范围交 Owner，不因 focus 只在本层打补丁；Advisor 的 Standards / Spec / 过度设计不减，focus 术语是附加检查项（不是第四维度），在结论中逐条单列核对结果。
+<!-- /section -->
 
 <!-- section:skill-arch -->
 ## Skill 使用
@@ -248,7 +257,7 @@
 - 各 Worker 的写入范围按文件或目录互不重叠，写在交接包里；Worker 只写本人冻结范围，越界或范围冲突先停写并交 Owner 裁决；formatter、生成脚本只作用于本人范围，不 stash、reset、checkout 或清理他人改动。
 - 共享工作区的 Git index/HEAD 操作（add、commit、切分支、reset 等）由 Owner 指定执行者和串行窗口，其余 Worker 在窗口内不动 index/HEAD；提交前在 add 之后核对 `git diff --cached --name-only` 及 staged diff 与获批集合完全一致，无法保证则停止提交。需要更强隔离时由 Owner 为具体任务安排独立 worktree。
 - 多个执行请求并行时，Owner 在相关请求均 DONE 后核对合并 diff，再发最终审查；修复按范围发回原 Worker。Owner 可以先对独立切片做阶段审查；最终合并审查仍在全部相关执行结束后进行。
-- 多个 Advisor 时，每个设计核验、局部答疑或审查请求只发给一个 Advisor，可按维度分派；不向同一 Advisor 并发派单。Advisor 只处理发给本人的请求。
+- 多个 Advisor 时，每个设计核验、局部答疑或审查请求只发给一个 Advisor，可按审查维度或 focus 分派；不向同一 Advisor 并发派单。Advisor 只处理发给本人的请求。
 - Worker 之间不互相派单；局部问题问空闲 Advisor 或 Owner。
 
 <!-- /section -->
