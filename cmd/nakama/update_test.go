@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -81,6 +83,89 @@ func runAt(root, in string, args ...string) (bool, string) {
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	return a.dispatch(args) == nil, buf.String()
+}
+
+// runAtSplit：分离 stdout / stderr 在给定插件根跑一次 dispatch（#89b 要分别断言两路）。
+func runAtSplit(root string, args ...string) (bool, string, string) {
+	var out, errb syncBuf
+	a := &app{stdout: &out, stderr: &errb, root: root, st: newStore(), in: bufio.NewReader(strings.NewReader(""))}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
+	defer a.unlockAll()
+	return a.dispatch(args) == nil, out.String(), errb.String()
+}
+
+// 注入构建时 VCS 信息：t.Cleanup 恢复包级钩子，不依赖本机真实 Git 状态。
+func withBuildInfo(t *testing.T, info *debug.BuildInfo, ok bool) {
+	t.Helper()
+	old := readBuildInfo
+	readBuildInfo = func() (*debug.BuildInfo, bool) { return info, ok }
+	t.Cleanup(func() { readBuildInfo = old })
+}
+
+// 注入源码树 HEAD（不依赖测试记住的真实仓库）。
+func withGitHead(t *testing.T, head string) {
+	t.Helper()
+	old := gitHead
+	gitHead = func(string) string { return head }
+	t.Cleanup(func() { gitHead = old })
+}
+
+func buildInfo(rev string, modified bool) *debug.BuildInfo {
+	return &debug.BuildInfo{Settings: []debug.BuildSetting{
+		{Key: "vcs.revision", Value: rev},
+		{Key: "vcs.modified", Value: strconv.FormatBool(modified)},
+	}}
+}
+
+// #89a：第一行仍是源码树版本号，第二行是二进制自己的构建身份。
+func TestVersionBinaryIdentity(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	rev := "0123456789abcdef0123456789abcdef01234567"
+	for name, modified := range map[string]bool{"干净构建": false, "构建时有未提交改动": true} {
+		t.Run(name, func(t *testing.T) {
+			withBuildInfo(t, buildInfo(rev, modified), true)
+			withGitHead(t, rev)
+			ok, out, errOut := runAtSplit(root, "version")
+			eq(t, ok, true, "version")
+			has(t, out, "nakama 0.0.4\n", "第一行不变")
+			want := "binary 0123456789ab\n"
+			if modified {
+				want = "binary 0123456789ab（构建时有未提交改动）\n"
+			}
+			has(t, out, want, "第二行是二进制身份")
+			hasNot(t, errOut, "WARN", "同一提交不告警")
+		})
+	}
+}
+
+// #89a：二进制落后于源码树时告警走 stderr，退出码不变。
+func TestVersionWarnsOnStaleBinary(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	withBuildInfo(t, buildInfo("0123456789abcdef0123456789abcdef01234567", false), true)
+	withGitHead(t, "fedcba9876543210fedcba9876543210fedcba98")
+	ok, out, errOut := runAtSplit(root, "version")
+	eq(t, ok, true, "漂移不改变退出码")
+	has(t, out, "nakama 0.0.4\n", "第一行不变")
+	has(t, out, "binary 0123456789ab\n", "第二行仍是二进制身份")
+	has(t, errOut, "WARN: ", "告警走 stderr")
+	has(t, errOut, "0123456789ab", "构建时 rev")
+	has(t, errOut, "fedcba987654", "源码树 HEAD")
+	has(t, errOut, "go build -trimpath -o bin/nakama ./cmd/nakama", "重建命令")
+	eq(t, strings.Count(errOut, "WARN: "), 1, "单次命令只告警一次")
+}
+
+// #89a：没有 VCS 信息的二进制与改动前逐字一致、完全静默。
+func TestNoBuildInfoNoWarning(t *testing.T) {
+	e := newEnv(t)
+	root := pkgRoot(t, e, "0.0.4")
+	withBuildInfo(t, nil, false)
+	withGitHead(t, "fedcba9876543210fedcba9876543210fedcba98")
+	ok, out, errOut := runAtSplit(root, "version")
+	eq(t, ok, true, "version")
+	eq(t, out, "nakama 0.0.4\n", "无第二行")
+	eq(t, errOut, "", "无告警")
 }
 
 func goodPkg(t *testing.T) []byte {

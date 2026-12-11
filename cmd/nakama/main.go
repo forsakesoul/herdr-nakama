@@ -27,6 +27,7 @@ type app struct {
 	poll           time.Duration // 轮询间隔；测试置 0
 	in             *bufio.Reader // pick 的交互输入
 	beforeUnlock   func()        // 测试钩子：pick 在释放锁前调用
+	driftChecked   bool          // 二进制过期告警每进程最多一次
 
 	// 测试钩子（nil 时无作用）：rebind 在对应检查点调用，用于注入漂移、中断与 Bridge 竞争。
 	hookBeforeRename func(role string)
@@ -115,6 +116,12 @@ func (a *app) dispatch(args []string) error {
 	cmd := ""
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
+	}
+	// 帮助输出与空命令不检查；其余每条命令最多告警一次，不改变退出码。
+	switch cmd {
+	case "", "-h", "--help", "help":
+	default:
+		a.checkBinaryDrift()
 	}
 	switch cmd {
 	case "project":

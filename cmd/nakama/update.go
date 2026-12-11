@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +12,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +34,73 @@ var (
 	releaseTagRe  = regexp.MustCompile(`^v[0-9]+(\.[0-9]+){2}$`)
 	httpClient    = &http.Client{Timeout: 60 * time.Second}
 )
+
+// #89：version 只读 herdr-plugin.toml，旧二进制也会显示源码树里的新版本号。
+// 用构建时嵌入的 VCS 信息与源码树 HEAD 对比，让「二进制已过期」可见；两者缺一就静默。
+var (
+	readBuildInfo = debug.ReadBuildInfo
+	gitHead       = func(root string) string {
+		// 不是 Git 工作树（发布包里 .git 不存在）：不启动子进程。
+		if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+			return ""
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "HEAD").Output()
+		if err != nil { // git 缺失、超时、非零退出：静默降级。
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+)
+
+// buildStamp：当前二进制自己的构建信息；ok=false 表示没有 VCS 信息（release 包、-buildvcs=false、go run）。
+type buildStamp struct {
+	ok       bool
+	revision string
+	modified bool
+}
+
+func currentBuild() buildStamp {
+	info, ok := readBuildInfo()
+	if !ok || info == nil {
+		return buildStamp{}
+	}
+	settings := map[string]string{}
+	for _, s := range info.Settings {
+		settings[s.Key] = s.Value
+	}
+	rev := settings["vcs.revision"]
+	if rev == "" {
+		return buildStamp{}
+	}
+	return buildStamp{ok: true, revision: rev, modified: settings["vcs.modified"] == "true"}
+}
+
+// short：展示用短 rev（前 12 位，不足则原样）。
+func short(rev string) string {
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+// checkBinaryDrift 只告警：不改变退出码、不阻断任何命令；每进程最多一次。
+func (a *app) checkBinaryDrift() {
+	if a.driftChecked {
+		return
+	}
+	a.driftChecked = true
+	st := currentBuild()
+	if !st.ok {
+		return
+	}
+	head := gitHead(a.root)
+	if head == "" || strings.HasPrefix(head, st.revision) {
+		return
+	}
+	a.warnf(L("二进制构建于 %s，源码树 HEAD 是 %s：当前运行的 bin/nakama 已过期，请重新构建：go build -trimpath -o bin/nakama ./cmd/nakama"), short(st.revision), short(head))
+}
 
 func releaseBase() string {
 	if b := os.Getenv("NAKAMA_RELEASE_BASE_URL"); b != "" { // 测试用
@@ -86,6 +156,14 @@ func (a *app) cmdVersion(args []string) error {
 		return a.fail(L("无法从 %s 读取版本号。"), filepath.Join(a.root, "herdr-plugin.toml"))
 	}
 	a.outf("nakama %s\n", cur)
+	// 第二行是二进制自己的身份：源码树里的版本号会变，二进制不会跟着变。
+	if st := currentBuild(); st.ok {
+		if st.modified {
+			a.outf(L("binary %s（构建时有未提交改动）\n"), short(st.revision))
+		} else {
+			a.outf("binary %s\n", short(st.revision))
+		}
+	}
 	if _, check := v["--check"]; !check {
 		return nil
 	}

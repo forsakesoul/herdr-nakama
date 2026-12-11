@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -442,4 +443,63 @@ func TestPickEnterDefaultIsValidatedLikeTypedInput(t *testing.T) {
 	ok, _ = e2.pick("\n\n")
 	eq(t, ok, false, "坏默认值下 EOF 应取消而不是死循环")
 	e2.noSideEffects(t)
+}
+
+// #88：标题按当前操作分分支，不再一律打印建组标题。
+func TestPickHeaderPerBranch(t *testing.T) {
+	t.Run("新建分支", func(t *testing.T) {
+		e := newEnv(t)
+		e.config("normal")
+		e.anchorEnv(t)
+		withTTY(t, true)
+		ok, out := e.pick("\n\n\n\nn\n")
+		eq(t, ok, true, "取消也要正常退出")
+		has(t, out, "nakama：选择引擎并建组", "新建分支才有建组标题")
+		hasNot(t, out, "管理编组", "不出现管理标题")
+	})
+	for lang, want := range map[string][2]string{
+		"zh": {"nakama：管理编组 ", "按字母选择操作，回车关闭"},
+		"en": {"nakama: manage team ", "Choose an action by letter"},
+		"ja": {"nakama：チーム ", "文字キーで操作を選び"},
+	} {
+		t.Run("管理分支 "+lang, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("normal")
+			e.mustRun("up")
+			e.anchorEnv(t)
+			withTTY(t, true)
+			t.Setenv("NAKAMA_LANG", lang)
+			ok, out := e.pick("\n")
+			eq(t, ok, true, "回车关闭")
+			has(t, out, want[0]+e.teamID(), "管理标题带编组 ID")
+			has(t, out, want[1], "给出菜单操作提示")
+			hasNot(t, out, "选择引擎并建组", "不再看起来像新建")
+		})
+	}
+}
+
+// #89b：菜单里的动作失败时，原因留在结果页（stdout）；真实 stderr 仍收到原文。
+func TestPickMenuFailureShowsReasonOnStdout(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	e.mustRun("init", "--team", e.teamID()) // add 的 phase 门槛：成员全部稳定
+	e.anchorEnv(t)
+	withTTY(t, true)
+	// 失败注入按 split 的全局计数判定：让下一次 split 失败。
+	b, _ := os.ReadFile(e.log + ".split")
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	t.Setenv("NAKAMA_FAKE_SPLIT_FAIL_AT", strconv.Itoa(n+1))
+
+	var out, errOut syncBuf
+	a := &app{stdout: &out, stderr: &errOut, root: e.repoRoot, st: newStore(), in: bufio.NewReader(strings.NewReader("n\n\ny\n\n"))}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
+	defer a.unlockAll()
+	eq(t, a.cmdPick(nil) == nil, false, "split 失败应非零")
+	has(t, out.String(), "ERROR: ", "原因复制到结果页")
+	has(t, out.String(), "split 失败", "原因原文")
+	has(t, out.String(), "编组变更未完成，见上方信息。", "既有失败文案保留")
+	has(t, out.String(), "按回车关闭", "结果页仍等回车")
+	has(t, errOut.String(), "ERROR: ", "真实 stderr 照旧收到原文")
+	has(t, errOut.String(), "split 失败", "stderr 原文与结果页一致")
 }
