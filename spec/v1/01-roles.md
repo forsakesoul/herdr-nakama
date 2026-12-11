@@ -12,6 +12,7 @@
 - **ROLE-6** `delivery=UNKNOWN` MUST 先核对是否已送达，确认未送达后才能 `--resend`（protocol「发送前置与投递等待」）。
 - **ROLE-7** 被唤醒时先补送自身的 RELAY_PENDING。结束本轮之前，对尚未收齐回报的目标各补读一次（protocol「回报闭环」）。
 - **ROLE-8** 不派生 Agent；commit、push、发布等动作只按明确授权执行（owner/worker/advisor「授权」）。
+- **ROLE-9** focus 请求 MUST 附「关注点」节（整份请求合计 3–5 个具体术语，每项含可验证行为、阈值（有则写）与验收）；focus 不改变角色权限，不替代 Standards、Spec 与过度设计检查（protocol「关注点（focus）」）。
 
 ## Owner `[role:owner]`
 
