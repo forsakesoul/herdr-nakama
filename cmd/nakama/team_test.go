@@ -62,19 +62,24 @@ func TestStaleAnchorLockBlocksUp(t *testing.T) { // B
 	eq(t, e.count("pane", "split"), 2, "清锁后正常建组")
 }
 
-func TestPromptTimeoutIsUnknownNoResend(t *testing.T) { // C
+func TestPromptTimeoutCountsAsDelivered(t *testing.T) { // C：timeout 发生在 herdr 5s stall 窗口之后，说明输入已被接受
 	e := newEnv(t)
 	e.config("normal")
 	e.mustRun("up")
 	id := e.teamID()
 	t.Setenv("FAKE_PROMPT_ERROR", "timeout")
-	has(t, e.mustFail("init", "--team", id), "未确认完成", "提示已投递未确认")
-	eq(t, e.str("pending", "delivery"), "UNKNOWN", "pending=UNKNOWN")
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("pending"), "<nil>", "pending 已清")
+	for _, r := range []string{"O1", "W1"} {
+		eq(t, e.str("roles", r, "inited"), "true", r+" inited")
+	}
+	eq(t, e.str("phase"), "initialized", "phase=initialized")
 	before := e.count("agent", "prompt")
-	has(t, e.mustFail("init", "--team", id), "UNKNOWN", "重入报 UNKNOWN")
+	if before == 0 {
+		t.Fatal("init 应已发出 prompt")
+	}
+	e.mustRun("init", "--team", id)
 	eq(t, e.count("agent", "prompt"), before, "重入不重发")
-	_, st := e.run("status", "--team", id)
-	has(t, st, "未确认", "status 提示 UNKNOWN")
 }
 
 func TestMissingContextRejected(t *testing.T) { // 声明的上下文缺失：up 在任何副作用前拒绝；init 路径（文件事后消失）仍拒绝
