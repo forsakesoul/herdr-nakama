@@ -185,6 +185,7 @@ func TestSelfPaneDeliveryHint(t *testing.T) {
 	has(t, out, "input_draft_or_unknown", "原 reason 保留")
 	has(t, out, "herdr agent wait "+id+"_execute", "给出后台等待出路")
 	has(t, out, "init --team "+id, "给出重跑命令")
+	eq(t, strings.Count(out, "init --team "+id), 2, "其他 pane 出路与后台命令各带 --team")
 	eq(t, e.count("agent", "prompt"), 0, "未投递")
 	eq(t, e.str("pending"), "<nil>", "pending 已清")
 
@@ -200,6 +201,7 @@ func TestSelfPaneDeliveryHint(t *testing.T) {
 	out = e.mustFail("drop", "--team", id)
 	has(t, out, "[TEAM_UPDATE] 未投递", "原提示保留")
 	has(t, out, "herdr agent wait "+id+"_execute", "TEAM_UPDATE 也给出路")
+	eq(t, strings.Count(out, "init --team "+id), 2, "TEAM_UPDATE 出路同样两处带 --team")
 	t.Setenv("HERDR_PANE_ID", "")
 	hasNot(t, e.mustFail("init", "--team", id), "herdr agent wait", "非自 pane 不加出路")
 }

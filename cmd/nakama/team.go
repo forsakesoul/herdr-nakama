@@ -978,10 +978,10 @@ func (a *app) selfDeliveryHint(t *Team, r *Role) string {
 		return ""
 	}
 	if a.isOrca() {
-		return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama 时它不会空闲，无法给自己投递。请在其他 pane 运行 init。"), r.Name)
+		return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama 时它不会空闲，无法给自己投递。请在其他 pane 运行 %s init --team %s。"), r.Name, a.cliPrefix(), t.TeamID)
 	}
-	return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama（`!` 或 agent 的 shell 工具）时它不会空闲，无法给自己投递。请在其他 pane 运行 init，或在本 pane 以后台任务运行：herdr agent wait %s --until idle --until done && %s init --team %s"),
-		r.Name, a.addr(r), a.cliPrefix(), t.TeamID)
+	return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama（`!` 或 agent 的 shell 工具）时它不会空闲，无法给自己投递。请在其他 pane 运行 %s init --team %s，或在本 pane 以后台任务运行：herdr agent wait %s --until idle --until done && %s init --team %s"),
+		r.Name, a.cliPrefix(), t.TeamID, a.addr(r), a.cliPrefix(), t.TeamID)
 }
 
 // init 单角色：pane 占用者复核 → rename（如需）→ 身份复核/落盘 → prompt。0=成功，1=UNKNOWN，2=失败。
