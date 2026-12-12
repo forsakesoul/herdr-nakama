@@ -176,6 +176,7 @@ nakama update [--check] [--yes]
 - [参考文档](docs/reference.zh-CN.md)：完整配置、命令细则、状态与安全、重启恢复的全部规则、协议来源、测试与已知限制。
 - [共享协议与角色提示词](prompts/zh/)：各角色实际收到的内容。
 - [项目主页](https://forsakesoul.github.io/herdr-nakama/)
+- 社区友链：[LINUX DO](https://linux.do/)
 
 ## 致谢
 

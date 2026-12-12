@@ -176,6 +176,7 @@ nakama update [--check] [--yes]
 - [リファレンス](docs/reference.ja.md)：設定の全項目、コマンドの詳細、状態と安全性、再起動後の復元に関する全ルール、プロトコルの出典、テスト、既知の制限。
 - [共有プロトコルとロール用プロンプト](prompts/ja/)：各ロールが実際に受け取る内容。
 - [プロジェクトページ](https://forsakesoul.github.io/herdr-nakama/)
+- コミュニティリンク：[LINUX DO](https://linux.do/)
 
 ## 謝辞
 

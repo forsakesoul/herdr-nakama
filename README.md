@@ -176,6 +176,7 @@ Teams created with 0.0.16 keep their shared protocol and role templates across u
 - [Reference](docs/reference.md): full configuration, command details, state and safety, every rule for restoring after a restart, protocol source, tests and known limitations.
 - [Shared protocol and role prompts](prompts/en/): what each role actually receives.
 - [Project page](https://forsakesoul.github.io/herdr-nakama/)
+- Community link: [LINUX DO](https://linux.do/)
 
 ## Acknowledgements
 
