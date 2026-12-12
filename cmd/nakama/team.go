@@ -971,6 +971,19 @@ func (a *app) verifyCallerRole(t *Team, pane string) string {
 	return ""
 }
 
+// selfDeliveryHint：调用者 pane 就是投递目标时，前台运行 nakama 期间该 pane 不会空闲，投递必被拒；
+// 追加在原拒绝提示之后，给出可行出路。非自 pane 返回空串。
+func (a *app) selfDeliveryHint(t *Team, r *Role) string {
+	if a.callerPane() == "" || a.callerPane() != string(r.Pane) {
+		return ""
+	}
+	if a.isOrca() {
+		return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama 时它不会空闲，无法给自己投递。请在其他 pane 运行 init。"), r.Name)
+	}
+	return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama（`!` 或 agent 的 shell 工具）时它不会空闲，无法给自己投递。请在其他 pane 运行 init，或在本 pane 以后台任务运行：herdr agent wait %s --until idle --until done && %s init --team %s"),
+		r.Name, a.addr(r), a.cliPrefix(), t.TeamID)
+}
+
 // init 单角色：pane 占用者复核 → rename（如需）→ 身份复核/落盘 → prompt。0=成功，1=UNKNOWN，2=失败。
 func (a *app) initRole(t *Team, rn string) int {
 	r := t.role(rn)
@@ -1064,6 +1077,9 @@ func (a *app) initRole(t *Team, rn string) int {
 		t.Pending = nil
 		_ = a.save(t)
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
+		if h := a.selfDeliveryHint(t, r); h != "" {
+			a.errf("%s", h)
+		}
 		return 2
 	}
 	if res.Kind == runtime.SubmitTimeout {
