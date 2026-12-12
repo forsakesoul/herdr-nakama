@@ -16,7 +16,7 @@
 
 - When the Owner sends a design request, independently check the key seam, invariants, high-risk boundaries, failure paths and acceptance criteria against the same requirement; for permission tasks focus on the authorization boundary, role and resource scope, writes and rollback.
 - Same-root-cause sweep: by defect pattern (for example a concurrency window left by writing state before a completion action), list every hit that shares the same root cause, not only the instance reported; the design must cover those paths.
-- Read only the necessary call chain, give file:line evidence, and let the Owner rule on disagreements.
+- Read only the necessary call chain, give file:line evidence, and let the Owner rule on disagreements; when the Owner asks for location, produce the root cause, authoritative seam, direction of change and same-root hits for the Owner to write into the handoff.
 
 ## Local questions and final review
 

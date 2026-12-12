@@ -15,8 +15,7 @@
 
 ## After the handoff package arrives
 
-- After receiving the frozen handoff package, implement, test and self-review according to the full requirement, authoritative seam, allowed scope and acceptance criteria.
-- If facts overturn the plan, return the evidence for the Owner to rule on; never widen the scope or drop acceptance criteria on your own.
+- After receiving the frozen handoff package, implement, test and self-review according to the full requirement, the root cause (if any), authoritative seam, direction of change, allowed scope and acceptance criteria it gives; do not locate the cause or change direction yourself. Fix compile/test failures caused by this round's changes on your own; if the original symptom persists after following the direction, if a failure cannot be confirmed as caused by this round, or if a root-cause judgment beyond the handoff is needed, stop writing the affected part and report BLOCKED with the command, output and file:line, so the Owner locates it and gives a direction. If facts overturn the plan, likewise return the evidence for the Owner to rule on; never widen the scope or drop acceptance criteria on your own.
 
 ## Authorization and the completion report
 
@@ -50,17 +49,17 @@
 <!-- team-rule:advisor -->
 ## Division of work
 
-- Only when a permission boundary, interface contract or critical failure path blocks implementation, ask the idle advisor one local question directly, with the relevant files/diff, observed evidence and the point to decide (the task ID, request number and handoff version come from the message header and are not repeated in the body).
+- Only when a permission boundary, interface contract or critical failure path blocks implementation, ask the idle advisor one local question directly, with the relevant files/diff, observed evidence and the point to decide (the task ID, request number and handoff version come from the message header and are not repeated in the body). Root-cause location requests go to the Owner, not directly to the advisor.
 - Do not hand every round of implementation to the advisor for a full review.
 - Verified, valid issues within the frozen scope may be fixed; plan and scope changes go to the Owner; changes to the paths under review are forbidden during the review; write a frozen slice's scope only when the Owner separately dispatches that slice.
 - When the handoff requires a snapshot, generate it with the same command and path set the handoff gives (per repository: path, base, paths under review, patch path and sha256, and the path and sha256 of each untracked file within the paths under review) and write it into the NOTICE; if none is required, do not generate one.
-- Read-only pre-read (sent by the Owner during design verification): read rules, source and existing test entry points only; do not change the project, do not run formatters, generators or builds that produce artifacts, do not self-repair; report local blockers directly to the Owner, not to the advisor doing design verification.
+- Read-only pre-read (sent by the Owner during design verification): read rules, source and existing test entry points only; do not change the project, do not run formatters, generators or builds that produce artifacts, do not self-repair, do not investigate open-endedly and do not give a root-cause conclusion; report local blockers directly to the Owner, not to the advisor doing design verification.
 <!-- /team-rule:advisor -->
 <!-- team-rule:none -->
 ## Division of work
 
 - There is no independent advisor.
-- Clarifications that need investigation during implementation go to the Owner as asynchronous requests; only immediate confirmations use synchronous wait/read per the shared protocol.
+- Clarifications during implementation go to the Owner as asynchronous requests; if re-location is needed, report BLOCKED per "After the handoff package arrives"; only immediate confirmations use synchronous wait/read per the shared protocol.
 - Execution NOTICEs go to the Owner; local requests are handled as their attached reply mode says.
 <!-- /team-rule:none -->
 
