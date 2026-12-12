@@ -214,6 +214,8 @@ func TestProtocolIsScopedByRole(t *testing.T) {
 	has(t, worker, "审查针对的改动路径在审查期间禁止写", "worker 收写保护")
 	has(t, worker, "只读预热", "worker 收只读预热例外")
 	has(t, owner, "只读预热请求", "owner 收预热派发")
+	has(t, worker, "不自行定位或改方向", "worker 收定位归 Owner")
+	has(t, owner, "不把查清原因交给 Worker", "owner 收先定位再交接")
 	has(t, advisor, "默认审查 Owner 指定基线到当前的 live diff", "advisor 收快照审查来源")
 	has(t, advisor, "同一条命令（同一 base、同参数、同路径集合）", "advisor 收前后同命令比对")
 	has(t, advisor, "git ls-files --others --exclude-standard", "advisor 收 untracked 清单比对")
