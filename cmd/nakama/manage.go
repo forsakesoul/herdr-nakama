@@ -481,6 +481,9 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		if msg != "" {
 			all = false
 			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), msg)
+			if h := a.selfDeliveryHint(t, r); h != "" {
+				a.errf("%s", h)
+			}
 			continue
 		}
 		prompt, err := a.teamUpdatePrompt(t, rn)
@@ -500,6 +503,9 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 			}
 			all = false
 			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
+			if h := a.selfDeliveryHint(t, r); h != "" {
+				a.errf("%s", h)
+			}
 			continue
 		}
 		if res.Kind != runtime.SubmitSent {
