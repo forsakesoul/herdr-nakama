@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
-https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
+https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736
 
-▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec) · [Project page](https://forsakesoul.github.io/nakama/)
+▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa) · [Project page](https://forsakesoul.github.io/nakama/)
 
 ## Nakama at a glance
 
