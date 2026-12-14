@@ -6,7 +6,7 @@
 
 ## 引擎选择界面与 `up`
 
-在目标 pane 按 `prefix+u` 弹出引擎选择界面（overlay）：依次选 Owner 引擎、Worker 引擎、Worker 数量（1–4），再选 Advisor 引擎，仅当 Advisor 不为 `none` 时再问 Advisor 数量（1–4）（回车取默认，可输入 `engine_map` 简写或完整的 `<launcher>/<model>[:effort]`，Advisor 可填 `none`），确认摘要后以按键时聚焦的 pane 为锚点建组；`Ctrl-C` 取消（确认前不会产生任何建组副作用）。该 pane 是某个编组的锚点或角色 pane 时，显示该编组的管理菜单（增减或替换 Worker / Advisor、清理任务目录，见「中途增减与替换角色」）。在册实例的引擎仍然冻结，换模型即替换实例。新建流程只新建：确认期间该 pane 若已出现任何编组（含半组）也一律拒绝，不恢复、不接管；建组执行期间收到信号会让在途操作落盘后直接非零退出，不再停在结果页。核对 agent 起好后按 `prefix+i` 初始化；结果用 `herdr plugin action invoke status --plugin forsakesoul.nakama` 或 `herdr plugin log list --plugin forsakesoul.nakama` 查看。
+在目标 pane 按 `prefix+u` 弹出引擎选择界面（overlay）：依次选 Owner 引擎、Worker 引擎、Worker 数量（1–4），再选 Advisor 引擎，仅当 Advisor 不为 `none` 时再问 Advisor 数量（1–4）（回车取默认，可输入 `engine_map` 简写或完整的 `<launcher>/<model>[:effort]`，Advisor 可填 `none`），确认摘要后以按键时聚焦的 pane 为锚点建组；`Ctrl-C` 取消（确认前不会产生任何建组副作用）。该 pane 是某个编组的锚点或角色 pane 时，显示该编组的管理菜单（增减或替换 Worker / Advisor、清理任务目录，见「中途增减与替换角色」）。例外：Herdr 会把已关闭 workspace 的 pane ID 分给新 pane；若该 pane 的 terminal 与编组记录不同，且编组其余 pane 都已关闭，则判定为遗留的旧编组，提示确认后解散（归档）并直接进入新建；重启后成员 pane 仍在，不会命中。在册实例的引擎仍然冻结，换模型即替换实例。新建流程只新建：确认期间该 pane 若已出现任何编组（含半组）也一律拒绝，不恢复、不接管；建组执行期间收到信号会让在途操作落盘后直接非零退出，不再停在结果页。核对 agent 起好后按 `prefix+i` 初始化；结果用 `herdr plugin action invoke status --plugin forsakesoul.nakama` 或 `herdr plugin log list --plugin forsakesoul.nakama` 查看。
 
 > `up` action 仍保留原行为（按 `default_profile` 批量建组，或 CLI 传 `--owner/--worker/--advisor`），也用于半组恢复。命令行 `herdr plugin action invoke up/init/pick` 不携带调用方 pane，会以 UI 当前聚焦 pane 为锚点，所以 `pick` / `up` / `init` 请用快捷键（或在目标 pane 获得焦点时触发）。
 
