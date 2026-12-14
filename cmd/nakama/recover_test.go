@@ -159,7 +159,13 @@ func TestQoderInitialRulesRequirePendingMember(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", e.str("roles", "O1", "pane"))
 	e.mustFail(args...)
 	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
-	has(t, e.mustRun(args...), "## 现在：只初始化", "本实例取回完整初始化段")
+	init := e.mustRun(args...)
+	has(t, init, "## 现在：只初始化", "本实例取回初始化段")
+	has(t, init, "## 按需章节", "初始化含按需章节索引")
+	if hasLine(init, "## 取消") {
+		t.Errorf("初始化不应内联取消章节标题")
+	}
+	hasNot(t, init, "### 多 Worker 与多 Advisor", "单 Worker 无 Advisor 时不内联 multi")
 	e.mustFail(append(args, "--section", "worker-recovery")...)
 	t.Setenv("HERDR_PANE_ID", "")
 	e.mustRun("resolve", "--team", id, "--delivered")

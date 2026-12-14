@@ -222,13 +222,22 @@ func TestRulesBeforeInitIsNotAnError(t *testing.T) {
 		t.Fatalf("未初始化不应算失败：%s", errOut)
 	}
 	eq(t, out, "", "stdout 为空")
-	has(t, errOut, "初始化提示已含完整规则", "说明无需运行")
+	has(t, errOut, "初始化提示已含本角色核心规则", "说明无需运行")
+	has(t, errOut, "待初始化完成后再用 --section 读取", "说明章节待初始化后再取")
 	hasNot(t, errOut, "ERROR", "不是错误")
 	after, _ := os.ReadFile(e.stateFile())
 	eq(t, string(after), string(before), "状态文件字节不变")
+
+	// --section 在未初始化时同样 stdout 为空、exit 0，并提示依赖该章节的动作先停。
+	secOut, secErr, secOK := runSplit(e, "rules", "--team", id, "--from", "W2", "--section", "cancel")
+	if !secOK {
+		t.Fatalf("未初始化的 --section 不应算失败：%s", secErr)
+	}
+	eq(t, secOut, "", "--section stdout 为空")
+	has(t, secErr, "依赖该章节的动作先停", "--section 停依赖动作提示")
 }
 
-// 按需章节：rules 默认输出只含核心章节；init 仍含全文；--section 只输出所列章节。
+// 按需章节：rules 默认输出只含核心章节；init 只含核心与索引；--section 只输出所列章节。
 var sectionHeads = map[string][]string{
 	"zh": {"## Skill 使用", "## 架构任务", "## Claude 模型分工（仅使用 Claude 时）", "## Claude 调整边界", "### 恢复对账", "## 取消", "### 漏报补救", "### 多 Worker 与多 Advisor", "### 用户主动压缩（所有角色）", "### Owner 压缩", "### 执行巡检（Owner）", "### 编组变更", "## 关注点（focus）"},
 	"en": {"## Skill use", "## Architecture tasks", "## Claude model allocation (only when using Claude)", "## Claude adjustment boundary", "### Resume reconciliation", "## Cancellation", "### Missed-report remedy", "### Multiple Workers and multiple Advisors", "### User-requested compaction (all roles)", "### Owner compaction", "### Execution patrol (Owner)", "### Team changes", "## Focus points (focus)"},
@@ -253,11 +262,14 @@ func TestRulesOnDemandSections(t *testing.T) {
 		t.Run(lc.lang, func(t *testing.T) {
 			t.Setenv("NAKAMA_LANG", lc.lang)
 			e, id, _ := sendSetup(t, true)
-			// 初始化 prompt 含全文（按需章节正文），且不带章节标记。
+			// 初始化只含核心规则与索引；1+1 组不内联任何按需章节（含 multi）。
 			init := e.prompts(id + rulesSuffix["owner"])[0]
+			if !hasLine(init, sectionIndexHead[lc.lang]) {
+				t.Errorf("init 应含按需章节索引")
+			}
 			for _, h := range sectionHeads[lc.lang] {
-				if !hasLine(init, h) {
-					t.Errorf("init 应含完整协议中的章节 %q", h)
+				if hasLine(init, h) {
+					t.Errorf("init 不应内联按需章节 %q（1+1 组）", h)
 				}
 			}
 			hasNot(t, init, "<!-- section:", "init 不输出章节标记")
@@ -288,6 +300,14 @@ func TestRulesOnDemandSections(t *testing.T) {
 				hasNot(t, out, lc.title[kind], "--section 不输出角色模板标题: "+kind)
 				hasNot(t, out, sectionIndexHead[lc.lang], "--section 不输出索引: "+kind)
 			}
+			// replay 与 team-change 章节同样只输出自身正文，且能取到正文。
+			for kind, head := range map[string]string{"replay": sectionReplayHead[lc.lang], "team-change": sectionTeamChangeHead[lc.lang]} {
+				out := e.mustRun("rules", "--team", id, "--from", "W1", "--section", kind)
+				if !hasLine(out, head) {
+					t.Errorf("--section %s 应输出正文标题 %q", kind, head)
+				}
+				hasNot(t, out, lc.title["worker"], "--section "+kind+" 不输出角色模板")
+			}
 			a1 := e.mustRun("rules", "--team", id, "--from", "O1", "--section", "cancel,patrol")
 			a2 := e.mustRun("rules", "--team", id, "--from", "O1", "--section", "cancel", "--section", "patrol")
 			if a1 != a2 {
@@ -314,6 +334,52 @@ func TestRulesOnDemandSections(t *testing.T) {
 			if stdout != "" {
 				t.Errorf("worker 请求 patrol 时 stdout 应为空：%q", stdout)
 			}
+		})
+	}
+}
+
+var sectionMultiHead = map[string]string{"zh": "### 多 Worker 与多 Advisor", "en": "### Multiple Workers and multiple Advisors", "ja": "### 複数の Worker と複数の Advisor"}
+var sectionReplayHead = map[string]string{"zh": "### 漏报补救", "en": "### Missed-report remedy", "ja": "### 報告漏れの救済"}
+var sectionTeamChangeHead = map[string]string{"zh": "### 编组变更", "en": "### Team changes", "ja": "### チーム変更"}
+
+// initialOf 取得某成员的初始化 prompt（与 Qoder --initial 同一 seam）；失败用传入的 t，子测试不会误用父 t。
+func initialOf(t *testing.T, e *tenv, id, key string) string {
+	t.Helper()
+	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, root: e.repoRoot, st: newStore()}
+	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
+	tm, err := a.st.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.assemblePrompt(tm, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// 首次初始化只在编组有多个 Worker 或多个 Advisor 时内联 multi；单人组保持核心+索引。
+func TestInitialPromptInlinesMultiOnlyWithMultipleMembers(t *testing.T) {
+	for _, lc := range rulesLangs {
+		t.Run(lc.lang, func(t *testing.T) {
+			t.Setenv("NAKAMA_LANG", lc.lang)
+			t.Run("multiple-workers", func(t *testing.T) {
+				e, id, _ := sendSetup(t, true)
+				hasNot(t, initialOf(t, e, id, "W1"), sectionMultiHead[lc.lang], "1+1 组不内联 multi")
+				e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
+				for _, key := range []string{"O1", "W1", "W2", "A1"} {
+					p := initialOf(t, e, id, key)
+					has(t, p, sectionMultiHead[lc.lang], "多 Worker 时 "+key+" 初始化内联 multi")
+					has(t, p, sectionIndexHead[lc.lang], "初始化仍含索引: "+key)
+				}
+			})
+			t.Run("multiple-advisors", func(t *testing.T) {
+				e, id, _ := sendSetup(t, true)
+				e.mustRun("add", "--team", id, "--role", "advisor", "--engine", "cc")
+				for _, key := range []string{"O1", "W1", "A1", "A2"} {
+					has(t, initialOf(t, e, id, key), sectionMultiHead[lc.lang], "多 Advisor 时 "+key+" 初始化内联 multi")
+				}
+			})
 		})
 	}
 }

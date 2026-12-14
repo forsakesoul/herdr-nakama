@@ -57,9 +57,9 @@ func renderRole(tpl, variant string, incMid, incInit bool) string {
 	return out.String()
 }
 
-// protoView 决定 protocol.md 输出哪些内容：full 全文（初始化）；默认视图去掉按需章节；keys 只输出所列按需章节。
+// protoView 决定 protocol.md 输出哪些内容：core 输出章节外的核心行；keys 只额外输出所列按需章节。
 type protoView struct {
-	full bool
+	core bool
 	keys map[string]bool
 }
 
@@ -95,15 +95,12 @@ func renderProtocol(proto, kind string, v protoView) string {
 	return out.String()
 }
 
-// visible：full 全部可见；按需章节内的行只在所列 key 中可见；章节外的行仅在默认视图（keys 为空）中可见。
+// visible：按需章节内的行只在所列 key 中可见；章节外的核心行由 core 决定。
 func (v protoView) visible(cur string) bool {
-	if v.full {
-		return true
-	}
 	if cur != "" {
 		return v.keys[cur]
 	}
-	return v.keys == nil
+	return v.core
 }
 
 // protocolSections 列出 protocol.md 中全部按需章节的 key（按出现顺序，与角色无关）。
@@ -279,7 +276,12 @@ func (a *app) buildPrompt(t *Team, key string, initial bool) (string, error) {
 	if err != nil {
 		return "", a.fail("%v", err)
 	}
-	b.WriteString(renderProtocol(files["protocol"], kind, protoView{full: initial}))
+	view := protoView{core: true}
+	// 多 Worker 或多 Advisor 时首次初始化即内联 multi；其余情况由索引按需读取。
+	if initial && (len(t.membersOf("worker")) > 1 || len(t.membersOf("advisor")) > 1) {
+		view.keys = map[string]bool{"multi": true}
+	}
+	b.WriteString(renderProtocol(files["protocol"], kind, view))
 	b.WriteString("\n\n")
 	incMid := initial && kind != "owner" && t.owner().Inited
 	role := renderRole(files[kind], variant, incMid, initial)
@@ -330,7 +332,7 @@ func (a *app) cmdRules(args []string) error {
 	if key, err := a.senderKey(t, first(v["--from"])); err != nil {
 		return err
 	} else if !t.role(key).Inited {
-		fmt.Fprintln(a.stderr, L("初始化尚未完成：初始化提示已含完整规则，现在无需运行本命令，也无需报告。"))
+		fmt.Fprintln(a.stderr, L("初始化尚未完成：初始化提示已含本角色核心规则与按需章节索引，现在无需运行本命令。需要某章节时，待初始化完成后再用 --section 读取；依赖该章节的动作先停。"))
 		return nil
 	}
 	from, err := a.verifiedSender(t, first(v["--from"]))
