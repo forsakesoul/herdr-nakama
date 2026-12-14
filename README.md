@@ -1,6 +1,6 @@
 # Nakama
 
-English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+English | [简体中文](README.zh-CN.md)
 
 Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
@@ -35,6 +35,8 @@ Installs at 0.0.44 or earlier need a one-time upgrade, because their `nakama upd
 - GitHub install: `herdr plugin update forsakesoul.nakama`.
 - Release package: rerun the release download command in Install, or run `NAKAMA_RELEASE_BASE_URL=https://github.com/forsakesoul/nakama nakama update --yes`.
 - Source checkout: optionally run `git remote set-url origin https://github.com/forsakesoul/nakama.git`, then `git pull` and rebuild.
+
+Japanese was removed in 0.1.0. Japanese locales now get English CLI output and prompts; set `NAKAMA_LANG=zh` or `en` explicitly if you prefer another language. Teams created with rule snapshots keep their frozen rules. A team created before rule snapshots existed with Japanese prompts must run `nakama restore-rules --team <id> --from <prompts/ja from release v0.0.44>`, or be recreated.
 
 ## Install
 
@@ -149,7 +151,7 @@ Copy [config.example.json](config.example.json) to `config.local.json` in that d
 - `projects` gives a repository its team-name prefix and a project context file that every member receives at initialization. To let an Owner or Advisor compact natively at the threshold on its own, authorize that in this context file or in the request; otherwise it only reports the threshold and the manual /compact entry.
 - On first use, Nakama shows the `nakama project init` command to generate context and link repositories. Use `nakama project unlink` to remove a link. [Project context and related repositories](docs/reference.md#project-context-and-related-repositories)
 - `default_profile.auto_init: true` initializes the team right after it is created or a member is added or replaced. It is off by default so that you can check each pane's model and permissions first.
-- The language of the interface and prompts is set by `NAKAMA_LANG=en|zh|ja` and otherwise follows the system locale; set it in the environment that starts Herdr.
+- The language of the interface and prompts is set by `NAKAMA_LANG=en|zh` and otherwise follows the system locale; set it in the environment that starts Herdr.
 - Launcher details (the `pi` provider, `ccenv`, the Claude model preset) are in the [reference](docs/reference.md).
 
 Project context and cross-repository teams · 49 seconds, Mandarin audio and Chinese captions

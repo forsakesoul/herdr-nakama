@@ -9,7 +9,7 @@ import (
 )
 
 // Orca 编组的规则按运行时渲染：只替换 protocol.md 里 4 处 Herdr 专属命令，其余字节原样保留。
-// 替换表是各语言目录下与 protocol.md 并列的 protocol.orca.json（[{from,to}]，三种语言各 4 处、语义镜像）：
+// 替换表是各语言目录下与 protocol.md 并列的 protocol.orca.json（[{from,to}]，两种语言各 4 处、语义镜像）：
 // 以精确源片段为键、每个片段必须恰好出现一次；源 prompt 改动导致对不上时渲染失败，不静默放过。
 const orcaSwapsFile = "protocol.orca.json"
 

@@ -22,7 +22,7 @@ func hasHan(s string) bool {
 	return false
 }
 
-// 面向用户的中文字面量必须经 L()（或是 const 文案）且在 catalog 中有 en/ja，格式化动词逐个一致。
+// 面向用户的中文字面量必须经 L()（或是 const 文案）且在 catalog 中有 en 译文，格式化动词逐个一致。
 func TestCatalogComplete(t *testing.T) {
 	verbs := regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
 	used := map[string]bool{}
@@ -75,14 +75,12 @@ func TestCatalogComplete(t *testing.T) {
 			t.Errorf("catalog 缺少：%q", k)
 		}
 	}
-	for k, tr := range catalog {
+	for k, v := range catalog {
 		if !used[k] {
 			t.Errorf("catalog 多余条目：%q", k)
 		}
-		for _, v := range tr {
-			if v == "" || strings.Join(verbs.FindAllString(v, -1), " ") != strings.Join(verbs.FindAllString(k, -1), " ") {
-				t.Errorf("译文缺失或格式化动词不一致：%q → %q", k, v)
-			}
+		if v == "" || strings.Join(verbs.FindAllString(v, -1), " ") != strings.Join(verbs.FindAllString(k, -1), " ") {
+			t.Errorf("译文缺失或格式化动词不一致：%q → %q", k, v)
 		}
 	}
 }
@@ -93,14 +91,14 @@ func TestLangSelection(t *testing.T) {
 	}
 	eq(t, lang(), "en", "无设置默认 en")
 	t.Setenv("LANG", "ja_JP.UTF-8")
-	eq(t, lang(), "ja", "LANG=ja")
+	eq(t, lang(), "en", "ja 已移除，回落 en")
 	t.Setenv("LC_ALL", "zh_CN.UTF-8")
 	eq(t, lang(), "zh", "LC_ALL 优先于 LANG")
 	t.Setenv("NAKAMA_LANG", "fr")
 	eq(t, lang(), "en", "未支持语言回落 en")
-	eq(t, L("无法生成 run id。"), "cannot generate run id.", "en 译文")
 	t.Setenv("NAKAMA_LANG", "ja")
-	eq(t, L("无法生成 run id。"), "run id を生成できません。", "ja 译文")
+	eq(t, lang(), "en", "NAKAMA_LANG=ja 回落 en")
+	eq(t, L("无法生成 run id。"), "cannot generate run id.", "en 译文")
 	eq(t, L("不在目录里"), "不在目录里", "缺失回落源文案")
 }
 
@@ -109,7 +107,7 @@ func TestPromptsPerLanguage(t *testing.T) {
 	marker := regexp.MustCompile(`(?m)^<!-- .* -->$`)
 	for _, name := range []string{"protocol", "owner", "worker", "advisor"} {
 		var want string
-		for i, l := range []string{"zh", "en", "ja"} {
+		for i, l := range []string{"zh", "en"} {
 			b, err := os.ReadFile(filepath.Join("..", "..", "prompts", l, name+".md"))
 			if err != nil {
 				t.Fatal(err)

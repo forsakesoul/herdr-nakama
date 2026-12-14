@@ -16,7 +16,7 @@ for arch in arm64 amd64; do
   CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" \
     go build -trimpath -ldflags "-s -w" -o "$root/bin/nakama" ./cmd/nakama
   cp -R herdr-plugin.toml prompts config.example.json LICENSE \
-    README.md README.zh-CN.md README.ja.md "$root/"
+    README.md README.zh-CN.md "$root/"
   tar -czf "$outdir/nakama-darwin-$arch.tar.gz" -C "$stage/$arch" nakama
 done
 

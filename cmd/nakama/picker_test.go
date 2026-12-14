@@ -506,7 +506,6 @@ func TestPickHeaderPerBranch(t *testing.T) {
 	for lang, want := range map[string][2]string{
 		"zh": {"nakama：管理编组 ", "按字母选择上面的操作"},
 		"en": {"nakama: manage team ", "Choose an action above by its letter"},
-		"ja": {"nakama：チーム ", "上の操作を文字キーで選んで"},
 	} {
 		t.Run("管理分支 "+lang, func(t *testing.T) {
 			e := newEnv(t)

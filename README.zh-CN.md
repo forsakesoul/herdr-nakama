@@ -1,6 +1,6 @@
 # Nakama
 
-[English](README.md) | 简体中文 | [日本語](README.ja.md)
+[English](README.md) | 简体中文
 
 Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 不是终端，也不是运行时，而是把这些团队运行在受支持的运行时里。[Herdr](https://herdr.dev) 是已支持的原生运行时：Nakama 在其中建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。[Orca](https://orca.dev) 支持处于预览阶段，仅支持 Codex 与 Claude Code 成员，见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
 
@@ -35,6 +35,8 @@ https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
 - GitHub 安装：执行 `herdr plugin update forsakesoul.nakama`。
 - 发布包安装：重新执行“安装”一节中的发布包下载命令，或执行 `NAKAMA_RELEASE_BASE_URL=https://github.com/forsakesoul/nakama nakama update --yes`。
 - 源码检出：可选执行 `git remote set-url origin https://github.com/forsakesoul/nakama.git`，然后 `git pull` 并重新构建。
+
+0.1.0 移除了日语。日语环境现在输出英文的 CLI 信息与提示词；如需其他语言，请显式设置 `NAKAMA_LANG=zh` 或 `en`。已有规则快照的编组保留其冻结规则。在规则快照出现之前、以日语提示词建立的编组，需运行 `nakama restore-rules --team <id> --from <v0.0.44 发布包中的 prompts/ja>`，或重新建组。
 
 ## 安装
 
@@ -149,7 +151,7 @@ Orca 接入演示 · 55 秒，普通话旁白，中文字幕
 - `projects` 为指定仓库设置编组名前缀和项目背景文件，初始化时一并带给各成员。 若希望 Owner/Advisor 到阈值时自行原生压缩，请在项目上下文文件或需求中明确授权；否则它们只报告阈值与手动 /compact 入口。
 - 首次建组时，Nakama 会提示用 `nakama project init` 生成上下文、登记关联仓库。要解除一对仓库的关联，用 `nakama project unlink`。 [项目上下文与跨仓关联](docs/reference.zh-CN.md#项目上下文与跨仓关联)
 - `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。
-- 界面和提示词语言由 `NAKAMA_LANG=en|zh|ja` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
+- 界面和提示词语言由 `NAKAMA_LANG=en|zh` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
 - 各启动器的细节（`pi` 的 provider、`ccenv`、Claude 模型预设）见[参考文档](docs/reference.zh-CN.md)。
 
 项目上下文与跨仓编组 · 49 秒，中文配音与字幕

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// rules 的表驱动测试：复用 harness（fake herdr），按三语、三角色断言规则重读的内容边界。
+// rules 的表驱动测试：复用 harness（fake herdr），按两语、三角色断言规则重读的内容边界。
 
 type rulesLang struct {
 	lang        string
@@ -27,9 +27,6 @@ var rulesLangs = []rulesLang{
 	{lang: "en", init: "## Now: initialize only", mid: map[string]string{"worker": "## Joining mid-task", "advisor": "## Joining mid-task"},
 		title:  map[string]string{"owner": "Your role: Owner", "worker": "Your role: Worker", "advisor": "Your role: Advisor"},
 		shared: "### Communication", ownerOnly: "### Owner receiving", workerOnly: "### Worker delivery", advisorOnly: "### Independent Advisor output"},
-	{lang: "ja", init: "## 今：初期化のみ", mid: map[string]string{"worker": "## タスクの途中から参加", "advisor": "## 途中参加"},
-		title:  map[string]string{"owner": "あなたのロール：Owner", "worker": "あなたのロール：Worker", "advisor": "あなたのロール：Advisor"},
-		shared: "### 通信", ownerOnly: "### Owner の受信", workerOnly: "### Worker の送信", advisorOnly: "### 独立 Advisor の出力"},
 }
 
 var rulesKeys = map[string]string{"owner": "O1", "worker": "W1", "advisor": "A1"}
@@ -241,11 +238,10 @@ func TestRulesBeforeInitIsNotAnError(t *testing.T) {
 var sectionHeads = map[string][]string{
 	"zh": {"## Skill 使用", "## 架构任务", "## Claude 模型分工（仅使用 Claude 时）", "## Claude 调整边界", "### 恢复对账", "## 取消", "### 漏报补救", "### 多 Worker 与多 Advisor", "### 用户主动压缩（所有角色）", "### Owner 压缩", "### 执行巡检（Owner）", "### 编组变更", "## 关注点（focus）"},
 	"en": {"## Skill use", "## Architecture tasks", "## Claude model allocation (only when using Claude)", "## Claude adjustment boundary", "### Resume reconciliation", "## Cancellation", "### Missed-report remedy", "### Multiple Workers and multiple Advisors", "### User-requested compaction (all roles)", "### Owner compaction", "### Execution patrol (Owner)", "### Team changes", "## Focus points (focus)"},
-	"ja": {"## Skill の使用", "## アーキテクチャタスク", "## Claude のモデル分担（Claude 使用時のみ）", "## Claude の調整境界", "### 再開の照合", "## キャンセル", "### 報告漏れの救済", "### 複数の Worker と複数の Advisor", "### ユーザー主導の圧縮（全ロール）", "### Owner による圧縮", "### 実行の巡回（Owner）", "### チーム変更", "## 関心点（focus）"},
 }
-var sectionIndexHead = map[string]string{"zh": "## 按需章节", "en": "## On-demand sections", "ja": "## オンデマンドの章"}
-var sectionCancelBody = map[string]string{"zh": "取消控制", "en": "Cancellation control", "ja": "取り消し制御"}
-var sectionPatrolHead = map[string]string{"zh": "### 执行巡检（Owner）", "en": "### Execution patrol (Owner)", "ja": "### 実行の巡回（Owner）"}
+var sectionIndexHead = map[string]string{"zh": "## 按需章节", "en": "## On-demand sections"}
+var sectionCancelBody = map[string]string{"zh": "取消控制", "en": "Cancellation control"}
+var sectionPatrolHead = map[string]string{"zh": "### 执行巡检（Owner）", "en": "### Execution patrol (Owner)"}
 
 // hasLine 判断输出中是否有整行等于 line（标题比子串匹配更精确，避免 "## 取消" 误中 "### 取消…"）。
 func hasLine(out, line string) bool {
@@ -338,9 +334,9 @@ func TestRulesOnDemandSections(t *testing.T) {
 	}
 }
 
-var sectionMultiHead = map[string]string{"zh": "### 多 Worker 与多 Advisor", "en": "### Multiple Workers and multiple Advisors", "ja": "### 複数の Worker と複数の Advisor"}
-var sectionReplayHead = map[string]string{"zh": "### 漏报补救", "en": "### Missed-report remedy", "ja": "### 報告漏れの救済"}
-var sectionTeamChangeHead = map[string]string{"zh": "### 编组变更", "en": "### Team changes", "ja": "### チーム変更"}
+var sectionMultiHead = map[string]string{"zh": "### 多 Worker 与多 Advisor", "en": "### Multiple Workers and multiple Advisors"}
+var sectionReplayHead = map[string]string{"zh": "### 漏报补救", "en": "### Missed-report remedy"}
+var sectionTeamChangeHead = map[string]string{"zh": "### 编组变更", "en": "### Team changes"}
 
 // initialOf 取得某成员的初始化 prompt（与 Qoder --initial 同一 seam）；失败用传入的 t，子测试不会误用父 t。
 func initialOf(t *testing.T, e *tenv, id, key string) string {

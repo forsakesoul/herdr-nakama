@@ -55,7 +55,7 @@ T = {
   change_p="Add or drop Workers and Advisors, or replace a stuck one, from the same <kbd>prefix</kbd>+<kbd>u</kbd> menu. Handoffs and reviews are written as files in a per-task directory, so a newcomer reads the latest handoff instead of asking around — and nothing is deleted until you say so.",
   why_h="Why “Nakama”",
   why_p="<em>Nakama</em> (仲間) is what Luffy calls his crew in <em>One Piece</em>: companions who each own part of the voyage. And like a Vivre Card pointing home, <code>nakama rebind</code> finds every member again after a storm.",
-  lang_h="Your language", lang_p="CLI output and agent prompts in English, 中文 and 日本語 — set <code>NAKAMA_LANG</code>.",
+  lang_h="Your language", lang_p="CLI output and agent prompts in English and 中文 — set <code>NAKAMA_LANG</code>.",
   thanks="Runs on <a href=\"https://herdr.dev\">Herdr</a> · video made with <a href=\"https://github.com/leeguooooo/motion-use\">motion-use</a> and Azure AI Speech · MIT License · not affiliated with <em>One Piece</em>, Eiichiro Oda, Shueisha or Toei Animation",
   copy="Copy", copied="Copied", video="nakama-usage-en"),
 "zh": dict(
@@ -78,32 +78,9 @@ T = {
   change_p="在同一个 <kbd>prefix</kbd>+<kbd>u</kbd> 菜单里加入或移除 Worker 与 Advisor，或替换卡住的成员。交接包和审查结论按任务写成文件，新来的伙伴直接读最新交接，不用别人转述；这些文件在你明确说可以删之前不会被清理。",
   why_h="为什么叫 Nakama",
   why_p="<em>Nakama</em>（仲間）是《海贼王》里路飞对船员的称呼：各自负责一段航程的伙伴。就像指向主人的生命卡，<code>nakama rebind</code> 会在风暴过后把每位伙伴找回来。",
-  lang_h="你的语言", lang_p="CLI 输出与 agent 提示词支持 English、中文、日本語，用 <code>NAKAMA_LANG</code> 选择。",
+  lang_h="你的语言", lang_p="CLI 输出与 agent 提示词支持 English、中文，用 <code>NAKAMA_LANG</code> 选择。",
   thanks="运行于 <a href=\"https://herdr.dev\">Herdr</a> · 视频由 <a href=\"https://github.com/leeguooooo/motion-use\">motion-use</a> 与 Azure AI 语音制作 · MIT 许可证 · 与《海贼王》、尾田荣一郎、集英社及东映动画无关",
   copy="复制", copied="已复制", video="nakama-usage-zh"),
-"ja": dict(
-  docs="ドキュメント", readme=f"{REPO}/blob/main/README.ja.md", crumb="マルチエージェント編成 · Owner / Worker / Advisor",
-  h1a="1つの pane から、", h1b="仲間のチームを", h1c="。",
-  lead="Nakama はコーディングエージェントを、役割の明確な Owner / Worker / Advisor のチームに編成します。Herdr（対応済み）と Orca（プレビュー）の中で動作し、同じプロトコルで各ロールを初期化します。再起動後も、元の一味をそのまま呼び戻せます。",
-  cta_install="インストール", cta_demo="デモを見る", nav_restart="再起動のあと",
-  video_note="109 秒の使い方紹介（英語音声）· 画面はイメージ図で、実際の録画ではありません",
-  steps_h="3 ステップで最初の一味を",
-  s1="プラグインをインストールし、非公開の設定を作成します（コミットしません）。",
-  s2="<code>~/.config/herdr/config.toml</code> にキーを 2 つ割り当て、<code>herdr server reload-config</code> を実行します。",
-  s3="プロジェクトの pane で <kbd>prefix</kbd>+<kbd>u</kbd> を押してエンジンを選び確定。エージェントが起動したら <kbd>prefix</kbd>+<kbd>i</kbd>。",
-  crew_h="一味の役割",
-  owner_t="Owner · 船長", owner_d="調査し、引き継ぎを確定し、結果を受け入れます。進行中の作業がないときに限り、バージョン番号や純粋なドキュメントの文言といった些細な変更だけを直接書きます。",
-  worker_t="Worker · 手を動かす船員", worker_d="残りのコードを変更する存在（複数可）。各自、割り当てられたファイルだけを変更します。完了・ブロック・コンテキスト不足のときに報告します。",
-  advisor_t="Advisor · 航海士", advisor_d="任意。方針を検証し、diff を独立にレビューします。", optional="任意",
-  restart_h="再起動しても、同じ一味",
-  restart_p="Herdr やコンピューターが再起動して terminal ID がすべて変わっても大丈夫。まずプリフライト（読み取り専用・書き込みゼロ）、確認してから再バインドします。勝手に改名や再送はしません。",
-  change_h="航海の途中でも、仲間を入れ替えられる",
-  change_p="同じ <kbd>prefix</kbd>+<kbd>u</kbd> のメニューから Worker や Advisor を追加・削除したり、止まったメンバーを交代させたりできます。引き継ぎやレビューの結論はタスクごとのディレクトリにファイルとして残るので、新しい仲間は最新の引き継ぎを直接読めます。削除してよいと言うまで、これらのファイルは消えません。",
-  why_h="なぜ「Nakama」なのか",
-  why_p="<em>Nakama</em>（仲間）は『ONE PIECE』でルフィが船員を呼ぶ言葉です。ビブルカードのように、<code>nakama rebind</code> は嵐のあとで仲間を一人ひとり見つけ出します。",
-  lang_h="あなたの言語で", lang_p="CLI 出力とエージェントのプロンプトは English・中文・日本語に対応。<code>NAKAMA_LANG</code> で選べます。",
-  thanks="<a href=\"https://herdr.dev\">Herdr</a> 上で動作 · 動画は <a href=\"https://github.com/leeguooooo/motion-use\">motion-use</a> と Azure AI Speech で制作 · MIT ライセンス · 『ONE PIECE』、尾田栄一郎氏、集英社、東映アニメーションとは無関係です",
-  copy="コピー", copied="コピー済み", video="nakama-usage-en"),
 }
 
 FONTS = "family=ZCOOL+KuaiLe&family=Permanent+Marker&family=Noto+Sans+SC:wght@400;700&family=JetBrains+Mono:wght@400;700"
@@ -275,7 +252,7 @@ def section_for(lang, t, media):
 </div>"""
 
 def page(media):
-    secs = "".join(section_for(l, T[l], media) for l in ("en", "zh", "ja"))
+    secs = "".join(section_for(l, T[l], media) for l in ("en", "zh"))
     docs_links = "".join(f'<a class="hide-s" data-l="{l}" href="{T[l]["readme"]}">{T[l]["docs"]}</a>' for l in T)
     copy_txt = json.dumps({l: [T[l]["copy"], T[l]["copied"]] for l in T}, ensure_ascii=False)
     return f"""<!doctype html>
@@ -294,12 +271,12 @@ def page(media):
 <div class="top"><div class="in">
   <a class="brand" href="#">Naka<b>ma</b></a>
   <nav>{docs_links}<a href="{REPO}">GitHub</a>
-    <span class="langs" role="group" aria-label="Language"><button type="button" data-set="en">EN</button><button type="button" data-set="zh">中</button><button type="button" data-set="ja">日</button></span>
+    <span class="langs" role="group" aria-label="Language"><button type="button" data-set="en">EN</button><button type="button" data-set="zh">中</button></span>
   </nav>
 </div></div>
 <main>{secs}</main>
 <script>
-const COPY = {copy_txt}, langs = ["en", "zh", "ja"];
+const COPY = {copy_txt}, langs = ["en", "zh"];
 let cur = "en";
 function pick(l, keep) {{
   if (!langs.includes(l)) l = "en";

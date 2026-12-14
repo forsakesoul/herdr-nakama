@@ -252,10 +252,10 @@ func TestStatusAndCleanListBothStores(t *testing.T) {
 	}
 }
 
-// 渲染：Herdr 字节不变；Orca 对三种语言各替换 4 处，每个源片段恰好出现一次；漂移时失败。
+// 渲染：Herdr 字节不变；Orca 对两种语言各替换 4 处，每个源片段恰好出现一次；漂移时失败。
 func TestOrcaRulesRender(t *testing.T) {
 	repo, _ := filepath.Abs("../..")
-	for _, lang := range []string{"zh", "en", "ja"} {
+	for _, lang := range []string{"zh", "en"} {
 		dir := filepath.Join(repo, "prompts", lang)
 		files, err := readRuleFiles(dir, ruleNames...)
 		if err != nil {
