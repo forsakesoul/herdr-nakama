@@ -18,6 +18,8 @@
 - patrol: setting a checkpoint after dispatch, or a request has been working for more than 30 minutes
 <!-- /role -->
 
+The first initialization carries only this role's core rules and the index above; the multi section is attached to initialization only when the mapping has several Workers or several Advisors. No other section is in the initial prompt, so do not read the whole protocol through first. When a trigger in the index applies and this session does not yet hold that section's text, first read it with the rules command from the mapping plus `--section <key>`; if the needed text is missing or verification fails, stop the actions that depend on that section. After a [TEAM_UPDATE], if the mapping now shows several Workers or several Advisors, read multi against the new mapping.
+
 ## General verification
 
 - first choose verification methods from the current repository rules and this task's risk.

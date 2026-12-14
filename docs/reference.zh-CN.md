@@ -287,7 +287,7 @@ Nakama 可以把编组跑在 Orca 终端里，而不只是 Herdr pane。宿主�
 
 `prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，建组时保存到本组快照；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
 
-`protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。`<!-- section:<key> -->` 与 `<!-- /section -->` 之间的是按需章节：`rules` 默认输出不含它们，`rules --section <key>` 只输出所列章节，初始化 prompt 仍含全文；章节标记行从不输出。
+`protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。`<!-- section:<key> -->` 与 `<!-- /section -->` 之间的是按需章节：`rules` 默认输出不含它们，`rules --section <key>` 只输出所列章节；初始化 prompt 只含本角色核心规则与章节索引，编组有多个 Worker 或多个 Advisor 时另含 `multi` 章节，其余章节在初始化后按需读取；章节标记行从不输出。
 
 架构任务在已安装 `architecture` Skill（用户自定义，插件不提供）时按当前角色读取，未安装则按原交接契约继续并注明缺口。插件不自动安装 Skill、不改变角色分工或派生团队。模板变更不会刷新已有角色上下文；未完成初始化的旧组仍受原协议 hash 漂移检查保护，不清除状态绕过。
 

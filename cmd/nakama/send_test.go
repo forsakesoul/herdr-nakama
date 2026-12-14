@@ -176,7 +176,10 @@ func TestProtocolIsScopedByRole(t *testing.T) {
 		has(t, p, " send --team "+id+" --task <task_id>", name+" 收到发送命令")
 		has(t, p, " status --team "+id, name+" 收到状态命令")
 	}
-	has(t, owner, "### 执行巡检（Owner）", "owner 小节")
+	// 初始化只含核心与索引：owner 的按需章节正文不内联，经 --section 读取。
+	has(t, owner, "- patrol：", "owner 初始化索引列 patrol")
+	hasNot(t, owner, "### 执行巡检（Owner）", "owner 初始化不内联 patrol 正文")
+	has(t, e.mustRun("rules", "--team", id, "--from", "O1", "--section", "patrol"), "### 执行巡检（Owner）", "owner 经 --section 读取 patrol")
 	hasNot(t, worker, "### 执行巡检（Owner）", "worker 不收 owner 小节")
 	has(t, worker, "### Worker 投递", "worker 小节")
 	has(t, worker, "### reply 状态机", "worker 也发起请求")
