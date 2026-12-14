@@ -159,6 +159,24 @@ func (a *app) cmdPick(args []string) error {
 		}
 	}
 	if id != "" {
+		if t, err := a.st.load(id); err == nil && a.leftoverAt(t, a.anchor.PaneID) {
+			a.outf(L("pane %s 记录在编组 %s 中，但已换了 terminal，且该编组其余 pane 均已关闭：这是旧 workspace 关闭后被复用的 pane ID，旧编组已失效。\n"), a.anchor.PaneID, id)
+			a.outf(L("解散旧编组 %s（状态归档，不关闭 pane）并在此新建？[y/N] "), id)
+			ans, err := a.readLine()
+			if err != nil {
+				return a.fail(L("输入结束，已取消（未创建任何内容）。"))
+			}
+			if l := strings.ToLower(ans); l != "y" && l != "yes" {
+				a.outf("%s", L("已取消。\n"))
+				return nil
+			}
+			if err := a.cmdDown([]string{"--team", id, "--yes"}); err != nil {
+				a.waitEnter()
+				return err
+			}
+			a.unlockAll()
+			return a.cmdPick(args) // 重新查找：同一 pane 可能还留在别的旧编组里
+		}
 		return a.teamMenu(cfg, id)
 	}
 	// 标题按分支打印：已有编组进的是管理菜单，不能看起来像在新建（#88）。
@@ -301,6 +319,33 @@ func (a *app) askInstance(t *Team, kind string) (string, error) {
 		return "", a.pickReject(L("未知实例：%s"), in)
 	}
 	return key, nil
+}
+
+// Herdr 会把已关闭 workspace 的 pane ID 分给新 pane。重启后 terminal 同样会变，但成员 pane 仍在；
+// 所以只有当前 pane 换了 terminal、且编组记录的其余 pane 都经宿主确认不存在时，才算遗留编组。
+func (a *app) leftoverAt(t *Team, pane string) bool {
+	p, ok := a.rt.Pane(pane)
+	if !ok || p.TerminalID == "" {
+		return false
+	}
+	recorded := map[string]string{t.Anchor.PaneID: t.Anchor.TerminalID}
+	for _, key := range t.members() {
+		r := t.role(key)
+		term := r.PaneTerminal
+		if term == "" && r.Identity != nil {
+			term = r.Identity.TerminalID
+		}
+		recorded[string(r.Pane)] = term
+	}
+	if want := recorded[pane]; want == "" || want == p.TerminalID {
+		return false
+	}
+	for other := range recorded {
+		if other != "" && other != pane && !a.rt.PaneGone(other) {
+			return false
+		}
+	}
+	return true
 }
 
 // 重启后的候选（锚点或任一成员仅 terminal / 任务名变化），或有未完成的重绑计划：菜单才显示重绑。

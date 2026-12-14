@@ -199,6 +199,52 @@ func TestPickExistingTeamShowsFrozenEngines(t *testing.T) { // e
 	eq(t, e.count("pane", "split"), splits, "零新增副作用")
 }
 
+// 旧 workspace 关闭后锚点 pane ID 被新 pane 复用：terminal 变了且成员 pane 全部关闭 → 提示归档后新建；
+// 成员 pane 仍在（重启）则照旧进入管理菜单。
+func TestPickLeftoverTeamOnReusedPaneID(t *testing.T) {
+	setup := func(t *testing.T, closeMembers bool) (*tenv, string) {
+		e := newEnv(t)
+		e.config("normal")
+		e.mustRun("up")
+		old := e.teamID()
+		t.Setenv("FAKE_ANCHOR_TERM", "term_reused")
+		if closeMembers {
+			t.Setenv("FAKE_CLOSED_PANES", e.str("roles", "O1", "pane")+","+e.str("roles", "W1", "pane"))
+		}
+		e.anchorEnv(t)
+		withTTY(t, true)
+		return e, old
+	}
+	t.Run("重启后成员仍在", func(t *testing.T) {
+		e, old := setup(t, false)
+		ok, out := e.pick("\n")
+		eq(t, ok, true, "回车关闭")
+		has(t, out, "nakama：管理编组 "+old, "进入管理菜单")
+		hasNot(t, out, "被复用的 pane ID", "不误判为遗留编组")
+	})
+	t.Run("拒绝归档", func(t *testing.T) {
+		e, old := setup(t, true)
+		ok, out := e.pick("n\n")
+		eq(t, ok, true, "取消正常退出")
+		has(t, out, "被复用的 pane ID", "说明原因")
+		hasNot(t, out, "管理编组", "不进管理菜单")
+		eq(t, e.teamID(), old, "旧编组保留")
+	})
+	t.Run("归档后新建", func(t *testing.T) {
+		e, old := setup(t, true)
+		ok, out := e.pick("y\n\n\n\n\ny\n")
+		if !ok {
+			t.Fatalf("应成功：\n%s", out)
+		}
+		has(t, out, "编组 "+old+" 已解散", "旧编组归档")
+		has(t, out, "nakama：选择引擎并建组", "进入新建")
+		if e.teamID() == old {
+			t.Fatalf("应建出新编组：\n%s", out)
+		}
+		eq(t, e.str("anchor", "terminal_id"), "term_reused", "新编组记录当前 terminal")
+	})
+}
+
 // f：结果页等回车时锁已释放、状态已落盘（成功与失败各一）。
 func TestPickReleasesLocksBeforeResultPage(t *testing.T) {
 	for name, failSplit := range map[string]bool{"成功": false, "失败": true} {
