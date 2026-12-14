@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 )
 
 func identOf(o runtime.Agent) Ident {

@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 	"io"
 	"os"
 	"os/exec"

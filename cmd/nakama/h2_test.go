@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strconv"

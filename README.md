@@ -2,15 +2,15 @@
 
 English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-Turn several coding agents in [Herdr](https://herdr.dev) into a team with clear roles: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is a native Herdr plugin that creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. It can also run natively in [Orca](https://orca.dev) as a preview, for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
+Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
 https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
-▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec) · [Project page](https://forsakesoul.github.io/herdr-nakama/)
+▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec) · [Project page](https://forsakesoul.github.io/nakama/)
 
 ## Nakama at a glance
 
-![herdr-nakama overview: one Owner, 1–4 Workers and 0–4 optional Advisors work in defined roles; Nakama creates the team with the counts you choose, initializes it, shows its status, rebinds it after a restart, and adds, removes or replaces members mid-task.](docs/media/nakama-overview-en.png)
+![Nakama overview: one Owner, 1–4 Workers and 0–4 optional Advisors work in defined roles; Nakama creates the team with the counts you choose, initializes it, shows its status, rebinds it after a restart, and adds, removes or replaces members mid-task.](docs/media/nakama-overview-en.png)
 
 Each member runs in its own pane within the same Herdr tab; role responsibilities are defined by prompts and a shared collaboration protocol, and each Worker edits only its own non-overlapping scope. See below for operating instructions and recovery conditions.
 
@@ -26,16 +26,26 @@ Each nakama sails in its own pane with its own engine, and the shared protocol i
 
 The name is a tribute, not an affiliation: this project is not associated with *One Piece*, Eiichiro Oda, Shueisha or Toei Animation.
 
+## Moving from herdr-nakama
+
+The repository moved to [forsakesoul/nakama](https://github.com/forsakesoul/nakama). The old GitHub URLs redirect, and the old project page redirects to the new one. The plugin ID `forsakesoul.nakama`, the `nakama` CLI, `NAKAMA_*` variables, config, state and task directories, team IDs and key bindings are unchanged, so running teams need no migration, and there is nothing to roll back.
+
+Installs at 0.0.44 or earlier need a one-time upgrade, because their `nakama update` and `version --check` cannot follow the rename redirect:
+
+- GitHub install: `herdr plugin update forsakesoul.nakama`.
+- Release package: rerun the release download command in Install, or run `NAKAMA_RELEASE_BASE_URL=https://github.com/forsakesoul/nakama nakama update --yes`.
+- Source checkout: optionally run `git remote set-url origin https://github.com/forsakesoul/nakama.git`, then `git pull` and rebuild.
+
 ## Install
 
 Requires macOS and Herdr 0.9.3 or later. The install command below builds the plugin on your machine and needs Go 1.24 or later; without Go, use the release package that follows.
 
 ```sh
 # 1. Install (runs the build declared in the manifest). For local development use: go build … && herdr plugin link "$PWD" --enabled, and rebuild after every git pull
-herdr plugin install forsakesoul/herdr-nakama
+herdr plugin install forsakesoul/nakama
 # 2. Private config: create config.local.json from the example only if neither config file exists (0600). Set your model aliases, pi_provider and cc_env_file there.
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
-[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
+[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
 # 3. Bind keys (append to ~/.config/herdr/config.toml), then reload
 herdr server reload-config
 ```
@@ -47,7 +57,7 @@ The release archive already contains the compiled binary, so you need neither Go
 ```sh
 arch="$(uname -m | sed 's/x86_64/amd64/')"
 dir="$HOME/.local/share/herdr-nakama"
-mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/herdr-nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
+mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
 herdr plugin link "$dir" --enabled
 ```
 
@@ -175,7 +185,7 @@ Teams created with 0.0.16 keep their shared protocol and role templates across u
 
 - [Reference](docs/reference.md): full configuration, command details, state and safety, every rule for restoring after a restart, protocol source, tests and known limitations.
 - [Shared protocol and role prompts](prompts/en/): what each role actually receives.
-- [Project page](https://forsakesoul.github.io/herdr-nakama/)
+- [Project page](https://forsakesoul.github.io/nakama/)
 - Community link: [LINUX DO](https://linux.do/)
 
 ## Acknowledgements

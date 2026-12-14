@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 	"io"
 	"os"
 	"path/filepath"

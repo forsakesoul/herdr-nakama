@@ -1,4 +1,4 @@
-# herdr-nakama Agent Guidelines
+# Nakama Agent Guidelines
 
 ## Versioning & Release (Before Local Acceptance)
 

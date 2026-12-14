@@ -3,7 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 	"io/fs"
 	"os"
 	"path/filepath"

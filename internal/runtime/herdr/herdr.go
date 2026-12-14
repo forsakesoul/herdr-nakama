@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 )
 
 // Runtime 无状态；Stdout/Stderr 只用于透传。

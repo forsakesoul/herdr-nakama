@@ -2,15 +2,15 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | 日本語
 
-[Herdr](https://herdr.dev) 上の複数のコーディングエージェントを、役割のはっきりしたチームにまとめます。Owner 1 名が設計と受け入れを担い、Worker 1〜4 名が実装し、任意の Advisor 0〜4 名が独立してレビューします。Nakama は Herdr ネイティブプラグインで、チームの作成、初期化、タスク途中のメンバー追加・削除を行い、コンピューターや Herdr の再起動後には同じチームを復元します。Orca 上でもネイティブに動作します（プレビュー、Codex と Claude Code のメンバーのみ）。[Orca での実行（プレビュー）](#orca-での実行プレビュー) を参照してください。
+Nakama は AI コーディングチームのための、役割ベースのマルチエージェント編成です。Owner 1 名が設計と受け入れを担い、Worker 1〜4 名が実装し、任意の Advisor 0〜4 名が独立してレビューします。Nakama はターミナルでもランタイムでもなく、対応するランタイムの中でこれらのチームを動かします。[Herdr](https://herdr.dev) は対応済みのネイティブランタイムで、Nakama はその中でチームの作成、初期化、タスク途中のメンバー追加・削除を行い、コンピューターや Herdr の再起動後には同じチームを復元します。[Orca](https://orca.dev) への対応はプレビューで、Codex と Claude Code のメンバーのみです。[Orca での実行（プレビュー）](#orca-での実行プレビュー) を参照してください。
 
 https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
-▶ 109 秒の使い方紹介（英語音声）· [中文版](https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec) · [プロジェクトページ](https://forsakesoul.github.io/herdr-nakama/)
+▶ 109 秒の使い方紹介（英語音声）· [中文版](https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec) · [プロジェクトページ](https://forsakesoul.github.io/nakama/)
 
 ## 図でわかる Nakama（英語版）
 
-![herdr-nakama の概要（英語）：Owner 1 名、Worker 1〜4 名、任意の Advisor 0〜4 名が役割に沿って協働します。Nakama は人数を選んでのチーム作成、初期化、状態確認、再起動後の再バインド、タスク途中のメンバー追加・削除・交代を担います。](docs/media/nakama-overview-en.png)
+![Nakama の概要（英語）：Owner 1 名、Worker 1〜4 名、任意の Advisor 0〜4 名が役割に沿って協働します。Nakama は人数を選んでのチーム作成、初期化、状態確認、再起動後の再バインド、タスク途中のメンバー追加・削除・交代を担います。](docs/media/nakama-overview-en.png)
 
 各メンバーは同じ Herdr タブ内の独立した pane で動作し、役割分担はプロンプトと共有の協働プロトコルで定められます。複数の Worker はそれぞれ重ならない範囲だけを変更します。具体的な操作と復元条件は以下を参照してください。
 
@@ -26,16 +26,26 @@ https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec
 
 この名前はオマージュであり、提携を示すものではありません。本プロジェクトは『ONE PIECE』、尾田栄一郎氏、集英社、東映アニメーションとは一切関係がありません。
 
+## herdr-nakama からの移行
+
+リポジトリは [forsakesoul/nakama](https://github.com/forsakesoul/nakama) に移動しました。古い GitHub の URL はリダイレクトされ、古いプロジェクトページも新しいページに転送されます。プラグイン ID `forsakesoul.nakama`、`nakama` CLI、`NAKAMA_*` 変数、設定、状態とタスクディレクトリ、チーム ID、キーバインドは変わらないため、実行中のチームの移行は不要で、ロールバックする内容もありません。
+
+0.0.44 以前のインストールは一度だけアップグレードが必要です。`nakama update` と `version --check` は改名のリダイレクトをたどれないためです。
+
+- GitHub からのインストール：`herdr plugin update forsakesoul.nakama`
+- リリースパッケージ：インストールの節のリリースダウンロードコマンドを再実行するか、`NAKAMA_RELEASE_BASE_URL=https://github.com/forsakesoul/nakama nakama update --yes` を実行
+- ソースのチェックアウト：任意で `git remote set-url origin https://github.com/forsakesoul/nakama.git` を実行し、`git pull` して再ビルド
+
 ## インストール
 
 macOS と Herdr 0.9.3 以降が必要です。下のインストールコマンドは手元でプラグインをビルドするため、Go 1.24 以降が必要です。Go がない場合は、その後のリリースパッケージを使ってください。
 
 ```sh
 # 1. インストール（manifest のビルドが実行されます）。ローカル開発時は：go build … && herdr plugin link "$PWD" --enabled。git pull のたびに再ビルドしてください
-herdr plugin install forsakesoul/herdr-nakama
+herdr plugin install forsakesoul/nakama
 # 2. 非公開設定：両方の設定ファイルがなければ、例から config.local.json を作成（0600）。モデルの別名、pi_provider、cc_env_file はここで設定します。
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
-[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
+[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
 # 3. キーバインドを ~/.config/herdr/config.toml に追記して設定を再読み込み
 herdr server reload-config
 ```
@@ -47,7 +57,7 @@ herdr server reload-config
 ```sh
 arch="$(uname -m | sed 's/x86_64/amd64/')"
 dir="$HOME/.local/share/herdr-nakama"
-mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/herdr-nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
+mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
 herdr plugin link "$dir" --enabled
 ```
 
@@ -175,7 +185,7 @@ nakama update [--check] [--yes]
 
 - [リファレンス](docs/reference.ja.md)：設定の全項目、コマンドの詳細、状態と安全性、再起動後の復元に関する全ルール、プロトコルの出典、テスト、既知の制限。
 - [共有プロトコルとロール用プロンプト](prompts/ja/)：各ロールが実際に受け取る内容。
-- [プロジェクトページ](https://forsakesoul.github.io/herdr-nakama/)
+- [プロジェクトページ](https://forsakesoul.github.io/nakama/)
 - コミュニティリンク：[LINUX DO](https://linux.do/)
 
 ## 謝辞

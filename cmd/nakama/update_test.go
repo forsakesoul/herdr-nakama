@@ -5,7 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -412,4 +412,22 @@ func TestUpdateDoesNotFollowDirSymlinkOrHideProtocolChange(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(outside, "protocol.md"))
 	eq(t, string(b), "external\n", "外部文件未被替换")
 	eq(t, (&app{root: root}).localVersion(), "0.0.4", "清单未换")
+}
+
+// 改名后的两跳跳转：旧仓库 301 到新仓库 latest，再 302 到 tag。
+func TestLatestTagFollowsRenameRedirect(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/old/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/new/releases/latest", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/new/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/releases/tag/v9.9.9", http.StatusFound)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("NAKAMA_RELEASE_BASE_URL", srv.URL+"/old")
+	tag, err := latestTag()
+	if err != nil || tag != "v9.9.9" {
+		t.Fatalf("latestTag() = %q, %v; want v9.9.9", tag, err)
+	}
 }

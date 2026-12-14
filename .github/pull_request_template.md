@@ -8,7 +8,7 @@
 
 ## Local Herdr acceptance
 
-Run both [local recovery cases](https://github.com/forsakesoul/herdr-nakama/tree/main/tests/live-recovery) for each Worker before requesting review. Keep the PR in draft while a case is pending. Record the tested full HEAD SHA, macOS and CLI versions, UTC time and redacted request IDs. Include the Codex threshold, compaction counts, before/after input tokens and time to BLOCKED.
+Run both [local recovery cases](https://github.com/forsakesoul/nakama/tree/main/tests/live-recovery) for each Worker before requesting review. Keep the PR in draft while a case is pending. Record the tested full HEAD SHA, macOS and CLI versions, UTC time and redacted request IDs. Include the Codex threshold, compaction counts, before/after input tokens and time to BLOCKED.
 
 Herdr acceptance SHA: <full tested commit>
 

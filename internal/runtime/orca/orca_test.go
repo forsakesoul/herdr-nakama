@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 )
 
 func sample(t *testing.T, name string) []byte {

@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"sort"
 	"strconv"
