@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// lang：NAKAMA_LANG > LC_ALL > LC_MESSAGES > LANG，取 zh/ja 前缀，其余一律 en。
+// lang：NAKAMA_LANG > LC_ALL > LC_MESSAGES > LANG，取 zh 前缀为中文，其余（含 ja）一律 en。
 // 每次现读环境，测试用 t.Setenv 即可切换。
 func lang() string {
 	for _, k := range []string{"NAKAMA_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
@@ -13,25 +13,21 @@ func lang() string {
 		if v == "" {
 			continue
 		}
-		for _, l := range []string{"zh", "ja"} {
-			if strings.HasPrefix(v, l) {
-				return l
-			}
+		if strings.HasPrefix(v, "zh") {
+			return "zh"
 		}
 		return "en"
 	}
 	return "en"
 }
 
-// L 把中文源文案换成当前语言；目录缺失时回落源文案（TestCatalogComplete 保证不会缺）。
+// L 把中文源文案换成当前语言；英文目录缺失时回落源文案（TestCatalogComplete 保证不会缺）。
 func L(zh string) string {
-	i := map[string]int{"en": 0, "ja": 1}
-	n, ok := i[lang()]
-	if !ok {
+	if lang() == "zh" {
 		return zh
 	}
 	if tr, ok := catalog[zh]; ok {
-		return tr[n]
+		return tr
 	}
 	return zh
 }

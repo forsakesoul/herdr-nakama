@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/orca"
+	"github.com/forsakesoul/nakama/internal/runtime/orca"
 )
 
 var (

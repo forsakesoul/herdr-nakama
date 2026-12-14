@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"slices"

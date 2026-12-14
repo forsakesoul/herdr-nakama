@@ -1,16 +1,16 @@
 # Nakama
 
-[English](README.md) | 简体中文 | [日本語](README.ja.md)
+[English](README.md) | 简体中文
 
-在 [Herdr](https://herdr.dev) 里把多个编码 agent 组成一支分工明确的小队：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 是 Herdr 原生插件，负责建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。它也可以原生运行在 [Orca](https://orca.dev) 中（预览，仅支持 Codex 与 Claude Code 成员），见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
+Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 不是终端，也不是运行时，而是把这些团队运行在受支持的运行时里。[Herdr](https://herdr.dev) 是已支持的原生运行时：Nakama 在其中建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。[Orca](https://orca.dev) 支持处于预览阶段，仅支持 Codex 与 Claude Code 成员，见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
 
-https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
+https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa
 
-▶ 109 秒使用演示 · [English version](https://github.com/user-attachments/assets/861b71da-e0f5-4123-bc7f-5a1b3bc27bec) · [项目主页](https://forsakesoul.github.io/herdr-nakama/)
+▶ 109 秒使用演示 · [English version](https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736) · [项目主页](https://forsakesoul.github.io/nakama/)
 
 ## 一张图看懂 Nakama
 
-![herdr-nakama 概览：1 个 Owner、1–4 个 Worker 与 0–4 个可选 Advisor 按角色协作；Nakama 负责选人数建组、初始化、查看状态、重启后重新绑定，以及中途添加、移除或替换成员。](docs/media/nakama-overview-zh.png)
+![Nakama 概览：1 个 Owner、1–4 个 Worker 与 0–4 个可选 Advisor 按角色协作；Nakama 负责选人数建组、初始化、查看状态、重启后重新绑定，以及中途添加、移除或替换成员。](docs/media/nakama-overview-zh.png)
 
 每个成员在同一个 Herdr 标签页的独立 pane 中运行；角色分工由提示词和协作协议约定，多个 Worker 各自只修改互不重叠的范围。具体操作与恢复条件见下文。
 
@@ -26,16 +26,28 @@ https://github.com/user-attachments/assets/f2b21f2f-da61-4832-9113-158efeb8f4ec
 
 这个名字是致敬，不代表任何关联：本项目与《海贼王》、尾田荣一郎、集英社及东映动画均无关系。
 
+## 从 herdr-nakama 迁移
+
+仓库已迁移到 [forsakesoul/nakama](https://github.com/forsakesoul/nakama)。旧的 GitHub 地址会跳转，旧项目主页也会跳转到新页面。插件 ID `forsakesoul.nakama`、`nakama` 命令、`NAKAMA_*` 变量、配置、状态与任务目录、编组 ID 和快捷键都没有变化，正在运行的编组无需迁移，也无需回滚。
+
+0.0.44 及更早版本需要一次性升级，因为它们的 `nakama update` 与 `version --check` 无法跟随改名跳转：
+
+- GitHub 安装：执行 `herdr plugin update forsakesoul.nakama`。
+- 发布包安装：重新执行“安装”一节中的发布包下载命令，或执行 `NAKAMA_RELEASE_BASE_URL=https://github.com/forsakesoul/nakama nakama update --yes`。
+- 源码检出：可选执行 `git remote set-url origin https://github.com/forsakesoul/nakama.git`，然后 `git pull` 并重新构建。
+
+0.1.0 移除了日语。日语环境现在输出英文的 CLI 信息与提示词；如需其他语言，请显式设置 `NAKAMA_LANG=zh` 或 `en`。已有规则快照的编组保留其冻结规则。在规则快照出现之前、以日语提示词建立的编组，需运行 `nakama restore-rules --team <id> --from <v0.0.44 发布包中的 prompts/ja>`，或重新建组。
+
 ## 安装
 
 需要 macOS 和 Herdr 0.9.3 及以上。下面的安装命令会在本机构建插件，需要 Go 1.24 及以上；没有 Go 就用后面的发布包。
 
 ```sh
 # 1. 安装（会执行 manifest 中的构建）；本地开发改用：go build … && herdr plugin link "$PWD" --enabled，每次 git pull 后都要重新构建
-herdr plugin install forsakesoul/herdr-nakama
+herdr plugin install forsakesoul/nakama
 # 2. 私有配置：两个配置文件都不存在时，从示例生成 config.local.json（0600）。模型别名、pi_provider 和 cc_env_file 在本地填写。
 cfg="$(herdr plugin config-dir forsakesoul.nakama)/config.local.json"
-[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
+[ -e "$cfg" ] || [ -e "${cfg%/*}/config.json" ] || (umask 077 && mkdir -p "${cfg%/*}" && curl -fsSL https://raw.githubusercontent.com/forsakesoul/nakama/main/config.example.json -o "$cfg.tmp" && mv "$cfg.tmp" "$cfg")
 # 3. 绑定快捷键（追加到 ~/.config/herdr/config.toml）后重载配置
 herdr server reload-config
 ```
@@ -47,7 +59,7 @@ herdr server reload-config
 ```sh
 arch="$(uname -m | sed 's/x86_64/amd64/')"
 dir="$HOME/.local/share/herdr-nakama"
-mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/herdr-nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
+mkdir -p "$dir" && curl -fsSL "https://github.com/forsakesoul/nakama/releases/latest/download/nakama-darwin-$arch.tar.gz" | tar -xz -C "$dir" --strip-components=1
 herdr plugin link "$dir" --enabled
 ```
 
@@ -139,7 +151,7 @@ Orca 接入演示 · 55 秒，普通话旁白，中文字幕
 - `projects` 为指定仓库设置编组名前缀和项目背景文件，初始化时一并带给各成员。 若希望 Owner/Advisor 到阈值时自行原生压缩，请在项目上下文文件或需求中明确授权；否则它们只报告阈值与手动 /compact 入口。
 - 首次建组时，Nakama 会提示用 `nakama project init` 生成上下文、登记关联仓库。要解除一对仓库的关联，用 `nakama project unlink`。 [项目上下文与跨仓关联](docs/reference.zh-CN.md#项目上下文与跨仓关联)
 - `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。
-- 界面和提示词语言由 `NAKAMA_LANG=en|zh|ja` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
+- 界面和提示词语言由 `NAKAMA_LANG=en|zh` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
 - 各启动器的细节（`pi` 的 provider、`ccenv`、Claude 模型预设）见[参考文档](docs/reference.zh-CN.md)。
 
 项目上下文与跨仓编组 · 49 秒，中文配音与字幕
@@ -175,7 +187,7 @@ nakama update [--check] [--yes]
 
 - [参考文档](docs/reference.zh-CN.md)：完整配置、命令细则、状态与安全、重启恢复的全部规则、协议来源、测试与已知限制。
 - [共享协议与角色提示词](prompts/zh/)：各角色实际收到的内容。
-- [项目主页](https://forsakesoul.github.io/herdr-nakama/)
+- [项目主页](https://forsakesoul.github.io/nakama/)
 - 社区友链：[LINUX DO](https://linux.do/)
 
 ## 致谢

@@ -1,6 +1,6 @@
 # Nakama 参考文档
 
-[English](reference.md) | 简体中文 | [日本語](reference.ja.md)
+[English](reference.md) | 简体中文
 
 本页收录配置、命令、状态与恢复的完整规则，面向需要排查问题或了解实现约束的读者。入门请看 [README](../README.zh-CN.md)。
 
@@ -22,7 +22,7 @@
 herdr-plugin.toml       manifest（actions: up / init / status / rebind / version / update / pick；pane: picker；add / drop / swap / clean 经管理菜单或命令行使用）
 cmd/nakama/      实现（package main：config / engine / state / lock / identity / prompts / team …）
 bin/nakama       构建产物（不入库，见下）
-prompts/{en,zh,ja}/      各语言的 protocol.md + owner.md / worker.md / advisor.md
+prompts/{en,zh}/      各语言的 protocol.md + owner.md / worker.md / advisor.md
 config.example.json     配置示例（不含任何个人 provider / 凭据）
 cmd/nakama/*_test.go  go test（测试二进制自身充当假 herdr，记录 argv 为 JSON 行）
 tests/fixtures/         真实 Herdr 0.9.3 输出（脱敏）
@@ -47,7 +47,7 @@ herdr plugin action list --plugin forsakesoul.nakama
 配置目录：`$HERDR_PLUGIN_CONFIG_DIR`（Herdr 注入），否则 `${XDG_CONFIG_HOME:-$HOME/.config}/nakama`。
 将 [config.example.json](../config.example.json) 复制到该目录下的 `config.local.json`，在本地填写角色默认值、模型别名、provider 和路径。缺少 `config.local.json` 时，Nakama 会读取同目录下已有的 `config.json`。
 
-- **语言**：CLI 输出与 agent 提示词按 `NAKAMA_LANG=en|zh|ja` 选择，未设置时依次看 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`、`ja*`），否则为英文。该变量由插件进程读取，需设置在启动 Herdr 的环境里。新组保存 `up` 时所选语言的模板。还没有快照的旧组仍需使用原语言。
+- **语言**：CLI 输出与 agent 提示词按 `NAKAMA_LANG=en|zh` 选择，未设置时依次看 `LC_ALL` / `LC_MESSAGES` / `LANG`（`zh*`），否则为英文。该变量由插件进程读取，需设置在启动 Herdr 的环境里。新组保存 `up` 时所选语言的模板。还没有快照的旧组仍需使用原语言。
 - 参数优先级：CLI > `default_profile` > 内置中立默认（缺配置则报错，不内置个人 provider）。
 - **`compact_pct`**：`default_profile.compact_pct` 按角色设置整理阈值（占有效窗口的百分比，1–90 的整数），如 `{"owner": 35, "advisor": 30, "worker": 40, "worker_codex": 60}`；未写的角色用缺省值，缺省即这四个数。`worker_codex` 只用于 Codex 引擎的 Worker，其余 Worker 用 `worker`：Codex 压缩后基线约占窗口 15%（Claude 约 2%），同样按 40% 时 Codex Worker 每 5–8 分钟就压缩一次（#44 实测）。Owner 的缺省原为 20%，#44 实测 Claude Owner 很少在 20% 整理、多由 50% 兜底压缩，因此改为 35%。升级提示：旧配置若只写了 `fallback` 且不大于 35，须同时写上 `"owner": 20`（或把 `fallback` 调到 35 以上），否则 `up` 会报错。`status` 每次读取配置，改了立即作用于 `OVER` 判定，不必重新建组；Worker 的原生阈值在启动时注入，改了要对新启动的 Worker 才生效。`fallback`（缺省 50）是 Owner、Advisor 启动时注入的原生自动压缩兜底比例：平时由它们在安全停点经 long-task 按上面的阈值整理，漏了整理（如长时间与用户直接对话、没去看读数）时由引擎在该比例自行压缩；须大于 `owner` 与 `advisor`，同样只对新启动的角色生效。不合法的值（非对象、未知键、超出 1–90、非整数、`fallback` 不大于 `owner`/`advisor`）会让 `up` 直接报错；`status` 遇到时回落缺省值。`default_profile.compact_pct_by_engine` 可再按引擎覆盖：对象，键为角色完整引擎串的非空前缀（如 `cc/haiku`、`codex/gpt-6-luna`、`agy/gemini-4-`），值为对象，键只能是 `owner`、`worker`、`advisor`、`fallback`（1–90 的整数），如 `{"codex/": {"worker": 45}, "cc/haiku": {"owner": 20, "fallback": 70}}`。取匹配的最长前缀条目；条目里的角色键优先于 `compact_pct`，后者优先于缺省值。Codex Worker 在条目里写 `worker`（条目内不允许 `worker_codex`），条目没写 `worker` 时仍用 `compact_pct.worker_codex`。Owner、Advisor 启动时注入的 `fallback` 按其自身引擎的条目解析。每个条目合并后的有效 `fallback` 仍须大于有效的 `owner` 与 `advisor`。条目不合法会让 `up` 报错，`status` 则忽略该配置。`default_profile.model_windows` 登记模型窗口：对象，键为模型名前缀（与记录中的实际模型或配置模型比较，语义同内置表），值为正整数 token 数；优先于内置表（最长前缀胜出），但不优先于引擎的 `[1M]` 后缀和会话自报窗口；Codex 注入的 `model_auto_compact_token_limit` 随之变化。不合法会让 `up` 报错，`status` 则忽略该配置。JSON 不支持注释，需要记下取值原因时可加一个本插件不读取的键，例如 `"_compact_pct_note": "…"`。
 - **`auto_init`**：`default_profile.auto_init: true` 时，`up`（新建编组）与 `add` / `swap` 在启动成功后先释放自己的锁，再接着执行 `init`。默认关闭：分两步是为了让你在任何 prompt 发出前先核对各 pane 的模型和权限。用 `up` 恢复的半组不会自动初始化。
@@ -285,7 +285,7 @@ Nakama 可以把编组跑在 Orca 终端里，而不只是 Herdr pane。宿主�
 
 ## 协议来源
 
-`prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，建组时保存到本组快照；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文与日文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
+`prompts/<lang>/{protocol,owner,worker,advisor}.md` 是共享协议与角色正文的唯一权威源，建组时保存到本组快照；`protocol_version` 为所选语言 `protocol.md` 的 sha256。中文为原文，英文为译文，须保持相同的 `<!-- … -->` 标记（由测试检查）。下游如需复用这些模板，应从本目录同步并自行校验来源版本。手动 Skill 的授权写在项目上下文文件或需求里，协议本身不预置任何 Skill 名单。
 
 `protocol.md` 中 `<!-- role:owner,worker -->` 与 `<!-- /role -->` 之间的行只发给列出的角色，其余内容所有角色都会收到。`protocol_version` 仍是整份文件的 sha256。`<!-- section:<key> -->` 与 `<!-- /section -->` 之间的是按需章节：`rules` 默认输出不含它们，`rules --section <key>` 只输出所列章节；初始化 prompt 只含本角色核心规则与章节索引，编组有多个 Worker 或多个 Advisor 时另含 `multi` 章节，其余章节在初始化后按需读取；章节标记行从不输出。
 

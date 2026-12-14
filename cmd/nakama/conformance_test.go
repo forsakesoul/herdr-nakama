@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"io/fs"
 	"os"
 	"path/filepath"

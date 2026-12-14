@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strings"

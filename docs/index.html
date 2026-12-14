@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nakama — a crew of coding agents for Herdr</title>
-<meta name="description" content="A native Herdr plugin that builds, initializes and restores Owner / Worker / Advisor coding-agent teams.">
+<title>Nakama — role-based multi-agent teams for coding agents</title>
+<meta name="description" content="Role-based Owner / Worker / Advisor orchestration for AI coding teams. Runs in Herdr (supported) and Orca (preview).">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&family=Permanent+Marker&family=Noto+Sans+SC:wght@400;700&family=JetBrains+Mono:wght@400;700&display=swap">
 <style>
@@ -111,22 +111,22 @@ h2::before{content:"";display:inline-block;width:20px;height:20px;margin-right:1
 <body>
 <div class="top"><div class="in">
   <a class="brand" href="#">Naka<b>ma</b></a>
-  <nav><a class="hide-s" data-l="en" href="https://github.com/forsakesoul/herdr-nakama#readme">Docs</a><a class="hide-s" data-l="zh" href="https://github.com/forsakesoul/herdr-nakama/blob/main/README.zh-CN.md">文档</a><a class="hide-s" data-l="ja" href="https://github.com/forsakesoul/herdr-nakama/blob/main/README.ja.md">ドキュメント</a><a href="https://github.com/forsakesoul/herdr-nakama">GitHub</a>
-    <span class="langs" role="group" aria-label="Language"><button type="button" data-set="en">EN</button><button type="button" data-set="zh">中</button><button type="button" data-set="ja">日</button></span>
+  <nav><a class="hide-s" data-l="en" href="https://github.com/forsakesoul/nakama#readme">Docs</a><a class="hide-s" data-l="zh" href="https://github.com/forsakesoul/nakama/blob/main/README.zh-CN.md">文档</a><a href="https://github.com/forsakesoul/nakama">GitHub</a>
+    <span class="langs" role="group" aria-label="Language"><button type="button" data-set="en">EN</button><button type="button" data-set="zh">中</button></span>
   </nav>
 </div></div>
 <main>
 <div data-l="en">
   <div class="hero">
     <div class="hero-copy">
-    <p class="crumb">Herdr plugin · Owner / Worker / Advisor</p>
+    <p class="crumb">Multi-agent orchestration · Owner / Worker / Advisor</p>
     <h1>One pane.<br><span class="hi">A whole crew.</span></h1>
-    <p class="lead">Nakama builds an Owner / Worker / Advisor team from the pane you're in, initializes every role with the same protocol, and brings the same team back after a restart.</p>
+    <p class="lead">Nakama turns coding agents into an Owner / Worker / Advisor team with clear roles. It runs inside Herdr (supported) and Orca (preview), initializes every role with the same protocol, and brings the same team back after a restart.</p>
     <div class="ctas"><a class="btn primary" href="#install-en">Install ↗</a><a class="demo-link" href="#demo-en">Watch the demo ↓</a></div>
     </div>
     <figure class="demo-sheet" id="demo-en">
     <div class="demo-label"><span>NAKAMA / FIELD LOG</span><span>01</span></div>
-    <video class="video" aria-label="Watch the demo" controls preload="metadata" playsinline poster="media/nakama-usage-en.png?v=6b47d56b" src="media/nakama-usage-en.mp4?v=8e329ee6"></video>
+    <video class="video" aria-label="Watch the demo" controls preload="metadata" playsinline poster="media/nakama-usage-en.png?v=17801e34" src="media/nakama-usage-en.mp4?v=8913c6ec"></video>
     <figcaption class="note">109-second walkthrough · illustration, not a screen recording</figcaption>
     </figure>
   </div>
@@ -146,10 +146,10 @@ h2::before{content:"";display:inline-block;width:20px;height:20px;margin-right:1
   <section id="install-en" class="installation">
     <h2>Three steps to your first crew</h2>
     <ol class="steps">
-      <li><span class="num">1</span><div><p>Install the plugin and create your private config (never committed).</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">Copy</button></div><pre>herdr plugin install forsakesoul/herdr-nakama
+      <li><span class="num">1</span><div><p>Install the plugin and create your private config (never committed).</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">Copy</button></div><pre>herdr plugin install forsakesoul/nakama
 cfg=&quot;$(herdr plugin config-dir forsakesoul.nakama)/config.local.json&quot;
 [ -e &quot;$cfg&quot; ] || [ -e &quot;${cfg%/*}/config.json&quot; ] || (umask 077 &amp;&amp; mkdir -p &quot;${cfg%/*}&quot; &amp;&amp; \
-  curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o &quot;$cfg.tmp&quot; &amp;&amp; mv &quot;$cfg.tmp&quot; &quot;$cfg&quot;)</pre></div></div></li>
+  curl -fsSL https://raw.githubusercontent.com/forsakesoul/nakama/main/config.example.json -o &quot;$cfg.tmp&quot; &amp;&amp; mv &quot;$cfg.tmp&quot; &quot;$cfg&quot;)</pre></div></div></li>
       <li><span class="num">2</span><div><p>Bind two keys in <code>~/.config/herdr/config.toml</code>, then <code>herdr server reload-config</code>.</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>config.toml</span><button type="button" class="cp">Copy</button></div><pre>[[keys.command]]
 key = &quot;prefix+u&quot;
 type = &quot;plugin_action&quot;
@@ -175,21 +175,21 @@ nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
   </section>
   <section class="two">
     <div class="card why"><h2>Why “Nakama”</h2><p><em>Nakama</em> (仲間) is what Luffy calls his crew in <em>One Piece</em>: companions who each own part of the voyage. And like a Vivre Card pointing home, <code>nakama rebind</code> finds every member again after a storm.</p></div>
-    <div><h2>Your language</h2><p>CLI output and agent prompts in English, 中文 and 日本語 — set <code>NAKAMA_LANG</code>.</p></div>
+    <div><h2>Your language</h2><p>CLI output and agent prompts in English and 中文 — set <code>NAKAMA_LANG</code>.</p></div>
   </section>
-  <footer>Built for <a href="https://herdr.dev">Herdr</a> · video made with <a href="https://github.com/leeguooooo/motion-use">motion-use</a> and Azure AI Speech · MIT License · not affiliated with <em>One Piece</em>, Eiichiro Oda, Shueisha or Toei Animation</footer>
+  <footer>Runs on <a href="https://herdr.dev">Herdr</a> · video made with <a href="https://github.com/leeguooooo/motion-use">motion-use</a> and Azure AI Speech · MIT License · not affiliated with <em>One Piece</em>, Eiichiro Oda, Shueisha or Toei Animation</footer>
 </div>
 <div data-l="zh">
   <div class="hero">
     <div class="hero-copy">
-    <p class="crumb">Herdr 插件 · Owner / Worker / Advisor</p>
+    <p class="crumb">多智能体编排 · Owner / Worker / Advisor</p>
     <h1>一个 pane，<br><span class="hi">一整船伙伴</span>。</h1>
-    <p class="lead">Nakama 以你所在的 pane 为锚点，组建 Owner / Worker / Advisor 编组，用同一套协议初始化每个角色；电脑或 Herdr 重启后，还能把原来那支船团接回来。</p>
+    <p class="lead">Nakama 把编码 agent 组织成职责清晰的 Owner / Worker / Advisor 编组，运行在 Herdr（已支持）与 Orca（预览）中；用同一套协议初始化每个角色，电脑或 Herdr 重启后，还能把原来那支船团接回来。</p>
     <div class="ctas"><a class="btn primary" href="#install-zh">安装 ↗</a><a class="demo-link" href="#demo-zh">先看演示 ↓</a></div>
     </div>
     <figure class="demo-sheet" id="demo-zh">
     <div class="demo-label"><span>NAKAMA / FIELD LOG</span><span>01</span></div>
-    <video class="video" aria-label="先看演示" controls preload="metadata" playsinline poster="media/nakama-usage-zh.png?v=32895fc9" src="media/nakama-usage-zh.mp4?v=8da4f6c6"></video>
+    <video class="video" aria-label="先看演示" controls preload="metadata" playsinline poster="media/nakama-usage-zh.png?v=205b670c" src="media/nakama-usage-zh.mp4?v=bfd8510b"></video>
     <figcaption class="note">109 秒使用演示 · 画面为示意动画，不是真实录屏</figcaption>
     </figure>
   </div>
@@ -209,10 +209,10 @@ nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
   <section id="install-zh" class="installation">
     <h2>三步组建你的第一支船团</h2>
     <ol class="steps">
-      <li><span class="num">1</span><div><p>安装插件，生成私有配置（不入库）。</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">复制</button></div><pre>herdr plugin install forsakesoul/herdr-nakama
+      <li><span class="num">1</span><div><p>安装插件，生成私有配置（不入库）。</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">复制</button></div><pre>herdr plugin install forsakesoul/nakama
 cfg=&quot;$(herdr plugin config-dir forsakesoul.nakama)/config.local.json&quot;
 [ -e &quot;$cfg&quot; ] || [ -e &quot;${cfg%/*}/config.json&quot; ] || (umask 077 &amp;&amp; mkdir -p &quot;${cfg%/*}&quot; &amp;&amp; \
-  curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o &quot;$cfg.tmp&quot; &amp;&amp; mv &quot;$cfg.tmp&quot; &quot;$cfg&quot;)</pre></div></div></li>
+  curl -fsSL https://raw.githubusercontent.com/forsakesoul/nakama/main/config.example.json -o &quot;$cfg.tmp&quot; &amp;&amp; mv &quot;$cfg.tmp&quot; &quot;$cfg&quot;)</pre></div></div></li>
       <li><span class="num">2</span><div><p>在 <code>~/.config/herdr/config.toml</code> 绑定两个快捷键，然后 <code>herdr server reload-config</code>。</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>config.toml</span><button type="button" class="cp">复制</button></div><pre>[[keys.command]]
 key = &quot;prefix+u&quot;
 type = &quot;plugin_action&quot;
@@ -238,75 +238,12 @@ nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
   </section>
   <section class="two">
     <div class="card why"><h2>为什么叫 Nakama</h2><p><em>Nakama</em>（仲間）是《海贼王》里路飞对船员的称呼：各自负责一段航程的伙伴。就像指向主人的生命卡，<code>nakama rebind</code> 会在风暴过后把每位伙伴找回来。</p></div>
-    <div><h2>你的语言</h2><p>CLI 输出与 agent 提示词支持 English、中文、日本語，用 <code>NAKAMA_LANG</code> 选择。</p></div>
+    <div><h2>你的语言</h2><p>CLI 输出与 agent 提示词支持 English、中文，用 <code>NAKAMA_LANG</code> 选择。</p></div>
   </section>
-  <footer>为 <a href="https://herdr.dev">Herdr</a> 打造 · 视频由 <a href="https://github.com/leeguooooo/motion-use">motion-use</a> 与 Azure AI 语音制作 · MIT 许可证 · 与《海贼王》、尾田荣一郎、集英社及东映动画无关</footer>
-</div>
-<div data-l="ja">
-  <div class="hero">
-    <div class="hero-copy">
-    <p class="crumb">Herdr プラグイン · Owner / Worker / Advisor</p>
-    <h1>1つの pane から、<br><span class="hi">仲間のチームを</span>。</h1>
-    <p class="lead">Nakama はいまの pane を起点に Owner / Worker / Advisor のチームを組み、同じプロトコルで各ロールを初期化します。再起動後も、元の一味をそのまま呼び戻せます。</p>
-    <div class="ctas"><a class="btn primary" href="#install-ja">インストール ↗</a><a class="demo-link" href="#demo-ja">デモを見る ↓</a></div>
-    </div>
-    <figure class="demo-sheet" id="demo-ja">
-    <div class="demo-label"><span>NAKAMA / FIELD LOG</span><span>01</span></div>
-    <video class="video" aria-label="デモを見る" controls preload="metadata" playsinline poster="media/nakama-usage-en.png?v=6b47d56b" src="media/nakama-usage-en.mp4?v=8e329ee6"></video>
-    <figcaption class="note">109 秒の使い方紹介（英語音声）· 画面はイメージ図で、実際の録画ではありません</figcaption>
-    </figure>
-  </div>
-  <nav class="chapter-nav" aria-label="ドキュメント">
-    <a href="#crew-ja">一味の役割</a>
-    <a href="#install-ja">インストール</a>
-    <a href="#restart-ja">再起動のあと</a>
-  </nav>
-  <section id="crew-ja">
-    <div class="section-heading"><h2>一味の役割</h2><span>OWNER / WORKER / ADVISOR</span></div>
-    <div class="crew">
-      <div class="card"><span class="role-index">01</span><h3>Owner · 船長</h3><p>調査し、引き継ぎを確定し、結果を受け入れます。進行中の作業がないときに限り、バージョン番号や純粋なドキュメントの文言といった些細な変更だけを直接書きます。</p></div>
-      <div class="card"><span class="role-index">02</span><h3>Worker · 手を動かす船員</h3><p>残りのコードを変更する存在（複数可）。各自、割り当てられたファイルだけを変更します。完了・ブロック・コンテキスト不足のときに報告します。</p></div>
-      <div class="card"><span class="role-index">03</span><h3>Advisor · 航海士<span class="tag">任意</span></h3><p>任意。方針を検証し、diff を独立にレビューします。</p></div>
-    </div>
-  </section>
-  <section id="install-ja" class="installation">
-    <h2>3 ステップで最初の一味を</h2>
-    <ol class="steps">
-      <li><span class="num">1</span><div><p>プラグインをインストールし、非公開の設定を作成します（コミットしません）。</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">コピー</button></div><pre>herdr plugin install forsakesoul/herdr-nakama
-cfg=&quot;$(herdr plugin config-dir forsakesoul.nakama)/config.local.json&quot;
-[ -e &quot;$cfg&quot; ] || [ -e &quot;${cfg%/*}/config.json&quot; ] || (umask 077 &amp;&amp; mkdir -p &quot;${cfg%/*}&quot; &amp;&amp; \
-  curl -fsSL https://raw.githubusercontent.com/forsakesoul/herdr-nakama/main/config.example.json -o &quot;$cfg.tmp&quot; &amp;&amp; mv &quot;$cfg.tmp&quot; &quot;$cfg&quot;)</pre></div></div></li>
-      <li><span class="num">2</span><div><p><code>~/.config/herdr/config.toml</code> にキーを 2 つ割り当て、<code>herdr server reload-config</code> を実行します。</p><div class="term"><div class="bar"><i></i><i></i><i></i><span>config.toml</span><button type="button" class="cp">コピー</button></div><pre>[[keys.command]]
-key = &quot;prefix+u&quot;
-type = &quot;plugin_action&quot;
-command = &quot;forsakesoul.nakama.pick&quot;
-
-[[keys.command]]
-key = &quot;prefix+i&quot;
-type = &quot;plugin_action&quot;
-command = &quot;forsakesoul.nakama.init&quot;</pre></div></div></li>
-      <li><span class="num">3</span><div><p>プロジェクトの pane で <kbd>prefix</kbd>+<kbd>u</kbd> を押してエンジンを選び確定。エージェントが起動したら <kbd>prefix</kbd>+<kbd>i</kbd>。</p></div></li>
-    </ol>
-  </section>
-  <section class="two restart" id="restart-ja">
-    <div><h2>再起動しても、同じ一味</h2><p>Herdr やコンピューターが再起動して terminal ID がすべて変わっても大丈夫。まずプリフライト（読み取り専用・書き込みゼロ）、確認してから再バインドします。勝手に改名や再送はしません。</p></div>
-    <div><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">コピー</button></div><pre>nakama rebind --team &lt;id&gt; --preflight
-nakama rebind --team &lt;id&gt; --confirm-anchor &lt;terminal&gt;</pre></div></div>
-  </section>
-  <section class="two restart" id="change-ja">
-    <div><h2>航海の途中でも、仲間を入れ替えられる</h2><p>同じ <kbd>prefix</kbd>+<kbd>u</kbd> のメニューから Worker や Advisor を追加・削除したり、止まったメンバーを交代させたりできます。引き継ぎやレビューの結論はタスクごとのディレクトリにファイルとして残るので、新しい仲間は最新の引き継ぎを直接読めます。削除してよいと言うまで、これらのファイルは消えません。</p></div>
-    <div><div class="term"><div class="bar"><i></i><i></i><i></i><span>bash</span><button type="button" class="cp">コピー</button></div><pre>nakama add   --team &lt;id&gt; --engine &lt;engine&gt;
-nakama swap  --team &lt;id&gt; --role worker
-nakama clean --team &lt;id&gt; --task &lt;task_id&gt;</pre></div></div>
-  </section>
-  <section class="two">
-    <div class="card why"><h2>なぜ「Nakama」なのか</h2><p><em>Nakama</em>（仲間）は『ONE PIECE』でルフィが船員を呼ぶ言葉です。ビブルカードのように、<code>nakama rebind</code> は嵐のあとで仲間を一人ひとり見つけ出します。</p></div>
-    <div><h2>あなたの言語で</h2><p>CLI 出力とエージェントのプロンプトは English・中文・日本語に対応。<code>NAKAMA_LANG</code> で選べます。</p></div>
-  </section>
-  <footer><a href="https://herdr.dev">Herdr</a> のためのプラグイン · 動画は <a href="https://github.com/leeguooooo/motion-use">motion-use</a> と Azure AI Speech で制作 · MIT ライセンス · 『ONE PIECE』、尾田栄一郎氏、集英社、東映アニメーションとは無関係です</footer>
+  <footer>运行于 <a href="https://herdr.dev">Herdr</a> · 视频由 <a href="https://github.com/leeguooooo/motion-use">motion-use</a> 与 Azure AI 语音制作 · MIT 许可证 · 与《海贼王》、尾田荣一郎、集英社及东映动画无关</footer>
 </div></main>
 <script>
-const COPY = {"en": ["Copy", "Copied"], "zh": ["复制", "已复制"], "ja": ["コピー", "コピー済み"]}, langs = ["en", "zh", "ja"];
+const COPY = {"en": ["Copy", "Copied"], "zh": ["复制", "已复制"]}, langs = ["en", "zh"];
 let cur = "en";
 function pick(l, keep) {
   if (!langs.includes(l)) l = "en";

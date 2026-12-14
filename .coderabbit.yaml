@@ -17,8 +17,8 @@ reviews:
         New behavior needs a test in the existing go test harness (the test binary acts as a fake herdr).
     - path: "prompts/**/*.md"
       instructions: |
-        prompts/zh is the original; prompts/en and prompts/ja are translations and must keep the same meaning.
+        prompts/zh is the original; prompts/en is a translation and must keep the same meaning.
         Any change to protocol.md changes protocol_version (its sha256), so teams created before the change refuse init until recreated; call that out.
-    - path: "{README.md,README.zh-CN.md,README.ja.md,docs/index.html}"
+    - path: "{README.md,README.zh-CN.md,docs/index.html}"
       instructions: |
-        Documentation is kept in English, Simplified Chinese and Japanese; a change in one language must be reflected in the others.
+        Documentation is kept in English and Simplified Chinese; a change in one language must be reflected in the others.

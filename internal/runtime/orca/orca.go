@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime"
+	"github.com/forsakesoul/nakama/internal/runtime"
 )
 
 // Runtime 无状态。Exec、Getenv 为空时使用真实 CLI 与进程环境；测试注入样本。

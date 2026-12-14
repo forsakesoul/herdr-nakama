@@ -17,7 +17,7 @@
 
 | 标签 | 含义 | 如何验证 |
 |---|---|---|
-| `[role:owner]` `[role:worker]` `[role:advisor]` `[role:*]` | 角色（agent）的义务 | 由三语 prompts 呈现（`prompts/{zh,en,ja}`） |
+| `[role:owner]` `[role:worker]` `[role:advisor]` `[role:*]` | 角色（agent）的义务 | 由中英双语 prompts 呈现（`prompts/{zh,en}`） |
 | `[impl]` | 编组实现（Nakama 二进制） | 行为测试、fixture |
 | `[runtime]` | 运行时档案 | 档案 fixture、实机验收 |
 | `[client:compact]` | 压缩控制器（`awesome-skills/long-task/scripts/compact.py`） | 共享 fixture |

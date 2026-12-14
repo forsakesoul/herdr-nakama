@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	hostrt "github.com/forsakesoul/herdr-nakama/internal/runtime"
+	hostrt "github.com/forsakesoul/nakama/internal/runtime"
 	"io"
 	"io/fs"
 	"os"

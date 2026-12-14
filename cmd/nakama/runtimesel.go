@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/orca"
+	"github.com/forsakesoul/nakama/internal/runtime/orca"
 )
 
 // bindTeam 按 --team 给出的 id 定位编组所属的运行时，并把 a.st / a.rt 指向它。

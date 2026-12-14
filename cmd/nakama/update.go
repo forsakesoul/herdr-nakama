@@ -27,7 +27,7 @@ import (
 // update 按安装方式分三路：Herdr 从 GitHub 安装的交给 herdr plugin update；源码检出（有 .git）不代为改动；
 // 发布包（link 的解压目录）才由本命令下载、校验并替换。
 
-const releaseRepo = "https://github.com/forsakesoul/herdr-nakama"
+const releaseRepo = "https://github.com/forsakesoul/nakama"
 
 var (
 	versionLineRe = regexp.MustCompile(`(?m)^version = "([^"]+)"$`)
@@ -145,7 +145,16 @@ func (a *app) localVersion() string {
 // 最新版本：releases/latest 会跳转到 releases/tag/<tag>，只读跳转目标，不走有频率限制的 API。
 func latestTag() (string, error) {
 	c := *httpClient
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// 仓库改名后旧地址先 301 到新仓库的 releases/latest，再 302 到 tag；沿途逐跳跟随，停在 tag 跳转。
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if releaseTagRe.MatchString(path.Base(req.URL.Path)) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		return nil
+	}
 	resp, err := c.Get(releaseBase() + "/releases/latest")
 	if err != nil {
 		return "", err
@@ -333,7 +342,7 @@ func (a *app) cmdUpdate(args []string) error {
 	if viaHerdr {
 		a.outf("%s", L("本插件由 Herdr 从 GitHub 安装，交给 herdr plugin update 升级。\n"))
 		if r := a.plugin().ExecPass("plugin", "update", pluginID, "--yes"); !r.OK() {
-			return a.fail(L("herdr plugin update 失败。若当前 Herdr 不支持该子命令，请升级 Herdr，或重新执行 herdr plugin install forsakesoul/herdr-nakama。"))
+			return a.fail(L("herdr plugin update 失败。若当前 Herdr 不支持该子命令，请升级 Herdr，或重新执行 herdr plugin install forsakesoul/nakama。"))
 		}
 		return nil
 	}

@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"github.com/forsakesoul/herdr-nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,7 +13,7 @@ import (
 // h2 验收：审查修复（F1 locale 基线、F2 --instance 示例）、同 tab 约束、以及 h1 验收缺口 3c/3d/3e/3h/3j/3k。
 // 旧状态 fixture 全部手写 JSON（不经 v4 helper 反推）。
 
-// ---- F1：默认组映射与基线逐字一致（zh/en/ja × 1W+0A、1W+1A）。期望值由基线 772ce73 的目录格式串展开得到。----
+// ---- F1：默认组映射与基线逐字一致（zh/en × 1W+0A、1W+1A）。期望值由基线 772ce73 的目录格式串展开得到。----
 func TestMappingMatchesBaselineAcrossLocales(t *testing.T) {
 	cases := map[string]struct {
 		lang, want string
@@ -23,8 +23,6 @@ func TestMappingMatchesBaselineAcrossLocales(t *testing.T) {
 		"zh 有Advisor": {"zh", "任务=dm_x；Owner=dm_x_design，pane=p1，cc；执行者=dm_x_execute，pane=p2，cc；独立 Advisor=dm_x_advisor，pane=p3，cc。消息实例：Owner=O1；Worker=W1；Advisor=A1", true},
 		"en 无Advisor": {"en", "Task=dm_x; Owner=dm_x_design, pane=p1, cc; Worker=dm_x_execute, pane=p2, cc; no independent Advisor.Message instances: Owner=O1; Worker=W1; Advisor=none", false},
 		"en 有Advisor": {"en", "Task=dm_x; Owner=dm_x_design, pane=p1, cc; Worker=dm_x_execute, pane=p2, cc; independent Advisor=dm_x_advisor, pane=p3, cc.Message instances: Owner=O1; Worker=W1; Advisor=A1", true},
-		"ja 无Advisor": {"ja", "タスク=dm_x；Owner=dm_x_design、pane=p1、cc；Worker=dm_x_execute、pane=p2、cc；独立 Advisor なし。メッセージインスタンス：Owner=O1；Worker=W1；Advisor=なし", false},
-		"ja 有Advisor": {"ja", "タスク=dm_x；Owner=dm_x_design、pane=p1、cc；Worker=dm_x_execute、pane=p2、cc；独立 Advisor=dm_x_advisor、pane=p3、cc。メッセージインスタンス：Owner=O1；Worker=W1；Advisor=A1", true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
