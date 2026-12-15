@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/forsakesoul/nakama/internal/runtime"
 	"github.com/forsakesoul/nakama/internal/runtime/herdr"
 	"os"
 	"sort"
@@ -160,7 +161,7 @@ func (a *app) cmdPick(args []string) error {
 	}
 	if id != "" {
 		if t, err := a.st.load(id); err == nil && a.leftoverAt(t, a.anchor.PaneID) {
-			a.outf(L("pane %s 记录在编组 %s 中，但已换了 terminal，且该编组其余 pane 均已关闭：这是旧 workspace 关闭后被复用的 pane ID，旧编组已失效。\n"), a.anchor.PaneID, id)
+			a.outf(L("pane %s 记录在编组 %s 中，但已换了 terminal，且未找到该编组的原成员：疑似旧 workspace 关闭后被复用的 pane ID。\n"), a.anchor.PaneID, id)
 			a.outf(L("解散旧编组 %s（状态归档，不关闭 pane）并在此新建？[y/N] "), id)
 			ans, err := a.readLine()
 			if err != nil {
@@ -321,11 +322,11 @@ func (a *app) askInstance(t *Team, kind string) (string, error) {
 	return key, nil
 }
 
-// Herdr 会把已关闭 workspace 的 pane ID 分给新 pane。重启后 terminal 同样会变，但成员 pane 仍在；
-// 所以只有当前 pane 换了 terminal、且编组记录的其余 pane 都经宿主确认不存在时，才算遗留编组。
+// 复用 pane ID 的判定必须正向证明：换了 terminal 不足以说明旧组已失效（重启也会换 terminal），
+// 所以只有编组记录的每个其余 pane 都能被确认“已不在”才返回 true。任一证据不足都进管理菜单，宁多进菜单也不误导归档。
 func (a *app) leftoverAt(t *Team, pane string) bool {
 	p, ok := a.rt.Pane(pane)
-	if !ok || p.TerminalID == "" {
+	if !ok || p.PaneID != pane || p.TerminalID == "" {
 		return false
 	}
 	recorded := map[string]string{t.Anchor.PaneID: t.Anchor.TerminalID}
@@ -340,12 +341,53 @@ func (a *app) leftoverAt(t *Team, pane string) bool {
 	if want := recorded[pane]; want == "" || want == p.TerminalID {
 		return false
 	}
-	for other := range recorded {
-		if other != "" && other != pane && !a.rt.PaneGone(other) {
+	// 成员入口：当前成员若仍有 agent 就是活成员，不能判遗留。锚点上的新 agent 不影响判定（保持 #107 行为）。
+	if pane != t.Anchor.PaneID {
+		if state, _ := a.rt.Occupancy(pane); state != "idle" {
+			return false
+		}
+	}
+	overlay := os.Getenv("HERDR_PANE_ID") // 仅 pick 路径：覆盖层自身可能复用了旧成员的 pane ID
+	for other, term := range recorded {
+		if other == "" || other == pane || a.rt.PaneGone(other) {
+			continue
+		}
+		if other == overlay {
+			// 覆盖层不是成员，但它占用的 ID 仍须证明换到了别的 terminal，否则可能正是原成员。
+			if _, ok := a.movedPane(other, term); !ok {
+				return false
+			}
+			continue
+		}
+		if !a.reusedElsewhere(t, other, term) {
 			return false
 		}
 	}
 	return true
+}
+
+// movedPane 对 pane 只读取一次：ID 一致，且记录与实测 terminal 都非空且不同，才返回这次读取的结果。
+func (a *app) movedPane(pane, recordedTerm string) (runtime.Pane, bool) {
+	op, ok := a.rt.Pane(pane)
+	if !ok || op.PaneID != pane || recordedTerm == "" || op.TerminalID == "" || op.TerminalID == recordedTerm {
+		return runtime.Pane{}, false
+	}
+	return op, true
+}
+
+// reusedElsewhere：记录的 pane 现在是另一个 terminal 上的空闲新 shell，且目录与旧锚点不同。
+func (a *app) reusedElsewhere(t *Team, pane, recordedTerm string) bool {
+	op, ok := a.movedPane(pane, recordedTerm)
+	if !ok {
+		return false
+	}
+	if state, _ := a.rt.Occupancy(pane); state != "idle" {
+		return false
+	}
+	if op.CWD == "" || t.Anchor.CWD == "" {
+		return false
+	}
+	return realPath(op.CWD) != realPath(t.Anchor.CWD)
 }
 
 // 重启后的候选（锚点或任一成员仅 terminal / 任务名变化），或有未完成的重绑计划：菜单才显示重绑。

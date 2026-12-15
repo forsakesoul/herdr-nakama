@@ -135,6 +135,16 @@ func fakeHerdr(args []string) {
 			// 模拟重启后 shell 锚点的 terminal 变化（锚点无 agent 行，无法经 agent get 观测）。
 			term = at
 		}
+		// 逐 pane 覆盖（按 "pane=value;..." 解析）：用于构造“同 pane ID 被复用到另一终端/目录”的现场。
+		if v, ok := paneOverride("FAKE_PANE_TERM", pane); ok {
+			term = v
+		}
+		if v, ok := paneOverride("FAKE_PANE_CWD", pane); ok {
+			cwd = v
+		}
+		if _, ok := paneOverride("FAKE_PANE_QUERY_FAIL", pane); ok {
+			errOut("server_unavailable")
+		}
 		fmt.Printf(`{"id":"cli:pane:%s","result":{"pane":{"pane_id":"%s","cwd":"%s","workspace_id":"w0","scroll":{"offset_from_bottom":0},"tab_id":"%s","terminal_id":"%s","agent_status":"unknown"}}}`+"\n", get(1), pane, cwd, tab, term)
 	case "pane split":
 		if dir := os.Getenv("NAKAMA_FAKE_SPLIT_BARRIER"); dir != "" {
@@ -657,4 +667,18 @@ func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:
 func getBarrierSkip() int {
 	n, _ := strconv.Atoi(os.Getenv("NAKAMA_FAKE_GET_BARRIER_SKIP"))
 	return n
+}
+
+// paneOverride 解析 "pane=value;pane=value"，返回指定 pane 的覆盖值（值可为空）。未设置或未列出时 ok=false。
+func paneOverride(env, pane string) (string, bool) {
+	for _, item := range strings.Split(os.Getenv(env), ";") {
+		k, v, found := strings.Cut(item, "=")
+		if found && k == pane {
+			return v, true
+		}
+		if !found && item == pane { // FAKE_PANE_QUERY_FAIL 只列 pane
+			return "", true
+		}
+	}
+	return "", false
 }
