@@ -14,7 +14,7 @@
 
 ## 启动与派单
 
-在本机 macOS 普通终端，从已提交的 PR checkout 执行。每次调用准备一个私有临时 Git 仓库，从指定 HEAD 的归档构建候选二进制，并在独立具名 Herdr 会话中打开锚点。机器需安装并登录相应 CLI。Pi 从环境变量 `NAKAMA_TEST_PI_PROVIDER` 读取本机已配置的 provider 名。Codex 使用独立的模型目录，首次按 CLI 提示登录；设置 `NAKAMA_TEST_CODEX_AUTH=copy` 时改为复制本机 `~/.codex/auth.json`。不同组使用不同会话，可在多个终端并行。
+在本机 macOS 普通终端，从已提交的 PR checkout 执行。每次调用准备一个私有临时 Git 仓库，从指定 HEAD 的归档构建候选二进制，并在独立具名 Herdr 会话中打开锚点。机器需安装并登录相应 CLI。Pi 从环境变量 `NAKAMA_TEST_PI_PROVIDER` 读取本机已配置的 provider 名。Codex 使用独立的模型目录并安装 Herdr 的 codex 集成，首次按 CLI 提示登录；设置 `NAKAMA_TEST_CODEX_AUTH=copy` 时改为复制本机 `~/.codex/auth.json`。不同组使用不同会话，可在多个终端并行。
 
 ```sh
 tests/live-recovery/start.sh codex/gpt-6-luna:low gain

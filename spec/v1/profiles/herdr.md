@@ -63,6 +63,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 `emptyComposer(kind, screen)` 读取带 ANSI 的可见屏幕。fixture 为 `conformance/v1/herdr/composer.json`，键为引擎，值为“样本标签 → 屏幕”；标签是 `empty` 或以 `empty_` 开头时，预期结果为 true。
 
 `compact.py` 尚未支持 qoder；它在 awesome-skills 中的副本是本 fixture 去掉 qodercli 后的内容，P1b 统一。codex 0.174 在提示行上下各画一整行 `─` 边框，`_v0174*` 样本覆盖该布局。
+agy 1.5.30 把提示符 `> ` 合进同一个着色段，旧版的分段写法仍然接受；两种写法后面都必须紧接暗色占位段才算空，接普通文字仍判为非空。`_v1530` 样本覆盖该布局。
 
 ## Skill 加载路径（GATE-7 的候选集）
 

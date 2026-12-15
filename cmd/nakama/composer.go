@@ -12,7 +12,7 @@ var (
 	dimPlaceholder          = regexp.MustCompile("\x1b\\[2m(?:\x1b\\[(?:38|48);[0-9;]+m)*[^\x1b]*\x1b\\[0m")
 	defaultCodexPlaceholder = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›\x1b\\[0m \x1b\\[0m\x1b\\[2m[^\x1b]+\x1b\\[0m$")
 	codexBorderedEmpty      = regexp.MustCompile("^\x1b\\[0m\x1b\\[1m›(?: \x1b\\[0m|\x1b\\[0m \x1b\\[0m)\x1b\\[2m[^\x1b]+\x1b\\[0m$")
-	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>\x1b\\[0m \x1b\\[0m\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
+	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>(?:\x1b\\[0m \x1b\\[0m| \x1b\\[0m)\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
 	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
 	editorBorder            = regexp.MustCompile("^─{3,}$")
 	// Claude Code 的对话框（AskUserQuestion、权限确认、文件夹信任）替换输入框与状态栏：最后一个非空行是脚注，上方有选中行。

@@ -19,6 +19,9 @@ export HERDR_PLUGIN_CONFIG_DIR="$run/config" HERDR_PLUGIN_STATE_DIR="$run/state"
 export CODEX_HOME="$run/model"
 if [ "${engine%%/*}" = codex ]; then
     printf '%s\n' 'tool_output_token_limit = 50000' > "$CODEX_HOME/config.toml"
+    # Herdr 的 codex 集成（SessionStart 钩子）只写 $CODEX_HOME；没有它 Herdr 报不出 agent_session。
+    herdr integration install codex >/dev/null
+    grep -q '^tool_output_token_limit = 50000$' "$CODEX_HOME/config.toml" || { echo 'integration install overwrote tool_output_token_limit' >&2; exit 2; }
     # Authenticate in the isolated home using the installed CLI's own flow, or
     # copy the operator's login when NAKAMA_TEST_CODEX_AUTH=copy (remove it after the run).
     if [ "${NAKAMA_TEST_CODEX_AUTH:-}" = copy ]; then
