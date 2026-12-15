@@ -67,7 +67,7 @@
   - 其他最终状态：不生效。
 
   回报只有登记在原请求生效位置之后才计入，因此重试旧报告不能把它的效果提前；而在 in-flight 期间收件方已登记的回报照常计入。`status` 输出中的 `open` 计数包含 NOT_SENT/UNKNOWN 的消息与 WAITING/BLOCKED/PAUSED 的请求。回报的 `handoff` 须等于请求的 `handoff`；请求未带 `handoff` 时不按版本过滤。fixture：`conformance/v1/common/ledger_status.json`。发送带 `resumes` 的控制时，若所指事件的最后一行是 `NOT_SENT`，MUST 拒绝；发送带 `resume_req` 的消费回报时，若所指控制的最后一行是 `NOT_SENT` 或 `SYNC`，MUST 拒绝。两者都不留文件、不写台账；事件为 `UNKNOWN` 时只警告并放行。
-- **MSG-17** 编组 pending（prompt/team_update/rename）与业务 req 分属两套状态。
+- **MSG-17** 编组 pending（prompt/team_update/rename/handoff）与业务 req 分属两套状态；`handoff` 是 Owner 的首个任务交接（`up --handoff`），只发给 Owner，不作为业务 req。
 
 ## 跨编组消息 `[impl]`
 

@@ -87,9 +87,9 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
 
 用法：
   ` + projectUsage + `
-  nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
+  nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]
   nakama init --team <id> [--pane P] [--cwd C]
-  nakama status [--team <id>]
+  nakama status [--team <id>] [--repo]
   nakama rebind --team <id> [--preflight | --discard-pending]
                        [--confirm-session <成员键 O1|W1|A1|anchor>=<session>]...
                        [--confirm-anchor <terminal>]   # 电脑/Herdr 重启后显式重绑，见 README
@@ -102,7 +102,7 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
   nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)        # 只读：输出代码快照指纹（JSON 一行）
   nakama accept --team <id> --task <task_id>                                 # 只读：按交接包索引与回报证据逐项报告有效性（最终裁决由 Owner 作出）
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）
-  nakama rules --team <id> [--from <成员键>] [--section <章节>]              # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节
+  nakama rules --team <id> [--from <成员键>] [--section <章节> | --initial]  # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节，--initial 为 Qoder 首次初始化的完整规则
   ` + restoreRulesUsage + `
   nakama down --team <id> [--yes]                                            # 解散编组（状态归档，不关闭 pane）
   nakama resolve --team <id> --delivered | --not-delivered                   # 人工核对后处理结果不明的投递
@@ -184,8 +184,8 @@ func run(args []string) int {
 	}
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
-	// pick 的输入阶段不持锁、无副作用，让默认信号处理直接终止；执行阶段由 pick 自己启用。
-	if len(args) == 0 || args[0] != "pick" {
+	// pick 与 up 的输入阶段不持锁、无副作用，保持默认信号处理；执行阶段由 pick 或 cmdUp 自行接管。
+	if len(args) == 0 || (args[0] != "pick" && args[0] != "up") {
 		defer a.watchSignals()()
 	}
 	if err := a.dispatch(args); err != nil {

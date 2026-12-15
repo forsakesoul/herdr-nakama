@@ -104,8 +104,8 @@ nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh
 ```sh
 nakama project init [REPO ...]
 nakama project unlink REPO PEER
-nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
-nakama init --team <id>
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]
+nakama init --team <id> [--pane P] [--cwd C]
 nakama status [--team <id>] [--repo]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <成员键|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <成员键>]...
 nakama add --team <id> [--role worker|advisor] [--engine E]
@@ -116,7 +116,7 @@ nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --fil
 nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]
 nakama send --team <id> --task <task_id> --to-team <编组> --title <标题> --file <正文文件> [--reply async]
 nakama send --team <id> --task <task_id> --to-team <编组> --responds-to <req> --status DONE|BLOCKED --title <标题> --file <正文文件>
-nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>]]
+nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>] | --initial]
 nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
@@ -124,6 +124,17 @@ nakama version [--check]
 nakama update [--check] [--yes]
 ```
 
+- **`up --roles <字母组合>`**：恰好一个 `o`，至少一个 `w`，任意个 `a`（各不超过 4），顺序不限（`ow`、`oaw`、`oww`、`oaaw`）。不能与 `--workers` / `--advisors` 同用；含 `a` 时不能用 `--advisor none`；不含 `a` 时不能用 `--advisor <引擎>`。含 `a` 但没有可用的 Advisor 引擎时，`up` 在创建任何 pane 之前失败。同类多个实例共用一个引擎，要用不同引擎请用 `nakama add --engine`。在交互终端中，`up --roles` 会询问命令行未指定引擎的每个角色（回车取配置默认值）；stdin 不是终端（如 Agent 的 shell 工具、`--handoff -`）时不询问，沿用配置默认值，`== Team: owner=… ==` 行会显示实际采用的引擎。
+- **`status` 交接行**：标记等待投递时显示 `交接：待投`；凭据存在后显示 `交接：已投`；投递结果不明（UNKNOWN）时优先显示 `交接：结果不明（UNKNOWN）` 并给出 `resolve` 提示。只看不到标记不能判定已投。
+- **`down` / `clean` 不删除 `handoffs/`**（快照是私有任务正文）：不再需要时手动删除 `$HERDR_PLUGIN_STATE_DIR/handoffs/<编组>.*`。用同一 id 新建编组时会先清掉旧的交接文件。
+- **`up --handoff <文件|->`**：把首个任务交给 Owner。内容在创建任何东西之前读取（最多 256 KiB，按字节原样保存）；空内容、不可读或超限都会零副作用失败。带 `--handoff` 建组时即使 `auto_init` 为 false 也会自动初始化。READY 之后，插件给 Owner 发送一条简短的 `[HANDOFF]` 消息，指向状态目录中的私有快照（`handoffs/<编组>.md`，权限 0600），并附 sha256 与字节数；正文本身不会出现在命令行或其他成员的上下文中，Worker 与 Advisor 不会收到。之后经 `nakama init --team <id>` 重试时读取的是快照，而不是原文件。Owner 忙时最多等待 90 秒，标记保留、命令非零退出，之后由 `init --team <id>` 再投。投递结果不明时记为 UNKNOWN：先到 Owner 的 pane 核对，已收到则执行 `nakama resolve --team <id> --delivered`，未收到则执行 `--not-delivered`（下次 `init` 会重新发送）。
+- 对已有编组或半组的 pane，`--roles` 与 `--handoff` 零副作用拒绝；续建半组请用不带新参数的 `up`。
+- **Agent 中调用**：`up` 与 `init` 连续执行可能超过前台工具的超时。请放到后台运行（Claude Code 用 Bash 的 `run_in_background`，或设置足够长的 timeout），之后看退出码与 `nakama status`。不要重跑带任务正文的 `up`；按提示执行 `init --team` 或 `resolve`。
+
+```sh
+nakama up --roles oaw --advisor cc --handoff ./task.md
+printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
+```
 - **`version` / `update`**：`version` 输出插件根目录 `herdr-plugin.toml` 里的 `version`，不联网；加 `--check` 才查询最新发布。`update` 先向 Herdr 查询安装方式：从 GitHub 安装的执行 `herdr plugin update`；源码检出（插件根有 `.git`）拒绝并给出应执行的命令；link 的发布包则下载本机架构的安装包，按该发布的 `SHA256SUMS` 校验（只保证完整性，不是签名），解到插件根旁边后逐项换入，不属于安装包的文件保留。非交互环境需要 `--yes`；共享协议有变化时会提示；只升级、不降级。二进制带 VCS 信息时，`version` 还会输出第二行 `binary <构建提交前 12 位>`（构建时有未提交改动会注明）；任何子命令发现该提交与源码树 `HEAD` 不一致时都在 stderr 告警（`pick` 的 overlay 内则与其余输出一起显示），给出两个短 rev、插件目录与重建命令 `go build -trimpath -o bin/nakama ./cmd/nakama`，并提醒 Agent 不要自行重建、只告知用户。不兼容变更升 minor 版本（1.0 起升 major）：`update`、`version --check` 或过期告警发现跨越这类版本（如 `0.0.x → 0.1.0`）时，会在 stderr 另给一行告警并附目标版本的发布说明链接；`update` 在请求确认或拒绝源码检出之前就给出。过期告警比对所用的二进制版本号取自其构建提交里的清单。告警不改变退出码，也不阻断任何命令。两者也都是插件 action（`version`、`update`）。
 - 新组命名：`<项目短名 ≤8>_<12hex>`，未匹配时使用 `task_`；后缀由纳秒时间戳与 6 字节密码学随机数混合，经 SHA-256 取前 6 字节生成，保持外部工具可识别的固定格式。角色名 `<prefix>_design/_execute/_advisor`，全名 ≤32；已有组继续沿用原名。
 - 锚点 pane/cwd 取自注入上下文（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`），并用 `herdr pane get/current` 只读核对；**不以插件根 `$PWD` 当项目目录**，无法确定则拒绝。

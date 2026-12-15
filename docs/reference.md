@@ -104,8 +104,8 @@ nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en
 ```sh
 nakama project init [REPO ...]
 nakama project unlink REPO PEER
-nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
-nakama init --team <id>
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]
+nakama init --team <id> [--pane P] [--cwd C]
 nakama status [--team <id>] [--repo]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <member-key|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <member-key>]...
 nakama add --team <id> [--role worker|advisor] [--engine E]
@@ -116,7 +116,7 @@ nakama send --team <id> --task <task_id> --to <member key> --title <title> --fil
 nakama send --team <id> --resend <req> [--to <member key>] [--from <member key>]
 nakama send --team <id> --task <task_id> --to-team <team> --title <title> --file <body file> [--reply async]
 nakama send --team <id> --task <task_id> --to-team <team> --responds-to <req> --status DONE|BLOCKED --title <title> --file <body file>
-nakama rules --team <id> [--from <member key>] [--section <key>[,<key>]]
+nakama rules --team <id> [--from <member key>] [--section <key>[,<key>] | --initial]
 nakama restore-rules --team <id> --from <old-prompts-language-dir>
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
@@ -124,6 +124,17 @@ nakama version [--check]
 nakama update [--check] [--yes]
 ```
 
+- **`up --roles <letters>`**: `o` exactly once, `w` at least once, `a` any number (each at most 4), in any order (`ow`, `oaw`, `oww`, `oaaw`). It cannot be combined with `--workers` / `--advisors`; with `a` it cannot take `--advisor none`; without `a` it cannot take `--advisor <engine>`. If `a` is present and no Advisor engine is configured, `up` fails before creating any pane. Instances of the same kind share one engine; use `nakama add --engine` for a different engine. In an interactive terminal, `up --roles` asks for the engine of each role the command line does not name (Enter takes the configured default). Without a terminal on stdin (an agent's shell tool, `--handoff -`) it never prompts and uses the configured defaults; the `== Team: owner=… ==` line shows what was used.
+- **`status` handoff line**: `交接：待投` while the marker is waiting, `交接：已投` once the delivered record exists, and `交接：结果不明（UNKNOWN）` (takes precedence) with the `resolve` hint when the handoff pending is unconfirmed. Absence of the marker alone never means delivered.
+- **`down` / `clean`** do not delete `handoffs/` (the snapshot is private task text): remove `$HERDR_PLUGIN_STATE_DIR/handoffs/<team>.*` by hand when it is no longer needed. Creating a new team with the same id clears its old handoff files first.
+- **`up --handoff <file|->`**: hands the first task to the Owner. The content is read before anything is created (at most 256 KiB, saved byte for byte); empty, unreadable or oversized input fails with no side effects. A team created with `--handoff` is initialized automatically even when `auto_init` is false. After READY, the plugin sends the Owner one short `[HANDOFF]` message that names a private snapshot (`handoffs/<team>.md` in the state directory, mode 0600) and its sha256 and byte count; the text itself never goes on a command line or into another member's context. Workers and Advisors do not receive it. A retry, through `nakama init --team <id>`, reads the snapshot rather than the original file. If the Owner is busy for up to 90 seconds, the marker stays, the command exits non-zero, and `init --team <id>` sends it later. An unknown result is recorded as UNKNOWN; check the Owner's pane, then `nakama resolve --team <id> --delivered` (it was received) or `--not-delivered` (the next `init` sends it again).
+- `--roles` and `--handoff` are refused with no side effects for a pane that already has a team or a partial team; resume a partial team with plain `up`.
+- **Agent use**: `up` followed by `init` can outlast a foreground tool timeout. Run them in the background (Claude Code: Bash `run_in_background`, or a long timeout), then check the exit code and `nakama status`. Do not rerun an `up` that carries the task text; follow the message's `init --team` or `resolve` instruction instead.
+
+```sh
+nakama up --roles oaw --advisor cc --handoff ./task.md
+printf '%s\n' 'task text' | nakama up --roles ow --handoff -
+```
 - **`version` / `update`**: `version` prints the `version` of the `herdr-plugin.toml` in the plugin root and makes no network request; `--check` also resolves the latest release. `update` asks Herdr how the plugin was installed: a GitHub install runs `herdr plugin update`; a source checkout (a `.git` in the plugin root) is refused with the commands to run; a linked release package is downloaded for this machine's architecture, verified against the release's `SHA256SUMS` (integrity, not a signature), unpacked next to the plugin root and swapped in entry by entry — files that are not part of the package stay. It needs `--yes` when not interactive, reports when the shared protocol changed, and only upgrades, never downgrades. `version` also prints a second line — `binary <first 12 hex of the build revision>`, with a note when the build had uncommitted changes — whenever the binary carries VCS information, and every subcommand warns on stderr (inside the `pick` overlay, on screen with the rest of the output) when that revision is not the source tree's `HEAD`, naming both short revisions, the plugin directory and the rebuild command `go build -trimpath -o bin/nakama ./cmd/nakama`; it tells agents not to rebuild on their own but to tell the user. Incompatible changes bump the minor version (the major version from 1.0): when `update`, `version --check` or the stale-binary warning sees such a jump (for example `0.0.x → 0.1.0`), it adds a stderr warning that links the target version's release notes, before `update` asks for confirmation or refuses a source checkout. The binary's own version for that check comes from the manifest in its build commit. The warning never changes the exit code and never blocks a command. Both are also plugin actions (`version`, `update`).
 - New team names: `<project short name ≤8>_<12hex>`, or `task_` when no project matches. The suffix mixes a nanosecond timestamp with 6 bytes of cryptographic randomness and takes the first 6 bytes of its SHA-256, keeping a fixed format that external tools can recognize. Role names are `<prefix>_design/_execute/_advisor`, full name ≤32; existing teams keep their names.
 - The anchor pane/cwd come from the injected context (`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`) and are verified read-only with `herdr pane get/current`; **the plugin root `$PWD` is never used as the project directory** — if it cannot be determined, it refuses.
