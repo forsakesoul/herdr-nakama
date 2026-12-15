@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1125,22 +1126,44 @@ func (a *app) initRole(t *Team, rn string) int {
 // ---- status（只读，不取锁；单个 agent get 失败按 unknown 继续）----
 func (a *app) cmdStatus(args []string) error {
 	var cliTeam string
+	repo := false
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "-h" || args[i] == "--help":
-			a.outf("%s", L("用法：nakama status [--team <id>]\n"))
+			a.outf("%s", L("用法：nakama status [--team <id>] [--repo]\n"))
 			return nil
 		case args[i] == "--team" && i+1 < len(args):
 			i++
 			cliTeam = args[i]
+		case args[i] == "--repo":
+			repo = true
 		default:
 			return a.fail(L("未知参数：%s"), args[i])
 		}
 	}
+	if cliTeam != "" {
+		if err := a.bindTeam(cliTeam); err != nil {
+			return err
+		}
+	}
+	var repoKey string
+	if repo {
+		// 不带 --team：先用既有的宿主选择规则定下一个运行时（显式 NAKAMA_RUNTIME 优先），只在该 store 内取基准与枚举。
+		if cliTeam == "" {
+			if err := a.selectHost(); err != nil {
+				return err
+			}
+		}
+		var err error
+		if repoKey, err = a.repoBase(cliTeam); err != nil {
+			return err
+		}
+	}
 	any := false
-	show := func() error {
+	list := func() error {
 		ids := a.st.list()
-		if cliTeam != "" {
+		// --repo 的 --team 只决定同仓基准，列表仍遍历同一运行时的全部编组。
+		if cliTeam != "" && !repo {
 			ids = []string{cliTeam}
 		}
 		for _, id := range ids {
@@ -1148,29 +1171,99 @@ func (a *app) cmdStatus(args []string) error {
 				a.errf("%v", a.st.notFound(id))
 				continue
 			}
+			// 单个状态文件损坏只报该项，其余编组照常列出；指定 --team 时它就是唯一对象，直接失败。
 			t, err := a.st.load(id)
 			if err != nil {
-				return a.fail("%v", err)
+				if id == cliTeam {
+					return a.fail("%v", err)
+				}
+				a.errf("%v", err)
+				continue
+			}
+			if repo {
+				if k, _, err := gitProject(t.CWD); err != nil || k != repoKey {
+					continue
+				}
+				any = true
+				a.statusRepoLine(t)
+				continue
 			}
 			any = true
 			a.statusTeam(t)
 		}
 		return nil
 	}
-	if cliTeam != "" {
-		if err := a.bindTeam(cliTeam); err != nil {
-			return err
-		}
-		if err := show(); err != nil {
-			return err
-		}
-	} else if err := a.forEachRuntime(show); err != nil {
+	var err error
+	switch {
+	case cliTeam != "" || repo:
+		err = list()
+	default:
+		err = a.forEachRuntime(list)
+	}
+	if err != nil {
 		return err
 	}
 	if !any {
 		a.outf("%s", L("（暂无编组）\n"))
 	}
 	return nil
+}
+
+// repoBase 取 --repo 的同仓 key：--team 指定时基准是它的 cwd；否则基准是调用方 pane 所在编组的 cwd，
+// 定位不到用进程 cwd。调用前运行时已选定（a.st），这里只在该 store 内查找。key 取不到即失败。
+func (a *app) repoBase(cliTeam string) (string, error) {
+	dir := ""
+	if cliTeam != "" {
+		t, err := a.st.load(cliTeam)
+		if err != nil {
+			return "", a.fail("%v", err)
+		}
+		dir = t.CWD
+	} else if pane := a.callerPane(); pane != "" {
+		for _, id := range a.st.findByPane(pane) {
+			if t, err := a.st.load(id); err == nil {
+				dir = t.CWD
+				break
+			}
+		}
+	}
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	key, _, err := gitProject(dir)
+	if err != nil {
+		return "", a.fail(L("无法确定本仓（%s）：%v；请用 --team 指定编组。"), dir, err)
+	}
+	return key, nil
+}
+
+// statusRepoLine 输出一个同仓编组的摘要行。只读；近似字段在行内标明，放在行尾。
+func (a *app) statusRepoLine(t *Team) {
+	owner, pane, st := "-", "?", "unknown"
+	if r := t.role(ownerKey); r != nil {
+		owner, pane = r.Name, string(r.Pane)
+		if _, o := a.rebindRoleBinding(r); o.Status != "" {
+			st = o.Status
+		}
+	}
+	latest, request := "-", "?"
+	tasks := a.listTasks(t)
+	if len(tasks) > 0 {
+		sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].mod.After(tasks[j].mod) })
+		latest = tasks[0].name
+		for _, row := range readLedger(filepath.Join(t.TaskDir, latest)) {
+			if row.From == ownerKey && row.Fields["reply"] != "" {
+				request = row.Title
+			}
+		}
+	}
+	open := 0
+	for _, r := range a.taskReports(t) {
+		open += r.open
+	}
+	inbox, _ := a.inboxSummary(t)
+	a.outf("repo team=%s phase=%s o1=%s pane=%s status=%s task=%s open=%d inbound=%d inbound_open=%d inbound_unreconciled=%d last_request=%s(approx)\n",
+		t.TeamID, t.Phase, owner, pane, st, latest, open, inbox.inbound, len(inbox.open), len(inbox.unreconciled), request)
 }
 
 func (a *app) statusTeam(t *Team) {

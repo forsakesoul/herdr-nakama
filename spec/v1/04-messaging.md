@@ -7,7 +7,7 @@
   - 斜杠右侧满足 `^[OWA][1-9][0-9]*-[0-9]{3,}$`。序号在同一任务内按**发送实例**递增，至少 3 位，因此 O1-000 与 W1-000 可以共存。
 
   分配方式由实现决定，但 MUST 唯一且单调；参考实现借助硬链接的排他语义在任务目录内无锁分配（`send.go` `allocMessage`，`manage.go` `taskNameRe`）。fixture：`conformance/v1/common/req.json`。
-- **MSG-2** 消息字段键满足 `^[a-z][a-z_]{0,31}$`，`--set` 的值非空，且不含 ASCII 空格、制表符（U+0009）、CR、LF 这四个字符；其他 Unicode 空白（如 U+00A0）不禁止，按原样写入消息头。保留字段 `task req from to file status responds_to reply relayed_by` 不能通过 `--set` 覆盖。
+- **MSG-2** 消息字段键满足 `^[a-z][a-z_]{0,31}$`，`--set` 的值非空，且不含 ASCII 空格、制表符（U+0009）、CR、LF 这四个字符；其他 Unicode 空白（如 U+00A0）不禁止，按原样写入消息头。保留字段 `task req from to file status responds_to reply relayed_by from_team to_team` 不能通过 `--set` 覆盖。**兼容性变化**：`from_team` 与 `to_team` 由跨编组消息引入，本次起 `--set` 拒绝这两个字段（此前它们可用）。
 - **MSG-3** 消息头恰好两行（`send.go` `header`）：
   - 第 1 行：`[<成员键>-<序号>｜<标题>]`，分隔符是全角竖线 U+FF5C，标题不含换行；
   - 第 2 行：以单个空格分隔的 `key=value`，依次为 `task req from to`，然后是存在的 `status responds_to reply reply_to`，其余字段按键名排序，最后是 `relayed_by`（存在时）。
@@ -68,3 +68,16 @@
 
   回报只有登记在原请求生效位置之后才计入，因此重试旧报告不能把它的效果提前；而在 in-flight 期间收件方已登记的回报照常计入。`status` 输出中的 `open` 计数包含 NOT_SENT/UNKNOWN 的消息与 WAITING/BLOCKED/PAUSED 的请求。回报的 `handoff` 须等于请求的 `handoff`；请求未带 `handoff` 时不按版本过滤。fixture：`conformance/v1/common/ledger_status.json`。发送带 `resumes` 的控制时，若所指事件的最后一行是 `NOT_SENT`，MUST 拒绝；发送带 `resume_req` 的消费回报时，若所指控制的最后一行是 `NOT_SENT` 或 `SYNC`，MUST 拒绝。两者都不留文件、不写台账；事件为 `UNKNOWN` 时只警告并放行。
 - **MSG-17** 编组 pending（prompt/team_update/rename）与业务 req 分属两套状态。
+
+## 跨编组消息 `[impl]`
+
+本节是可选扩展，不改变已冻结的旧字节与任何既有 fixture。
+
+- **适用范围**：仅 Owner 与 Owner 之间，且两编组须在同一仓库（`gitProject` 公共目录 key 相同；任一方取不到 key 即拒绝）。Worker 与 Advisor MUST NOT 跨编组发送或回复。
+- **限定键**：发件方台账的收件人记为 `<收件编组>:<成员键>`（如 `B:O1`）；消息头带 `from_team` 与 `to_team`，且二者不能经 `--set` 伪造。
+- **收件箱**：收件编组的任务目录下有 `.inbox/`（以点开头，不被任务列表识别）。其中的 `ledger.jsonl` 保存入站行，`From` 为 `<发件编组>:<成员键>`，`To` 为本地成员键，`Req` 保持发件方原请求号，`File` 指向副本 `<发件编组>__<task>__<inst>.md`。入站行 MUST 以 (From, Req) 为键去重并取末行，不得只用裸 `Req`。
+- **投递时序**：在收件人输入门内、Submit 之前，先写发件台账的 `UNKNOWN/in-flight` 行，再写收件箱的同内容在途行（首次写入副本）。收件箱写失败 MUST NOT Submit，发件台账记 `NOT_SENT`。Submit 之后，发件台账的终态行是投递结果的唯一权威；收件箱追加同一终态行，失败只告警，MUST NOT 因此重发。
+- **回复准入**：回复方 MUST 在自己的收件箱中找到 `From=<对方编组>:O1`、`Req=responds_to`、`reply=async` 的入站请求（已送达或在途均可），否则拒绝。
+- **重投**：跨编组消息只能由原发件人重投，不能改投（`--to`）或转交。
+- **状态**：发件方的出站请求以收件箱中已送达的 `DONE`（结清）或 `BLOCKED` 回复推导；收件方对入站请求，若其任一任务台账中有收件方发给该发件方、`responds_to` 指向该请求的已送达行，则视为已回复。
+- **同仓发现**：`status --repo` 列出同仓、未 down 的编组；单个状态文件损坏只报告该项，不中断其余编组。

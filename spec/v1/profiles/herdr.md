@@ -82,3 +82,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 | Qoder | — | — | — | 不支持原生压缩，第 2 步 disabled |
 
 保证范围之外（用户决定，见 GATE-7「保证范围」）：会话中手动 `/add-dir`，`--add-dir`、`--plugin-dir` 等启动参数引入的来源，以及只有完整 YAML/TOML 解析才能识破的刻意编码。Nakama 启动成员时不传这类参数（`engine.go` `paneCommand` / `startArgs`）。Pi 的 `--skill`、settings 资源与包在 Pi 获得自动压缩资格（idle 可靠）之前不展开。
+
+## 跨编组收件箱布局 `[impl]`
+
+跨编组消息（见 `04-messaging.md`）在收件编组的任务目录下使用 `.inbox/`：`ledger.jsonl`（入站行，以 `From=<编组>:<成员键>` 与 `Req` 为键）与副本文件 `<发件编组>__<task>__<inst>.md`。这些字节不属于已冻结的持久化格式，但目录名与文件名按此布局固定。`clean --task` 只删除台账列出的任务目录，不触及 `.inbox`；`down` 对任务目录只做非递归删除，`.inbox` 存在时目录保留并提示用户自行处理。
