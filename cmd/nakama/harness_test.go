@@ -228,7 +228,7 @@ func fakeHerdr(args []string) {
 		appendRow(names, nameRow{name, pane, term, kind, os.Getenv("NAKAMA_FAKE_RENAME_SESSION")})
 		fmt.Println(`{"result":{"ok":true}}`)
 	case "agent get":
-		if dir := os.Getenv("NAKAMA_FAKE_GET_BARRIER"); dir != "" {
+		if dir := os.Getenv("NAKAMA_FAKE_GET_BARRIER"); dir != "" && counter(filepath.Join(dir, "gets")) > getBarrierSkip() {
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err != nil {
 				os.WriteFile(filepath.Join(dir, "ready"), nil, 0o644)
 				for i := 0; i < 400; i++ {
@@ -652,3 +652,9 @@ func commandIn(name string, args []string, extraEnv ...string) *exec.Cmd {
 func regexpMust(p string) *regexp.Regexp { return regexp.MustCompile(p) }
 
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// getBarrierSkip：NAKAMA_FAKE_GET_BARRIER 前 N 次 agent get 不阻塞（用于把屏障落在特定那一次 get 上）。
+func getBarrierSkip() int {
+	n, _ := strconv.Atoi(os.Getenv("NAKAMA_FAKE_GET_BARRIER_SKIP"))
+	return n
+}

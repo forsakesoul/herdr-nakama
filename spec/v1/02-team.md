@@ -34,6 +34,7 @@
 | 首次 init 的 rename | 编组 `pending`（step=rename，先记 NOT_SENT） | 成功清除；失败改为 UNKNOWN | `resolve` |
 | init prompt、TEAM_UPDATE | 编组 `pending`（step=prompt/team_update） | 成功清除 | `resolve` |
 | 重绑的 rename | 重绑计划 step（`result=started`） | 按名字与 pane 双向复核通过后才记 `done` | 重新执行 rebind 对账 |
+| 首个任务交接（`up --handoff`，可选扩展） | 状态目录 `handoffs/` 中的快照与待投标记（按 teamID 隔离，不进 Team 结构），READY 后投递 Owner，pending step=handoff | 投递 Sent 后原子改名标记为已投凭据，再清 pending；崩溃只会留下 UNKNOWN pending，不重投 | `resolve --delivered` 把标记改名为凭据（已无标记即幂等成功），`--not-delivered` 保留标记待下次 init 重投 |
 | 业务投递 | 台账 in-flight 行（`04-messaging.md`） | 追加结果行 | 人工核对后 `send --resend` |
 
-  `resolve` 只接受 step 为 prompt、team_update、rename 的编组 pending，不处理业务 req（`state.go` `setPending`，`manage.go` `resolvable`）。
+  `resolve` 只接受 step 为 prompt、team_update、rename、handoff 的编组 pending（handoff 为可选扩展：快照与标记不进 Team 结构，Team schema 不变），不处理业务 req（`state.go` `setPending`，`manage.go` `resolvable`）。

@@ -323,14 +323,17 @@ func (a *app) hint(raw string) string {
 // ---- up ----
 func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	var related bool
-	var cliOwner, cliWorker, cliAdvisor, cliWorkers, cliAdvisors, cliPane, cliCwd string
+	var cliOwner, cliWorker, cliAdvisor, cliWorkers, cliAdvisors, cliPane, cliCwd, cliRoles, cliHandoff string
+	// seen 记录参数是否出现（含空值）：显式空值与缺省必须区分，否则 --handoff '' 会退化成普通 up。
+	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		dst := map[string]*string{"--owner": &cliOwner, "--worker": &cliWorker, "--advisor": &cliAdvisor,
-			"--workers": &cliWorkers, "--advisors": &cliAdvisors, "--pane": &cliPane, "--cwd": &cliCwd}[arg]
+			"--workers": &cliWorkers, "--advisors": &cliAdvisors, "--pane": &cliPane, "--cwd": &cliCwd,
+			"--roles": &cliRoles, "--handoff": &cliHandoff}[arg]
 		switch {
 		case arg == "-h" || arg == "--help":
-			a.outf("%s", L("用法：nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]\n"))
+			a.outf("%s", L("用法：nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]\n"))
 			return nil
 		case arg == "--related":
 			related = true
@@ -339,10 +342,39 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		case i+1 >= len(args):
 			return a.fail(L("参数 %s 缺少取值"), arg)
 		default:
+			if (arg == "--roles" || arg == "--handoff") && seen[arg] {
+				return a.fail(L("参数 %s 只能给一次"), arg)
+			}
+			seen[arg] = true
 			i++
 			*dst = args[i]
 		}
 	}
+	// 交接与角色组合在任何锁、split 之前解析：参数或内容错误零副作用。
+	roleA := 0
+	if seen["--roles"] {
+		w, adv, err := parseRoles(cliRoles)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		if seen["--workers"] || seen["--advisors"] {
+			return a.fail(L("--roles 不能与 --workers / --advisors 同用。"))
+		}
+		if adv > 0 && cliAdvisor == "none" {
+			return a.fail(L("--roles 含 a 时不能使用 --advisor none。"))
+		}
+		if adv == 0 && cliAdvisor != "" && cliAdvisor != "none" {
+			return a.fail(L("--roles 不含 a 时不能指定 --advisor %s。"), cliAdvisor)
+		}
+		roleA = adv
+		cliWorkers, cliAdvisors = strconv.Itoa(w), strconv.Itoa(adv)
+	}
+	// 只做纯校验；读取 stdin/文件放到确认没有已有组之后，已有组拒绝时不阻塞在输入上。
+	handoffSet := seen["--handoff"]
+	if handoffSet && cliHandoff == "" {
+		return a.fail(L("交接内容为空，拒绝建组"))
+	}
+	var handoffRaw []byte
 	cfg, err := loadConfig()
 	if err != nil {
 		return a.fail("%v", err)
@@ -368,13 +400,40 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		if pickedScope != nil {
 			return a.fail(L("该 pane 已有编组 %s，选择界面不恢复/不换模型。"), existing)
 		}
+		if seen["--roles"] || handoffSet {
+			return a.fail(L("该 pane 已有编组 %s 或其半组；--roles / --handoff 不接收新任务。半组恢复请用不带新参数的 up。"), existing)
+		}
 		if related {
 			a.outf("%s", L("--related 仅在新建编组时生效；已有组沿用建组时的范围。\n"))
 		}
 		return a.upExisting(existing)
 	}
 	if existing := a.st.findByAnchor(a.anchor.PaneID); existing != "" {
+		if pickedScope == nil {
+			stop := a.watchSignals()
+			defer stop()
+			defer a.unlockAll() // 先于 stop 执行：锁释放之前信号仍被接管
+		}
 		return reuse(existing)
+	}
+	// 输入阶段（交互询问、--handoff - 读 stdin）保持默认信号处理：中断即零副作用退出；--handoff - 时不再交互。
+	if seen["--roles"] && !(handoffSet && cliHandoff == "-") && stdinIsTTY() {
+		if err := a.askRoleEngines(cfg, roleA > 0, &cliOwner, &cliWorker, &cliAdvisor); err != nil {
+			return err
+		}
+	}
+	if handoffSet {
+		raw, err := readHandoffSource(cliHandoff, os.Stdin)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		handoffRaw = raw
+	}
+	// 执行期：从这里起接管信号直到命令结束（含 autoInit 重取的锁）。pick 的 guarded 已自行接管。
+	if pickedScope == nil {
+		stop := a.watchSignals()
+		defer stop()
+		defer a.unlockAll() // 先于 stop 执行
 	}
 	proj, err := a.detectProject(cfg, a.anchor.CWD)
 	if err != nil {
@@ -514,7 +573,17 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		}
 		t.Context = &Context{File: proj.contextFile, Trigger: proj.trigger, Sha256: ctxSha}
 	}
+	// 同 id 的旧组可能遗留标记、凭据与快照（down 后 id 可复用）：新组先清掉，再按需写入本次交接。
+	if err := a.clearHandoffFiles(prefix); err != nil {
+		return a.fail("%v", err)
+	}
+	if handoffRaw != nil {
+		if err := a.stageHandoff(prefix, handoffRaw, t.TeamRev); err != nil {
+			return a.fail(L("交接快照写入失败：%v"), err)
+		}
+	}
 	if err := a.st.saveRules(prefix, files); err != nil {
+		_ = a.clearHandoffFiles(prefix)
 		if projectText != nil {
 			os.Remove(t.Context.File)
 		}
@@ -525,6 +594,7 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 		if projectText != nil {
 			os.Remove(t.Context.File)
 		}
+		_ = a.clearHandoffFiles(prefix)
 		return err
 	}
 	if err := a.captureAnchorIdentity(t); err != nil {
@@ -586,12 +656,13 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	} else {
 		a.outf("%s", L("- cc/ccenv/pi 需等 Herdr 识别（herdr agent list）后运行 nakama init\n"))
 	}
-	return a.autoInit(cfg, t)
+	return a.autoInit(cfg, t, handoffSet)
 }
 
-// auto_init 打开时接着初始化。init 自己取 team 锁，而本插件的锁不可重入，所以先放掉建组 / 变更持有的锁。
-func (a *app) autoInit(cfg *config, t *Team) error {
-	if !cfg.autoInit() {
+// auto_init 打开时接着初始化；带 --handoff 时强制初始化（交接只能在 READY 后投递）。
+// init 自己取 team 锁，而本插件的锁不可重入，所以先放掉建组 / 变更持有的锁。
+func (a *app) autoInit(cfg *config, t *Team, force bool) error {
+	if !force && !cfg.autoInit() {
 		return nil
 	}
 	a.unlockAll()
@@ -764,7 +835,7 @@ func (a *app) cmdInit(args []string) error {
 		dst := map[string]*string{"--team": &cliTeam, "--pane": &cliPane, "--cwd": &cliCwd}[arg]
 		switch {
 		case arg == "-h" || arg == "--help":
-			a.outf("%s", L("用法：nakama init --team <id>\n"))
+			a.outf("%s", L("用法：nakama init --team <id> [--pane P] [--cwd C]\n"))
 			return nil
 		case dst == nil:
 			return a.fail(L("未知参数：%s"), arg)
@@ -875,17 +946,34 @@ func (a *app) cmdInit(args []string) error {
 
 	// TEAM_UPDATE 通知待投不影响 phase：成员均稳定即 initialized，待投项由标记保留、下次 init 再投。
 	ready := membersOK && t.membersStable()
+	waiting, _ := a.handoffExists(id)
 	if ready {
 		t.Phase = "initialized"
 		if err := a.save(t); err != nil {
 			return err
 		}
-		a.outf("%s", L("\nREADY: 编组初始化完成。点击 Owner pane 开始任务。\n"))
+		if waiting {
+			// 交接仍待投：不邀请手工开始，投递结果见下方。
+			a.outf("%s", L("\nREADY: 编组初始化完成；首个任务交接待投，结果见下方。\n"))
+		} else {
+			a.outf("%s", L("\nREADY: 编组初始化完成。点击 Owner pane 开始任务。\n"))
+		}
 		if !updatesOK && !a.interrupted() {
 			a.teamUpdateHint(t)
 		}
+		// 交接只在 READY 且无待确认副作用时投递；未投递则标记保留，由下次 init 重试。
+		if overall && t.Pending == nil && !a.interrupted() {
+			if !a.deliverHandoff(t) {
+				overall = false
+			}
+		} else if waiting {
+			a.errf(L("交接保留待投，修复上述问题后重跑 nakama init --team %s。"), id)
+		}
 	} else {
 		a.outf("%s", L("\nPARTIAL: 仍有角色未确认初始化或身份不一致；见上方提示或 nakama status。\n"))
+		if waiting {
+			a.errf(L("交接保留待投，修复上述问题后重跑 nakama init --team %s。"), id)
+		}
 	}
 	if !overall {
 		return errExit
@@ -1274,6 +1362,9 @@ func (a *app) statusTeam(t *Team) {
 	a.outf(L("== 编组 %s（phase=%s）==\n"), t.TeamID, phase)
 	a.outf("anchor=%s cwd=%s binding=%s\n", t.Anchor.PaneID, t.Anchor.CWD, a.rebindAnchorBinding(t))
 	a.outf("protocol_sha256=%s\n", t.ProtocolVersion)
+	if line := a.handoffStatus(t); line != "" {
+		a.outf("%s\n", line)
+	}
 	// status 只读：生命周期 status 取自记录 pane 的观测；binding 说明记录身份是否仍有效（bound/candidate/unverified）。
 	candidate := a.rebindAnchorBinding(t) == "candidate"
 	for _, rn := range t.members() {

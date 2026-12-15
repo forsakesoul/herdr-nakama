@@ -221,7 +221,7 @@ func (a *app) changeRole(t *Team, cfg *config, kind, cliEngine, oldKey string) e
 	if err := a.resumeChange(t); err != nil {
 		return err
 	}
-	return a.autoInit(cfg, t)
+	return a.autoInit(cfg, t, false)
 }
 
 // 上一次 add / swap 中断：先补齐它，本次参数不执行，补齐后由用户重跑。
@@ -317,7 +317,7 @@ func (a *app) cmdDrop(args []string) error {
 
 // resolve：用户人工核对后，告知一次结果不明的投递是否已送达。只处理“重发一次也安全、或可由 init 重做”的步骤；
 // split / run 的不明结果涉及 pane 与进程归属，不在这里猜，用 down 解散重建。
-var resolvable = map[string]bool{"prompt": true, "team_update": true, "rename": true}
+var resolvable = map[string]bool{"prompt": true, "team_update": true, "rename": true, "handoff": true}
 
 func (a *app) cmdResolve(args []string) error {
 	v, help, err := a.parseArgs(args, L("用法：nakama resolve --team <id> --delivered | --not-delivered\n"), []string{"--team"}, []string{"--delivered", "--not-delivered"})
@@ -376,6 +376,12 @@ func (a *app) cmdResolve(args []string) error {
 	}
 	if yes && p.Step == "team_update" {
 		r.TeamUpdate = false
+	}
+	// 人工确认已送达：先删标记再清 pending（与投递顺序一致）；确认未送达则保留标记，下次 init 重投。
+	if yes && p.Step == "handoff" {
+		if err := markHandoffDelivered(a.st, id); err != nil {
+			return a.fail("%v", err)
+		}
 	}
 	how := "--not-delivered"
 	if yes {
