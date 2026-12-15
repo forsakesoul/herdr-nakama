@@ -86,6 +86,7 @@ description = "nakama: init (initialize the team of the current anchor)"
 1. **Create a team.** In a pane inside your project directory, press `prefix+u` and choose the engines for the Owner, Workers and Advisors, plus how many Workers and Advisors you want (Enter takes the default; the Advisor can be `none`). After you confirm, the plugin splits one pane per member in the current tab and starts the agents.
 2. **Initialize.** Once the agents are up (clear any approval dialog first), press `prefix+i`. Each member receives its role description and the collaboration rules.
 3. **Start working.** Describe the task in the Owner's pane. The Owner splits it up and hands it to the Workers, the Workers report back when done, and the Advisors review on request.
+4. **Split work from an agent session you are already in.** If you are working in an agent pane and want to divide the task, have that agent run `nakama up --roles ow --handoff ./task.md` (use `oaw` with an Advisor engine). It creates the team with the given roles, initializes it and sends the task to the Owner as its first task. See [`up --roles` and `up --handoff`](docs/reference.md#usage).
 
 To see team status: `herdr plugin action invoke status --plugin forsakesoul.nakama`.
 
@@ -150,7 +151,7 @@ Copy [config.example.json](config.example.json) to `config.local.json` in that d
 - An engine is written as `<launcher>/<model>[:effort]`, or as a shorthand you define in `engine_map`.
 - `projects` gives a repository its team-name prefix and a project context file that every member receives at initialization. To let an Owner or Advisor compact natively at the threshold on its own, authorize that in this context file or in the request; otherwise it only reports the threshold and the manual /compact entry.
 - On first use, Nakama shows the `nakama project init` command to generate context and link repositories. Use `nakama project unlink` to remove a link. [Project context and related repositories](docs/reference.md#project-context-and-related-repositories)
-- `default_profile.auto_init: true` initializes the team right after it is created or a member is added or replaced. It is off by default so that you can check each pane's model and permissions first.
+- `default_profile.auto_init: true` initializes the team right after it is created or a member is added or replaced. It is off by default so that you can check each pane's model and permissions first. An `up` with `--handoff` always initializes that time, whatever this setting says.
 - The language of the interface and prompts is set by `NAKAMA_LANG=en|zh` and otherwise follows the system locale; set it in the environment that starts Herdr.
 - Launcher details (the `pi` provider, `ccenv`, the Claude model preset) are in the [reference](docs/reference.md).
 
@@ -161,16 +162,16 @@ https://github.com/user-attachments/assets/17e57c2f-5797-4bd9-993b-0c3ef1a781c2
 ## Commands
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
-nakama init --team <id>
-nakama status [--team <id>]
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]
+nakama init --team <id> [--pane P] [--cwd C]
+nakama status [--team <id>] [--repo]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <member-key|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <member-key>]...
 nakama add --team <id> [--role worker|advisor] [--engine E]
 nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [...]
-nakama rules --team <id> [--from <member key>] [--section <key>]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections
+nakama rules --team <id> [--from <member key>] [--section <key>[,<key>] | --initial]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]

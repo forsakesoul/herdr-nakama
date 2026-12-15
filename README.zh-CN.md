@@ -86,6 +86,7 @@ description = "nakama: init（初始化当前 anchor 的编组）"
 1. **建组**：在项目目录的一个 pane 里按 `prefix+u`，依次选择 Owner、Worker、Advisor 的引擎，以及 Worker / Advisor 的数量（回车取默认，Advisor 可填 `none`）。确认后，插件在当前标签页里为每个成员分出一个 pane 并启动 agent。
 2. **初始化**：等各 pane 里的 agent 启动好（有授权对话框就先处理），按 `prefix+i`。每个成员会收到自己的角色说明和协作规则。
 3. **开始工作**：在 Owner 的 pane 里说出需求。Owner 拆分任务并交给 Worker，Worker 完成后回报，Advisor 按需审查。
+4. **在已有 Agent 会话里分工**：如果你已在某个 Agent pane 里工作，想拆分任务，可以让该 Agent 运行 `nakama up --roles ow --handoff ./task.md`（需要 Advisor 时用 `oaw`，并配置 Advisor 引擎）。它按组合建组、完成初始化，并把整理好的任务作为首个任务交给 Owner。规则见 [`up --roles` 与 `up --handoff`](docs/reference.zh-CN.md#用法)。
 
 查看编组状态：`herdr plugin action invoke status --plugin forsakesoul.nakama`。
 
@@ -150,7 +151,7 @@ Orca 接入演示 · 55 秒，普通话旁白，中文字幕
 - 引擎写法是 `<launcher>/<model>[:effort]`，也可以在 `engine_map` 里定义简写。
 - `projects` 为指定仓库设置编组名前缀和项目背景文件，初始化时一并带给各成员。 若希望 Owner/Advisor 到阈值时自行原生压缩，请在项目上下文文件或需求中明确授权；否则它们只报告阈值与手动 /compact 入口。
 - 首次建组时，Nakama 会提示用 `nakama project init` 生成上下文、登记关联仓库。要解除一对仓库的关联，用 `nakama project unlink`。 [项目上下文与跨仓关联](docs/reference.zh-CN.md#项目上下文与跨仓关联)
-- `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。
+- `default_profile.auto_init: true` 会在建组、加人或换人后接着初始化。默认关闭，方便你先核对各 pane 的模型和权限。带 `--handoff` 的 `up` 本次总会初始化，不受此设置影响。
 - 界面和提示词语言由 `NAKAMA_LANG=en|zh` 决定，未设置时跟随系统语言；需设置在启动 Herdr 的环境里。
 - 各启动器的细节（`pi` 的 provider、`ccenv`、Claude 模型预设）见[参考文档](docs/reference.zh-CN.md)。
 
@@ -161,16 +162,16 @@ https://github.com/user-attachments/assets/17e57c2f-5797-4bd9-993b-0c3ef1a781c2
 ## 命令
 
 ```sh
-nakama up [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--pane P] [--cwd C]
-nakama init --team <id>
-nakama status [--team <id>]
+nakama up [--related] [--owner E] [--worker E] [--workers N] [--advisor E|none] [--advisors N] [--roles ow|oaw|…] [--handoff FILE|-] [--pane P] [--cwd C]
+nakama init --team <id> [--pane P] [--cwd C]
+nakama status [--team <id>] [--repo]
 nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <成员键|anchor>=<session>]... [--confirm-anchor <terminal>] [--retire <成员键>]...
 nakama add --team <id> [--role worker|advisor] [--engine E]
 nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]
-nakama rules --team <id> [--from <成员键>] [--section <章节>]   # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列按需章节
+nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>] | --initial]   # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列按需章节
 nakama down --team <id> [--yes]
 nakama resolve --team <id> --delivered | --not-delivered
 nakama version [--check]
