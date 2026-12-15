@@ -87,7 +87,8 @@
 ### 通信
 
 - Agent 间的业务消息一律用上方映射给出的发送命令投递，不直接 herdr agent prompt：它分配请求号 req、把正文写入任务目录、核对收件人身份与空闲状态后投递，并记入台账。
-- 每条消息带 --task <task_id>、--to <成员键>、--title <短标题> 和 --file <正文文件>；请求另带 --reply sync|async（reply_to 默认为发件人），回复用 --responds-to <原请求号> 关联并带 --status；交接版本（handoff）及 resumes、replaces、cancels 等关联字段用 --set key=value。收件人须属于用户已授权的当前编组。
+- 每条消息带 --task <task_id>、--to <成员键>、--title <短标题> 和 --file <正文文件>；请求另带 --reply sync|async（reply_to 默认为发件人），回复用 --responds-to <原请求号> 关联并带 --status；交接版本（handoff）及 resumes、replaces、cancels 等关联字段用 --set key=value。组内消息的收件人须属于用户已授权的当前编组；跨编组见下条。
+- Owner 可用 --to-team <编组> 与同仓其他编组的 Owner 做信息同步（请求带 --reply async；回复带 --responds-to 与 --status DONE|BLOCKED），收发双方台账留痕。跨编组消息只用于信息同步，不授予任何写入、审批或部署权限；Worker 与 Advisor 不得跨编组通信。
 - 执行、修复、上下文恢复、设计核验、最终审查及需要调研的澄清使用 reply=async；sync 仅用于可立即回答的身份、状态或取消登记确认。
 - 未标模式时默认异步；Worker 执行及 Advisor 设计/最终审查未写收件人时回 Owner，其余按明确的发起 Agent，无法确定则 BLOCKED。
 - 用户普通问答、初始化、TEAM_UPDATE 和原生压缩命令不属于业务消息，不要求编号；通信授权随 Owner 交接包传递，不扩大 commit、push 或编组外实发授权。

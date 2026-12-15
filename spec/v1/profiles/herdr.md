@@ -63,6 +63,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 `emptyComposer(kind, screen)` 读取带 ANSI 的可见屏幕。fixture 为 `conformance/v1/herdr/composer.json`，键为引擎，值为“样本标签 → 屏幕”；标签是 `empty` 或以 `empty_` 开头时，预期结果为 true。
 
 `compact.py` 尚未支持 qoder；它在 awesome-skills 中的副本是本 fixture 去掉 qodercli 后的内容，P1b 统一。codex 0.174 在提示行上下各画一整行 `─` 边框，`_v0174*` 样本覆盖该布局。
+agy 1.5.30 把提示符 `> ` 合进同一个着色段，旧版的分段写法仍然接受；两种写法后面都必须紧接暗色占位段才算空，接普通文字仍判为非空。`_v1530` 样本覆盖该布局。
 
 ## Skill 加载路径（GATE-7 的候选集）
 
@@ -82,3 +83,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 | Qoder | — | — | — | 不支持原生压缩，第 2 步 disabled |
 
 保证范围之外（用户决定，见 GATE-7「保证范围」）：会话中手动 `/add-dir`，`--add-dir`、`--plugin-dir` 等启动参数引入的来源，以及只有完整 YAML/TOML 解析才能识破的刻意编码。Nakama 启动成员时不传这类参数（`engine.go` `paneCommand` / `startArgs`）。Pi 的 `--skill`、settings 资源与包在 Pi 获得自动压缩资格（idle 可靠）之前不展开。
+
+## 跨编组收件箱布局 `[impl]`
+
+跨编组消息（见 `04-messaging.md`）在收件编组的任务目录下使用 `.inbox/`：`ledger.jsonl`（入站行，以 `From=<编组>:<成员键>` 与 `Req` 为键）与副本文件 `<发件编组>__<task>__<inst>.md`。这些字节不属于已冻结的持久化格式，但目录名与文件名按此布局固定。`clean --task` 只删除台账列出的任务目录，不触及 `.inbox`；`down` 对任务目录只做非递归删除，`.inbox` 存在时目录保留并提示用户自行处理。

@@ -39,6 +39,8 @@ type message struct {
 	// 首次发送时冻结的收发双方身份：自动补投跨进程只认它，不认之后 rebind 的新身份。旧台账没有该字段。
 	Target *Ident `json:"target,omitempty"`
 	Sender *Ident `json:"sender,omitempty"`
+	// 本次投递是否已在收件箱写入在途行（不持久化）：只有它存在时，发件终态落账后才需要补写收件箱终态行。
+	inflight bool
 }
 
 const ledgerName = "ledger.jsonl"
@@ -47,7 +49,7 @@ var (
 	msgIDRe    = regexp.MustCompile(`^[OWA][1-9][0-9]*-[0-9]{3,}$`)
 	fieldKeyRe = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)
 	// 由专用参数或命令本身决定的字段，不允许经 --set 覆盖。
-	reservedFields = map[string]bool{"task": true, "req": true, "from": true, "to": true, "file": true, "status": true, "responds_to": true, "reply": true, "relayed_by": true}
+	reservedFields = map[string]bool{"task": true, "req": true, "from": true, "to": true, "file": true, "status": true, "responds_to": true, "reply": true, "relayed_by": true, "from_team": true, "to_team": true}
 	fieldOrder     = []string{"status", "responds_to", "reply", "reply_to"}
 )
 
@@ -297,8 +299,15 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	m.WaitMs = nil
 	start := time.Now()
 	mark := func() { ms := time.Since(start).Milliseconds(); m.WaitMs = &ms }
-	r := t.role(m.To)
-	if !r.deliverable() {
+	// 收件人可能在另一个同仓编组：tt 为收件编组，key 为其中的本地成员键；发件台账与收件箱路径仍归 t、各自编组。
+	tt, key, reason := a.recipient(t, m.To)
+	if tt == nil {
+		mark()
+		return "NOT_SENT", reason
+	}
+	cross := isCross(m.To)
+	r := tt.role(key)
+	if r == nil || !r.deliverable() {
 		mark()
 		return "NOT_SENT", fmt.Sprintf(L("收件人 %s 未完成初始化或身份待核对"), m.To)
 	}
@@ -310,11 +319,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		}
 	}
 	check := func() (string, string) {
-		obj, msg := a.verifyIdentity(t, m.To, &base, false)
+		obj, msg := a.verifyIdentity(tt, key, &base, false)
 		if filled, ok := fillSession(base, identOf(obj)); ok {
 			base, msg = filled, ""
 		} else if msg != "" {
-			msg = a.messageIdentityError(t, m.To, L("收件人"), base, obj, msg)
+			msg = a.messageIdentityError(tt, key, L("收件人"), base, obj, msg)
 		}
 		// 冻结目标的 session 为空（codex/agy 首条 prompt 前）时，把首次观察到的值记入台账；之后的补投据此比对。
 		if m.Target != nil && m.Target.Session == "" && base.Session != "" {
@@ -353,21 +362,27 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		mark()
 		return "NOT_SENT", "interrupted"
 	}
-	// 等待期间成员可能被移除或替换（send 不取锁）：投递前重读在册状态。只缩小窗口，重读与投递之间仍可能变更。
-	if cur, err := a.st.load(t.TeamID); err != nil || cur.role(m.To) == nil || cur.role(m.To).Name != r.Name || cur.role(m.To).Pane != r.Pane {
-		mark()
-		return "NOT_SENT", fmt.Sprintf(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
+	// 等待期间成员可能被移除或替换（send 不取锁）：投递前重读在册状态。跨编组的重核在输入门内完成（见 gated）。
+	if !cross {
+		cur, err := a.st.load(tt.TeamID)
+		if err != nil || cur.role(key) == nil || cur.role(key).Name != r.Name || cur.role(key).Pane != r.Pane {
+			mark()
+			return "NOT_SENT", fmt.Sprintf(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), tt.TeamID, m.To)
+		}
 	}
 	if a.contextFull(r, m) {
 		mark()
 		return "NOT_SENT", "context_full"
 	}
 	// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
-	hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), t.TeamID)
-	if kindOf(m.To) == "worker" && m.Fields["status"] == "" && m.Fields["execution_request"] != "" && m.Fields["resumes"] != "" {
-		if files, err := a.rulesFor(t); err == nil && slices.Contains(protocolSections(files["protocol"]), "worker-recovery") {
+	hint := fmt.Sprintf(L("规则原文不在上下文时先运行：%s rules --team %s"), a.cliPrefix(), tt.TeamID)
+	if kindOf(key) == "worker" && m.Fields["status"] == "" && m.Fields["execution_request"] != "" && m.Fields["resumes"] != "" {
+		if files, err := a.rulesFor(tt); err == nil && slices.Contains(protocolSections(files["protocol"]), "worker-recovery") {
 			hint += " --section worker-recovery"
 		}
+	}
+	if cross && m.Fields["status"] == "" {
+		hint += "\n" + crossReplyHint(a.cliPrefix(), tt, t, m.Req)
 	}
 	// 先于 UNKNOWN 行落盘：中途被杀时该行也带耗时，最终行沿用同一值。
 	mark()
@@ -375,6 +390,15 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	// 锁键随身份而定：门内 check() 若首次补全 session，持有的旧门就不是压缩控制器会用的那把锁。
 	held, rekey := base, false
 	gated := func() { // 在 withInputGate(held, …) 内执行
+		// 跨编组：门内重新加载收件编组并核验准入、在册身份与冻结目标；此后的收件箱写入与 Submit 都用这一次的结果。
+		ct, cr := tt, r
+		if cross {
+			var reason string
+			if ct, cr, reason = a.crossRecipient(t, tt, key, r, m); reason != "" {
+				note = reason
+				return
+			}
+		}
 		// 门内再核一次：等待与取锁之间，身份、状态都可能变化（含 long-task 刚开始压缩后的 idle）。
 		if st, msg := check(); msg != "" {
 			note = msg
@@ -385,6 +409,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 				return
 			}
 			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, st)
+			return
+		}
+		// 跨编组：门内在册身份与冻结目标都须与本次观测核过（或补全）的身份兼容，否则不提交。
+		if cross && (!sameTarget(*cr.Identity, base) || !sameTarget(*m.Target, base)) {
+			note = "identity_changed"
 			return
 		}
 		bk, berr := a.lockKey(base)
@@ -405,11 +434,19 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = "ledger"
 			return
 		}
+		// 跨编组：收件箱在途行与副本先于 Submit 落盘；写失败则不 Submit，发件台账记 NOT_SENT。
+		if cross {
+			if err := a.inboxWrite(t, ct, *m, true); err != nil {
+				note = "inbox"
+				return
+			}
+			m.inflight = true
+		}
 		opts := runtime.SubmitOpts{}
 		if sync {
 			opts.Wait = 120 * time.Second
 		}
-		res := a.rt.Submit(a.addr(r), m.header()+"\nfile="+m.File+"\n"+hint, opts)
+		res := a.rt.Submit(a.addr(cr), m.header()+"\nfile="+m.File+"\n"+hint, opts)
 		switch {
 		case res.Kind == runtime.SubmitSent:
 			delivery = "SENT"
@@ -426,17 +463,17 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			delivery, note = "UNKNOWN", code
 		}
 	}
-	reason := a.withInputGate(held, gated)
-	if reason == "" && rekey {
+	gateReason := a.withInputGate(held, gated)
+	if gateReason == "" && rekey {
 		// 退出旧门，以补全后的固定身份进新门，窗口、身份、状态与输入框全部重查。补全只发生一次，第二次不会再换键。
 		held, rekey, note = base, false, ""
-		reason = a.withInputGate(held, gated)
-		if reason == "" && rekey {
+		gateReason = a.withInputGate(held, gated)
+		if gateReason == "" && rekey {
 			note = "identity_rekey"
 		}
 	}
-	if reason != "" {
-		return "NOT_SENT", reason
+	if gateReason != "" {
+		return "NOT_SENT", gateReason
 	}
 	return delivery, note
 }
@@ -504,9 +541,18 @@ func (a *app) syncReadback(name string) {
 	a.stdout.Write(b)
 }
 
+// settleSend 落账顺序：先写发件终态（权威），再补写收件箱终态；发件写失败则不写镜像。finishSend 与 autoResend 共用。
+func (a *app) settleSend(t *Team, sub string, m *message) error {
+	if err := a.appendLedger(sub, *m); err != nil {
+		return err
+	}
+	a.inboxFinal(t, *m)
+	return nil
+}
+
 func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
 	m.Delivery, m.Note = a.deliver(t, sub, m, sync)
-	if err := a.appendLedger(sub, *m); err != nil {
+	if err := a.settleSend(t, sub, m); err != nil {
 		return err
 	}
 	return a.reportSend(t, m, sync)
@@ -533,8 +579,8 @@ func (a *app) reportSend(t *Team, m *message, sync bool) error {
 
 func (a *app) cmdSend(args []string) error {
 	v, help, err := a.parseArgs(args,
-		L("用法：nakama send --team <id> --task <task_id> --to <成员键> --title <动作：对象> --file <正文文件>\n            [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]\n       nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]\n       nakama send --team <id> --resend <req> --wait-idle <时长> [--from <成员键>]\n"),
-		[]string{"--team", "--from", "--to", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend", "--wait-idle"}, []string{"--no-deliver"})
+		L("用法：nakama send --team <id> --task <task_id> --to <成员键> --title <动作：对象> --file <正文文件>\n            [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]\n       nakama send --team <id> --task <task_id> --to-team <编组> --title <动作：对象> --file <正文文件> [--reply async]\n       nakama send --team <id> --task <task_id> --to-team <编组> --responds-to <req> --status DONE|BLOCKED --title <动作：对象> --file <正文文件>\n       nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]\n       nakama send --team <id> --resend <req> --wait-idle <时长> [--from <成员键>]\n"),
+		[]string{"--team", "--from", "--to", "--to-team", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend", "--wait-idle"}, []string{"--no-deliver"})
 	if help || err != nil {
 		return err
 	}
@@ -545,6 +591,9 @@ func (a *app) cmdSend(args []string) error {
 	t, err := a.st.load(id)
 	if err != nil {
 		return a.fail("%v", err)
+	}
+	if toTeam := first(v["--to-team"]); toTeam != "" {
+		return a.sendCross(t, v, toTeam)
 	}
 	from, drift, err := a.senderOrDrift(t, first(v["--from"]))
 	if err != nil {
@@ -560,7 +609,7 @@ func (a *app) cmdSend(args []string) error {
 		if err != nil || d <= 0 || d > maxWaitIdle || first(v["--resend"]) == "" || first(v["--to"]) != "" {
 			return a.fail(L("--wait-idle 只能与 --resend 同用（不能改收件人），时长为 1s–60m，如 30m：%s"), w)
 		}
-		return a.autoResend(t, from, first(v["--resend"]), d)
+		return a.autoResend(t, from, first(v["--resend"]), d, first(v["--from"]) != "")
 	}
 	if req := first(v["--resend"]); req != "" {
 		for k := range v {
@@ -568,7 +617,7 @@ func (a *app) cmdSend(args []string) error {
 				return a.fail(L("--resend 只能与 --team / --from / --to 同用。"))
 			}
 		}
-		return a.resend(t, from, req, first(v["--to"]))
+		return a.resend(t, from, req, first(v["--to"]), first(v["--from"]) != "")
 	}
 
 	task, title, file := first(v["--task"]), first(v["--title"]), first(v["--file"])
@@ -713,7 +762,7 @@ func senderDriftPending(t *Team, sub, req string) bool {
 }
 
 // resend：沿用原请求号重投（重试、RESULT_REPLAY 补报）；发件人不是原作者时即为转交，原 from 不变。
-func (a *app) resend(t *Team, from, req, cliTo string) error {
+func (a *app) resend(t *Team, from, req, cliTo string, explicitFrom bool) error {
 	task, inst, _ := strings.Cut(req, "/")
 	if !msgIDRe.MatchString(inst) {
 		return a.fail(L("--resend 须为完整请求号（如 op_x/W1-003）：%s"), req)
@@ -735,7 +784,19 @@ func (a *app) resend(t *Team, from, req, cliTo string) error {
 	if senderDriftPending(t, sub, req) {
 		return a.fail("%s", a.driftText(t, L("发件人"), m.From))
 	}
-	if cliTo != "" {
+	if isCross(m.To) {
+		if cliTo != "" {
+			return a.fail(L("跨编组消息不能改投（--to）。"))
+		}
+		if err := a.crossResendGuard(t, m, explicitFrom); err != nil {
+			return err
+		}
+		if tt, key, reason := a.recipient(t, m.To); tt == nil {
+			return a.fail("%s", reason)
+		} else if tt.role(key) == nil {
+			return a.fail(L("收件人 %s 未在册（已停用的实例不再收发消息）。"), m.To)
+		}
+	} else if cliTo != "" {
 		if m.To, err = a.memberRef(t, cliTo); err != nil {
 			return err
 		}
@@ -812,16 +873,25 @@ func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool 
 		(report.Delivery == "SENT" || (report.Delivery == "SYNC" && request.Fields["reply"] == "sync"))
 }
 
-// status 的任务视图：按台账推导未答复请求与未送达消息。只读，是给人和压缩后的角色看的线索；
-// 请求是否结清仍由各角色按协议裁决。
-func (a *app) statusTasks(t *Team) {
+// taskReport 是一个任务的只读视图：statusTasks 打印，同仓编组汇总只读其计数。
+type taskReport struct {
+	name     string
+	messages int
+	open     int
+	lines    []string
+	hints    map[int]string
+}
+
+// taskReports 按台账推导未答复请求与未送达消息。只读，是给人和压缩后的角色看的线索；
+// 请求是否结清仍由各角色按协议裁决。hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
+func (a *app) taskReports(t *Team) []taskReport {
 	binding := map[string]string{} // 收件人 -> 绑定标签，一次 status 只对每个收件人查一次
+	var out []taskReport
 	for _, k := range a.listTasks(t) {
 		last, order, delivered := indexLedger(readLedger(filepath.Join(t.TaskDir, k.name)))
 		if len(order) == 0 {
 			continue
 		}
-		// hints 挂在状态行之后，不计入 open：open 只统计等待、阻塞、停点与未送达的请求。
 		var lines []string
 		hints := map[int]string{}
 		for _, req := range order {
@@ -836,7 +906,13 @@ func (a *app) statusTasks(t *Team) {
 			}
 			state, event, cancel := "WAITING", "", ""
 			var resume ledgerMessage
-			for _, row := range delivered {
+			rows := delivered
+			if isCross(m.To) {
+				// 跨编组回复不在本台账：只认收件箱里已送达的 DONE / BLOCKED。
+				state = crossReplyState(t, req, m.To)
+				rows = nil
+			}
+			for _, row := range rows {
 				other, x := row.Req, row.Fields
 				if x["responds_to"] == req && x["status"] != "" {
 					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
@@ -877,21 +953,30 @@ func (a *app) statusTasks(t *Team) {
 				}
 			}
 		}
-		a.outf("  task %s: messages=%d open=%d\n", k.name, len(order), len(lines))
-		for i, l := range lines {
+		out = append(out, taskReport{name: k.name, messages: len(order), open: len(lines), lines: lines, hints: hints})
+	}
+	return out
+}
+
+func (a *app) statusTasks(t *Team) {
+	for _, r := range a.taskReports(t) {
+		a.outf("  task %s: messages=%d open=%d\n", r.name, r.messages, r.open)
+		for i, l := range r.lines {
 			a.outf("%s\n", l)
-			if h, ok := hints[i]; ok {
+			if h, ok := r.hints[i]; ok {
 				a.outf("      %s\n", h)
 			}
 		}
 	}
+	a.statusInbox(t)
 }
 
 func (a *app) bindingHint(t *Team, to string, cache map[string]string) string {
-	r := t.role(to)
-	if r == nil {
+	tt, key, _ := a.recipient(t, to)
+	if tt == nil || tt.role(key) == nil {
 		return ""
 	}
+	r := tt.role(key)
 	label, ok := cache[to]
 	if !ok {
 		label, _ = a.rebindRoleBinding(r)
@@ -902,7 +987,7 @@ func (a *app) bindingHint(t *Team, to string, cache map[string]string) string {
 		return ""
 	}
 	return fmt.Sprintf(L("收件人 %s 绑定失配（binding=%s）：其回报会被发送端拒绝；运行 %s rebind --team %s --preflight 核对"),
-		to, label, a.cliPrefix(), t.TeamID)
+		to, label, a.cliPrefix(), tt.TeamID)
 }
 
 // 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，
@@ -966,6 +1051,10 @@ func requestLiveWith(dead map[string]bool, m message) bool {
 		return false
 	}
 	for _, k := range []string{"execution_request", "resumes", "responds_to"} {
+		// 跨编组回复的 responds_to 指向对方编组的请求号，不能用本组台账的 dead 集合判定。
+		if k == "responds_to" && isCross(m.To) {
+			continue
+		}
 		if v := m.Fields[k]; v != "" && dead[v] {
 			return false
 		}
@@ -989,7 +1078,7 @@ const (
 
 // autoResend：后台等收件人空闲后补投一条确认未送达的消息。只处理 NOT_SENT；已送达即退出，结果不明停下。
 // 等待在锁外：working 用 agent wait，idle 但处于压缩窗口时轮询压缩锁；deadline 只约束提交之前。
-func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
+func (a *app) autoResend(t *Team, from, req string, d time.Duration, explicitFrom bool) error {
 	task, inst, _ := strings.Cut(req, "/")
 	if !msgIDRe.MatchString(inst) {
 		return a.fail(L("--resend 须为完整请求号（如 op_x/W1-003）：%s"), req)
@@ -999,6 +1088,11 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		return err
 	}
 	ws := &waitState{deadline: time.Now().Add(d)}
+	if m := lastRow(sub, req); m != nil && isCross(m.To) {
+		if err := a.crossResendGuard(t, m, explicitFrom); err != nil {
+			return err
+		}
+	}
 	for {
 		m := lastRow(sub, req)
 		switch {
@@ -1015,10 +1109,17 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		case !requestLive(readLedger(sub), *m):
 			return a.fail(L("请求 %s 或其关联的执行请求已被取消、替代或失效，不再补投。"), req)
 		}
-		r := t.role(m.To)
-		if r == nil || r.Identity == nil {
-			return a.fail(L("编组 %s 没有在册成员 %s（已停用的实例不再收发消息）。"), t.TeamID, m.To)
+		if isCross(m.To) && from != m.From {
+			return a.fail(L("跨编组消息只能由原发件人 %s 补投。"), m.From)
 		}
+		tt, key, reason := a.recipient(t, m.To)
+		if tt == nil {
+			return a.fail("%s", reason)
+		}
+		if tt.role(key) == nil || tt.role(key).Identity == nil {
+			return a.fail(L("收件人 %s 未在册（已停用的实例不再收发消息）。"), m.To)
+		}
+		r := tt.role(key)
 		if g, ok := parseEngine(r.Engine); !ok || !g.caps().idle {
 			return a.fail(L("%s 的引擎（%s）空闲状态不可靠，不能后台自动补投：等它空闲后人工 --resend。"), m.To, r.Engine)
 		}
@@ -1040,9 +1141,17 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 		}
 		// 锁内重读：首次发送或另一个补投可能刚结束。
 		m = lastRow(sub, req)
-		if m.Delivery != "NOT_SENT" || !requestLive(readLedger(sub), *m) || !rosterMatches(*m.Target, *r.Identity) {
+		if m.Delivery != "NOT_SENT" || !requestLive(readLedger(sub), *m) {
 			release()
 			continue
+		}
+		// 等待期间收件人可能被移除、down 或重绑：锁内按最新编组状态核对准入、可投递与身份兼容，变化即停止，不以新身份投递。
+		if cur, curKey, why := a.recipient(t, m.To); why != "" {
+			release()
+			return a.fail(L("未投递（%s）：收件人在等待期间已变化，消息保留为 NOT_SENT。"), why)
+		} else if cr := cur.role(curKey); cr == nil || !cr.deliverable() || !rosterMatches(*m.Target, *cr.Identity) {
+			release()
+			return a.fail(L("未投递（%s）：收件人在等待期间已变化，消息保留为 NOT_SENT。"), "identity_changed")
 		}
 		m.Via = ""
 		if from != m.From {
@@ -1053,7 +1162,7 @@ func (a *app) autoResend(t *Team, from, req string, d time.Duration) error {
 			return err
 		}
 		m.Delivery, m.Note = a.deliver(t, sub, m, false)
-		err := a.appendLedger(sub, *m)
+		err := a.settleSend(t, sub, m)
 		release()
 		if err != nil {
 			return err
@@ -1152,10 +1261,11 @@ func (a *app) resendHint(t *Team, sub, req string, m message) string {
 	if m.Via != "" {
 		resender = m.Via
 	}
-	if resender == m.To || t.role(resender) == nil || t.role(m.To) == nil {
+	tt, key, _ := a.recipient(t, m.To)
+	if resender == m.To || t.role(resender) == nil || tt == nil || tt.role(key) == nil {
 		return fmt.Sprintf(L("无法直接补投（%s → %s），由 Owner 按协议处理。"), resender, m.To)
 	}
-	if r := t.role(m.To); !r.deliverable() {
+	if r := tt.role(key); !r.deliverable() {
 		// 未初始化可由 init 解决；已初始化而 stale 或身份缺失，需 Owner 核对，不属于成员自行处理。
 		if !r.Inited {
 			return fmt.Sprintf(L("收件人 %s 未完成初始化：先完成 init，再重跑 status 按提示处理。"), m.To)
@@ -1167,7 +1277,7 @@ func (a *app) resendHint(t *Team, sub, req string, m message) string {
 	}
 	if m.Delivery == "UNKNOWN" {
 		return fmt.Sprintf(L("先确认原 send 已结束并重跑 status；仍为 UNKNOWN 时用 herdr agent read %s 核对 %s 是否已送达，确认未送达再在 %s 的 pane 中运行 %s send --team %s --resend %s"),
-			t.role(m.To).Name, req, resender, a.cliPrefix(), t.TeamID, posixQuote(req))
+			tt.role(key).Name, req, resender, a.cliPrefix(), t.TeamID, posixQuote(req))
 	}
 	// NOT_SENT 也可能在途（send 正等待忙碌收件人），先确认原 send 已结束，避免与之双投。
 	return fmt.Sprintf(L("先确认原 send 已结束并重跑 status；仍为 NOT_SENT 时在 %s 的 pane 中运行 %s send --team %s --resend %s"), resender, a.cliPrefix(), t.TeamID, posixQuote(req))

@@ -21,10 +21,27 @@ type projectEntry struct {
 
 var errNotGit = errors.New("not a Git worktree")
 
+// gitEnv 去掉会改变仓库定位的 GIT_* 变量：否则 cwd 不在本仓时，调用方环境可把它伪装成别的仓库。
+var gitLocatorVars = map[string]bool{
+	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true, "GIT_INDEX_FILE": true,
+	"GIT_CEILING_DIRECTORIES": true, "GIT_DISCOVERY_ACROSS_FILESYSTEM": true, "GIT_NAMESPACE": true,
+	"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+}
+
+func gitEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); !gitLocatorVars[k] {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // 同仓 worktree 共用 Git 公共目录；独立克隆分别登记。
 func gitProject(dir string) (key, root string, err error) {
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(gitEnv(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
