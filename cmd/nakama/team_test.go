@@ -989,21 +989,22 @@ func TestSharedAuthorizationDeadline(t *testing.T) { // R2：同一角色的授�
 	e := newEnv(t)
 	e.rawConfig(`{"default_profile":{"owner":"cc","worker":"codex/gpt-6.2-sol:high","advisor":"none"},"projects":{}}`)
 	t.Setenv("NAKAMA_START_WAIT_SECONDS", "1")
-	t.Setenv("NAKAMA_FAKE_STATUS_SEQ", "blocked,blocked,blocked,blocked,unknown,blocked,blocked,blocked,blocked,idle")
+	t.Setenv("NAKAMA_FAKE_STATUS_SEQ", "blocked,unknown,blocked,blocked,idle")
 	t.Setenv("NAKAMA_FAKE_LATE_SESSION", "sess-after-authorization")
 	var out syncBuf
-	a := &app{stdout: &out, stderr: &out, root: e.repoRoot, st: newStore(), poll: 200 * time.Millisecond}
+	a := &app{stdout: &out, stderr: &out, root: e.repoRoot, st: newStore()}
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
-	start := time.Now()
-	err := a.cmdUp(nil, nil)
-	elapsed := time.Since(start)
-	if elapsed > 1400*time.Millisecond {
-		t.Fatalf("NAKAMA_START_WAIT_SECONDS=1 却重置授权预算，耗时 %s", elapsed)
+	// 每次 agent get 推进 300ms。共享预算在第 4 次观测耗尽；若在 unknown
+	// 或再次 blocked 时重置，第 5 次就会读到 idle，错误地放行。
+	a.authNow = func() time.Time {
+		return time.Unix(0, 0).Add(time.Duration(e.statusReads()) * 300 * time.Millisecond)
 	}
-	if err == nil {
+	if err := a.cmdUp(nil, nil); err == nil {
 		t.Fatalf("授权预算耗尽后应失败，输出：\n%s", out.String())
 	}
+	has(t, out.String(), "等待授权超时", "授权预算耗尽")
+	eq(t, e.statusReads(), 4, "blocked 与 unknown 共用一次授权预算")
 	eq(t, strings.Count(out.String(), "请到该 pane 查看"), 1, "同一角色只提示一次等待")
 }
 

@@ -522,6 +522,23 @@ func (e *tenv) argvs() [][]string {
 	return all
 }
 
+// 只统计真正消费状态序列的查询，忽略启动前对不存在的 agent 的探测。
+func (e *tenv) statusReads() int {
+	e.t.Helper()
+	b, err := os.ReadFile(e.log + ".statusget")
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	n, err := strconv.Atoi(string(b))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
 func (e *tenv) count(a, b string) int {
 	n := 0
 	for _, v := range e.argvs() {
