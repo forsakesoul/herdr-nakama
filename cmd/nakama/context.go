@@ -114,7 +114,7 @@ func (a *app) contextUsage(r *Role, obs runtime.Agent) ctxReading {
 	if got := identOf(obs); obs.PaneID != "" {
 		sameButSession := got.TerminalID == frozen.TerminalID && got.PaneID == frozen.PaneID && got.Kind == frozen.Kind
 		switch filled, fill := fillSession(frozen, got); {
-		case (!a.isOrca() && obs.Name != r.Name) || !sameButSession:
+		case (a.named() && obs.Name != r.Name) || !sameButSession:
 			return ctxReading{used: -1, why: "identity_drift"}
 		case s == "" && fill:
 			s = filled.Session

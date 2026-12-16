@@ -136,10 +136,17 @@ func (a *app) cmdPick(args []string) error {
 	if !stdinIsTTY() {
 		return a.fail(L("pick 需要交互终端（stdin 不是 TTY），拒绝执行。"))
 	}
-	// 锚点只信 open-picker 传入的 env；绝不回落 HERDR_PANE_ID（那是 overlay 自身）。
+	// 锚点只信 open-picker（Rex 为 nakama_pick action）传入的 env；绝不回落 HERDR_PANE_ID（那是 overlay 自身）。
 	pane, cwd := os.Getenv("NAKAMA_ANCHOR_PANE"), os.Getenv("NAKAMA_ANCHOR_CWD")
 	if pane == "" || cwd == "" {
 		return a.pickReject(L("缺少锚点信息（NAKAMA_ANCHOR_PANE / NAKAMA_ANCHOR_CWD）；请经 pick action 打开。"))
+	}
+	// Herdr overlay 里保持 Herdr（核验其上下文会读 overlay 自身）；其他宿主的浮层（Rex）按上下文规则选运行时，锚点随后在所选宿主中核验。
+	if os.Getenv("HERDR_PANE_ID") == "" && os.Getenv("HERDR_PLUGIN_CONTEXT_JSON") == "" {
+		if err := a.selectHost(); err != nil {
+			a.waitEnter()
+			return err
+		}
 	}
 	if err := a.normalizeAnchor(pane, cwd); err != nil {
 		a.waitEnter()

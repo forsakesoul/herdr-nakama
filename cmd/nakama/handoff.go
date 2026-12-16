@@ -301,7 +301,7 @@ func (a *app) deliverHandoff(t *Team) bool {
 	}
 	t.Pending.Delivery = "UNKNOWN"
 	_ = a.save(t)
-	if a.isOrca() {
+	if !a.named() {
 		a.errf(L("交接投递结果未确认（UNKNOWN）：先核对 Owner 是否已收到，再运行 nakama resolve --team %s --delivered|--not-delivered。"), t.TeamID)
 	} else {
 		a.errf(L("交接投递结果未确认（UNKNOWN）：先 herdr agent get/read 核对 Owner，再运行 nakama resolve --team %s --delivered|--not-delivered。"), t.TeamID)

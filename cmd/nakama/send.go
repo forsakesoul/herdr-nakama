@@ -536,7 +536,7 @@ func (a *app) syncReadback(name string) {
 	a.rt.Recent(name, 120, out, a.stderr)
 	b, cut := out.tail()
 	if cut {
-		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：%s %s）\n"), map[bool]string{false: "herdr", true: "orca"}[a.isOrca()], a.rt.RecentCommand(name, 120))
+		a.outf(L("（回读超过 16KB，只显示最后 16KB；完整内容：%s %s）\n"), a.runtimeName(), a.rt.RecentCommand(name, 120))
 	}
 	a.stdout.Write(b)
 }

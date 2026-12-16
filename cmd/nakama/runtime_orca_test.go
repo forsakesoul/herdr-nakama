@@ -267,7 +267,7 @@ func TestSelectRuntime(t *testing.T) {
 		{"显式选择与另一方核验失败无关", "herdr", ok, bad, true, true, "herdr"},
 		{"显式非法取值", "tmux", ok, none, true, true, ""},
 	} {
-		got, err := selectRuntime(c.explicit, c.herdr, c.orca, c.hReach, c.oReach)
+		got, err := selectRuntime(c.explicit, map[string]ctxProbe{"herdr": c.herdr, "orca": c.orca}, map[string]bool{"herdr": c.hReach, "orca": c.oReach})
 		if c.want == "" {
 			if err == nil {
 				t.Errorf("%s：应报错，得到 %q", c.name, got)
@@ -276,7 +276,30 @@ func TestSelectRuntime(t *testing.T) {
 			t.Errorf("%s：得到 %q %v，期望 %s", c.name, got, err, c.want)
 		}
 	}
-	if _, err := selectRuntime("", ok, ok, true, true); err == nil || !strings.Contains(err.Error(), "dual_context") {
+	if _, err := selectRuntime("", map[string]ctxProbe{"herdr": ok, "orca": ok}, nil); err == nil || !strings.Contains(err.Error(), "dual_context") {
 		t.Errorf("双上下文错误应提示 dual_context：%v", err)
+	}
+	// Rex：唯一有效上下文即选中；与其他运行时上下文并存时拒绝；显式 rex 只核验 Rex。
+	for _, c := range []struct {
+		name     string
+		explicit string
+		probes   map[string]ctxProbe
+		want     string
+	}{
+		{"仅 Rex 有效", "", map[string]ctxProbe{"rex": ok}, "rex"},
+		{"Rex 上下文核验失败不改用 Herdr", "", map[string]ctxProbe{"rex": bad}, ""},
+		{"Herdr 跑在 Rex 里", "", map[string]ctxProbe{"herdr": ok, "rex": ok}, ""},
+		{"显式 rex 且双上下文", "rex", map[string]ctxProbe{"herdr": ok, "rex": ok}, "rex"},
+		{"显式 herdr 不受 Rex 核验失败影响", "herdr", map[string]ctxProbe{"herdr": ok, "rex": bad}, "herdr"},
+		{"显式 rex 但未核验", "rex", map[string]ctxProbe{"rex": bad}, ""},
+	} {
+		got, err := selectRuntime(c.explicit, c.probes, map[string]bool{"herdr": true})
+		if c.want == "" {
+			if err == nil {
+				t.Errorf("%s：应报错，得到 %q", c.name, got)
+			}
+		} else if err != nil || got != c.want {
+			t.Errorf("%s：得到 %q %v，期望 %s", c.name, got, err, c.want)
+		}
 	}
 }

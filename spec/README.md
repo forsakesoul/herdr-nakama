@@ -1,6 +1,6 @@
 # Nakama 协议规范
 
-本目录定义 Owner / Worker / Advisor 协作协议，与具体运行时（Herdr、Orca）无关。`cmd/nakama` 是参考实现，也是 Herdr 版产品。
+本目录定义 Owner / Worker / Advisor 协作协议，与具体运行时（Herdr、Orca、Rex）无关。`cmd/nakama` 是参考实现，也是 Herdr 版产品。
 
 - `v1/`：协议 v1 的规范文本，其中 `profiles/` 存放各运行时的档案。
 - `conformance/v1/`：一致性 fixture。规范与 fixture 冲突时以 fixture 为准，同时修正文本。
@@ -41,6 +41,10 @@ MUST、MUST NOT、SHOULD、MAY 按 RFC 2119 理解。
 | `v1/07-rebind.md` | 重启后的重绑 |
 | `v1/08-acceptance.md` | 验收快照、验收索引与证据块、有效性判定（`nakama accept`） |
 | `v1/profiles/herdr.md` | Herdr 档案 |
+| `v1/profiles/orca.md` | Orca 档案 |
+| `v1/profiles/rex.md` | Rex 档案 |
 | `conformance/v1/common/` | 与运行时无关的 fixture：req 语法与上限、消息头、身份补全、台账状态视图与崩溃后补投、重绑判定与分步重放、验收块解析与判定反例 |
 | `conformance/v1/herdr/` | Herdr 档案 fixture：锁键 D0、输入框判定、门内换键场景、sync 等待与回读 |
+| `conformance/v1/orca/` | Orca 档案 fixture：锁键 |
+| `conformance/v1/rex/` | Rex 档案 fixture：VT 读屏规范化与输入框判定、按打开文件解析会话 |
 | `conformance/v1/MANIFEST.sha256` | 全部 fixture 的摘要，供外部副本核对 |

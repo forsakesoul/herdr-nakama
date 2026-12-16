@@ -540,12 +540,12 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 
 // ---- 任务目录 ----
 // <cwd>/.nakama/<team_id>/<task_id>/：编组层由插件创建并记录在状态里，任务层由 Owner 创建。
-// Orca 编组用 <cwd>/.nakama-orca/<team_id>，使同一 cwd 下两种运行时的 team_id 即使相同也不会互相覆盖或误删。
+// 非 Herdr 编组用 <cwd>/.nakama-<runtime>/<team_id>，使同一 cwd 下不同运行时的 team_id 即使相同也不会互相覆盖或误删。
 // 任务目录的父目录里写 .gitignore "*"，整个目录不进 git status / diff。
 
 func taskDirFor(t *Team) string {
-	if t.Runtime == "orca" {
-		return filepath.Join(t.CWD, ".nakama-orca", t.TeamID)
+	if t.Runtime != "" {
+		return filepath.Join(t.CWD, ".nakama-"+t.Runtime, t.TeamID)
 	}
 	return filepath.Join(t.CWD, ".nakama", t.TeamID)
 }
@@ -679,10 +679,9 @@ func (a *app) cmdClean(args []string) error {
 		return a.fail(L("--task 需要同时指定 --team。"))
 	}
 
-	// orca 记录该行所属运行时：同名编组可分居两个 store，之后的锁、读写与存活检查都要回到各自的运行时。
+	// rt 记录该行所属运行时：同名编组可分居多个 store，之后的锁、读写与存活检查都要回到各自的运行时。
 	type row struct {
-		team, task string
-		orca       bool
+		team, task, rt string
 	}
 	var rows []row
 	collect := func(ids []string) {
@@ -693,10 +692,10 @@ func (a *app) cmdClean(args []string) error {
 				continue
 			}
 			for _, k := range a.listTasks(t) {
-				rows = append(rows, row{id, k.name, a.isOrca()})
+				rows = append(rows, row{id, k.name, a.runtimeName()})
 				tag := ""
-				if a.isOrca() {
-					tag = " runtime=orca"
+				if !a.named() {
+					tag = " runtime=" + a.runtimeName()
 				}
 				a.outf("%3d  %s/%s  files=%d size=%s modified=%s%s\n", len(rows), id, k.name, k.files, humanSize(k.size), k.mod.Format("2006-01-02 15:04"), tag)
 			}
@@ -776,12 +775,13 @@ func (a *app) cmdClean(args []string) error {
 		}
 		done[r] = true
 		switch {
-		case r.orca && !a.isOrca():
-			a.useOrca()
-		case !r.orca && a.isOrca():
-			a.st, a.rt = origSt.base(), origRt
+		case r.rt == a.runtimeName():
+		case r.rt == "herdr" && origSt.runtime == "":
+			a.st, a.rt = origSt, origRt
+		default:
+			a.useRuntime(r.rt)
 		}
-		key := row{team: r.team, orca: r.orca}
+		key := row{team: r.team, rt: r.rt}
 		t, seen := locked[key]
 		if !seen {
 			// 锁内重读：与正在 init / 变更的进程互斥；Worker / Advisor 仍在执行时目录是恢复依据，默认不删。
@@ -836,7 +836,7 @@ func (a *app) tasksIdle(t *Team) bool {
 	}
 	for _, x := range t.Retired {
 		addr := x.Name
-		if a.isOrca() {
+		if !a.named() {
 			addr = string(x.Pane)
 		}
 		ws = append(ws, w{x.Name, addr, true})

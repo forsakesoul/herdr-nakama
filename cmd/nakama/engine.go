@@ -118,9 +118,9 @@ func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
 		env = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=" + strconv.Itoa(pct) + " "
 	}
 	switch g.launcher {
-	case "codex":
-		// Orca 没有 agent start：codex 也经 pane run 启动，参数与 startArgs 一致。
-		c := "codex"
+	case "codex", "qoder":
+		// Orca、Rex 没有 agent start：codex/qoder 也经 pane run 启动，参数与 startArgs 一致。
+		c := g.kind()
 		for _, x := range g.startArgs(pct) {
 			c += " " + posixQuote(x)
 		}
@@ -144,6 +144,21 @@ func (g engine) paneCommand(piProvider, ccEnv string, pct int) string {
 		return "set -a; . " + posixQuote(ccEnv) + " || exit 1; set +a; " + env + "cc --model " + posixQuote(g.model)
 	}
 	return "pi --approve --provider " + posixQuote(piProvider) + " --model " + posixQuote(g.model) + " --thinking " + posixQuote(g.effort)
+}
+
+// resumeCommand：在原启动命令上接回冻结的会话。Rex server 重启后 block 里只剩 shell，由 rebind 重新拉起；
+// 各引擎默认在原会话上继续（不 fork），所以接回后 session 不变。
+func (g engine) resumeCommand(piProvider, ccEnv string, pct int, session string) string {
+	c, q := g.paneCommand(piProvider, ccEnv, pct), posixQuote(session)
+	switch g.launcher {
+	case "codex":
+		return "codex resume" + strings.TrimPrefix(c, "codex") + " " + q
+	case "agy":
+		return c + " --conversation " + q
+	case "pi":
+		return c + " --session " + q
+	}
+	return c + " --resume " + q // cc、ccenv、qoder
 }
 
 // Orca 首版只支持的引擎：codex 与 cc/ccenv（claude）。

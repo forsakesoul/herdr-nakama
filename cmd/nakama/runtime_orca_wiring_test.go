@@ -266,7 +266,7 @@ func TestOrcaRulesRender(t *testing.T) {
 			t.Fatalf("%s：Herdr 渲染必须逐字节不变：%v", lang, err)
 		}
 		var swaps []struct{ From, To string }
-		raw, err := os.ReadFile(filepath.Join(dir, orcaSwapsFile))
+		raw, err := os.ReadFile(filepath.Join(dir, swapsFile("orca")))
 		if err != nil {
 			t.Fatal(err)
 		}

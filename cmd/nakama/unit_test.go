@@ -321,3 +321,21 @@ func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=155040", "Codex Worker 按 worker_codex 60% 注入")
 	eq(t, e.str("roles", "W1", "native_compact_pct"), "60", "Codex Worker 记录 60%")
 }
+
+// Rex 重绑：在原启动命令上接回冻结的会话（session 按 POSIX 单引号编码）。
+func TestResumeCommand(t *testing.T) {
+	cases := map[string]string{
+		"cc/haiku":                     `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60 cc --model 'haiku' --resume 's'\''1'`,
+		"codex/m:low":                  `codex resume '--no-daemon' '--model' 'm' '-c' 'model_reasoning_effort="low"' '--dangerously-bypass-approvals-and-sandbox' '--no-alt-screen' 's'\''1'`,
+		"pi/m:low":                     `pi --approve --provider 'prov' --model 'm' --thinking 'low' --session 's'\''1'`,
+		"agy/gemini-4-hydrogen-medium": `AGY_CLI_AUTO_COMPACT_OVERRIDE=60% agy --model 'gemini-4-hydrogen-medium' --dangerously-skip-permissions --conversation 's'\''1'`,
+		"qoder/Qwen3.8-Flash":          `qodercli '--model' 'Qwen3.8-Flash' '--permission-mode' 'bypass_permissions' '--settings' '{"promptSuggestionEnabled":false}' --resume 's'\''1'`,
+	}
+	for raw, want := range cases {
+		g, ok := parseEngine(raw)
+		if !ok {
+			t.Fatalf("parse %s", raw)
+		}
+		eq(t, g.resumeCommand("prov", "", 60, "s'1"), want, raw)
+	}
+}

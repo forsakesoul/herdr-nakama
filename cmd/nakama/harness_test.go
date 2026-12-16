@@ -34,6 +34,11 @@ func TestMain(m *testing.M) {
 		fakeHerdr(os.Args[1:])
 		return
 	}
+	// 测试从不连接运行测试者所在的真实 Rex：清掉 Rex 注入的上下文，未显式注入假 rex 的调用一律失败。
+	for _, k := range []string{"REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR"} {
+		os.Unsetenv(k)
+	}
+	os.Setenv("NAKAMA_REX_BIN", filepath.Join(os.TempDir(), "nakama-test-no-rex"))
 	os.Exit(m.Run())
 }
 

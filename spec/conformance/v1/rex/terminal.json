@@ -1,0 +1,114 @@
+{
+  "screen": [
+    {
+      "name": "bottom_rows_only",
+      "rows": 3,
+      "vt": "h1\r\nh2\r\n\u001b[0mtop\r\nmid\r\nbottom\r\n",
+      "screen": "\u001b[0mtop\nmid\nbottom"
+    },
+    {
+      "name": "cursor_forward_and_controls",
+      "rows": 1,
+      "vt": "\u001b[?25l\u001b[2K\u001b]0;t\u0007a\u001b[3Cb\u001b[Cc\u001b[0Cd\u001b(B\u001b=\u001b7\u001b8\r\n",
+      "screen": "a   b c d"
+    },
+    {
+      "name": "claude_empty",
+      "kind": "claude",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\r\n\u001b[2K❯ \u001b[0m\u001b[7m \u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\n❯ \u001b[0m\u001b[7m \u001b[0m\n\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m"
+    },
+    {
+      "name": "claude_draft",
+      "kind": "claude",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\r\n\u001b[2K❯ local-draft-53\u001b[0m\u001b[7m \u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m\n❯ local-draft-53\u001b[0m\u001b[7m \u001b[0m\n\u001b[0m\u001b[38;2;138;138;138m─────\u001b[0m"
+    },
+    {
+      "name": "codex_empty",
+      "kind": "codex",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[48;2;229;225;203m\u001b[6C\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m \u001b[0m\u001b[2m\u001b[48;2;229;225;203mAsk Codex to do anything\u001b[0m\u001b[48;2;229;225;203m\u001b[6C\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[48;2;229;225;203m\u001b[6C\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\n\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m \u001b[0m\u001b[2m\u001b[48;2;229;225;203mAsk Codex to do anything\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\n\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m"
+    },
+    {
+      "name": "codex_draft",
+      "kind": "codex",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[48;2;229;225;203m\u001b[6C\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m local-draft-53\u001b[6C\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[48;2;229;225;203m\u001b[6C\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m\n\u001b[0m\u001b[1m\u001b[48;2;229;225;203m›\u001b[0m\u001b[48;2;229;225;203m local-draft-53      \u001b[0m\n\u001b[0m\u001b[48;2;229;225;203m      \u001b[0m"
+    },
+    {
+      "name": "pi_empty",
+      "kind": "pi",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[7m \u001b[0m\u001b[6C\r\n\u001b[2K\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\n\u001b[0m\u001b[7m \u001b[0m      \n\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m"
+    },
+    {
+      "name": "pi_draft",
+      "kind": "pi",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\r\n\u001b[2Klocal-draft-53\u001b[0m\u001b[7m \u001b[0m\u001b[6C\r\n\u001b[2K\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m\nlocal-draft-53\u001b[0m\u001b[7m \u001b[0m      \n\u001b[0m\u001b[38;2;181;165;232m─────\u001b[0m"
+    },
+    {
+      "name": "agy_empty",
+      "kind": "agy",
+      "rows": 4,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;197;134;192m4 Hydrogen·Low\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\n\u001b[0m\u001b[38;2;197;134;192m4 Hydrogen·Low\u001b[0m"
+    },
+    {
+      "name": "agy_draft",
+      "kind": "agy",
+      "rows": 3,
+      "vt": "\u001b[?25l\u001b(Bearlier output\r\n\u001b]0;title\u001b\\older line\r\n\u001b]133;A\u0007\u001b[2K\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\r\n\u001b[2K\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m local-draft-53\r\n\u001b[2K\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\u001b[?25h\r\n",
+      "screen": "\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m\n\u001b[0m\u001b[38;2;66;133;244m>\u001b[0m local-draft-53\n\u001b[0m\u001b[38;2;218;220;224m─────\u001b[0m"
+    }
+  ],
+  "open_files": [
+    {
+      "kind": "codex",
+      "paths": [
+        "/usr/lib/libc.dylib",
+        "/Users/u/.codex/sessions/2026/12/14/rollout-2026-12-14T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000.jsonl",
+        "/Users/u/.codex/log/codex-tui.log"
+      ],
+      "session": "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
+    },
+    {
+      "kind": "codex",
+      "paths": [
+        "/Users/u/.codex/sessions/2026/12/14/rollout-2026-12-14T10-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000.jsonl",
+        "/Users/u/.codex/sessions/2026/12/14/rollout-2026-12-14T11-00-00-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001.jsonl"
+      ],
+      "session": ""
+    },
+    {
+      "kind": "codex",
+      "paths": [
+        "/Users/u/.codex/sessions/2026/12/14/rollout-x.jsonl.bak"
+      ],
+      "session": ""
+    },
+    {
+      "kind": "agy",
+      "paths": [
+        "/Users/u/.gemini/antigravity-cli/brain/4f1e2d3c-0000-4000-8000-123456789abc",
+        "/Users/u/.gemini/antigravity-cli/brain/4f1e2d3c-0000-4000-8000-123456789abc/.system_generated/logs/transcript.jsonl"
+      ],
+      "session": "4f1e2d3c-0000-4000-8000-123456789abc"
+    },
+    {
+      "kind": "agy",
+      "paths": [
+        "/Users/u/.gemini/antigravity-cli/brain/4f1e2d3c-0000-4000-8000-123456789abc/a",
+        "/Users/u/.gemini/antigravity-cli/brain/5f1e2d3c-0000-4000-8000-123456789abc/b"
+      ],
+      "session": ""
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 不是终端，也不是运行时，而是把这些团队运行在受支持的运行时里。[Herdr](https://herdr.dev) 是已支持的原生运行时：Nakama 在其中建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。[Orca](https://orca.dev) 支持处于预览阶段，仅支持 Codex 与 Claude Code 成员，见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
+Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 不是终端，也不是运行时，而是把这些团队运行在受支持的运行时里。[Herdr](https://herdr.dev) 是已支持的原生运行时：Nakama 在其中建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。[Rex](https://www.superlogical.com/rex) 同样支持完整流程，见[在 Rex 中运行](#在-rex-中运行)。[Orca](https://orca.dev) 支持处于预览阶段，仅支持 Codex 与 Claude Code 成员，见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
 
 https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa
 
@@ -123,6 +123,19 @@ nakama rebind --team <id> --confirm-anchor <新锚点 terminal>
 
 也可以在编组任一 pane 按 `prefix+u` 选 `b`：它显示同样的预检结果，确认后按观测到的值重绑。
 
+## 在 Rex 中运行
+
+Nakama 在 [Rex](https://www.superlogical.com/rex) 中支持同样的完整流程：建组、初始化、收发消息、增减成员、自动压缩、重启后重绑，五个引擎都可用。
+
+- **获取 `nakama`。** 用[发布包](#不装-go用发布包)，或在源码目录运行 `go build -trimpath -o bin/nakama ./cmd/nakama`。Rex 没有插件管理器；Nakama 从不自行启动 Rex server。
+- **动作与快捷键。** 在 `~/.config/rex/init.lua` 中加入 `dofile("/path/to/nakama/rex/nakama.lua")`，再运行 `rex config reload`。命令面板里会出现 *Nakama: pick engines and create a team*、*up*、*init*、*status*、*rebind*，每个都在焦点 block 的目录打开浮层终端，并以该 block 为锚点；可用 `rex.bind` 绑定快捷键，例如 `rex.bind("shift+cmd+t", "nakama_pick")`。
+- **命令行。** 在项目目录的 Rex 终端里，`nakama up …` 与 `nakama init --team <id>` 的用法与 Herdr 相同。成员以分屏 block 打开，标签为 O1、A1…、W1…；各 agent 在 Rex 中上报状态后再 init。
+- **自动压缩**需要支持 Rex 的 [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task)（其 `contract` 的 `hosts` 含 `rex`）；旧版时 `status` 显示 `auto_compact=disabled(long_task_no_host)`。Codex 成员以 `--no-daemon` 启动，以便 Nakama 找到其会话。
+- **Rex 重启后。** block 与标签会保留，但里面换成了 shell。运行 `nakama rebind --team <id> --preflight`：rebind 会在各成员原会话中重新启动它（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`），再重绑编组。锚点 shell 与 Herdr 一样需要 `--confirm-anchor`。
+- **数据位置。** 编组状态放在状态目录下的 `runtimes/rex/`，任务记录放在 `.nakama-rex/<team id>/`，与 Herdr、Orca 编组隔离。同一 id 存在于多个运行时时，用 `NAKAMA_RUNTIME=herdr|orca|rex` 指定。在 Rex 终端里运行的 Herdr 按 Herdr 处理。
+
+细节见参考文档的[在 Rex 上运行](docs/reference.zh-CN.md#在-rex-上运行)。
+
 ## 在 Orca 中运行（预览）
 
 Nakama 也可以在 Orca 终端里建组并运行。首版只支持 Codex 与 Claude Code 成员。
@@ -194,6 +207,7 @@ nakama update [--check] [--yes]
 ## 致谢
 
 - [Herdr](https://herdr.dev)（[herdrdev/herdr](https://github.com/herdrdev/herdr)，Apache-2.0）：Nakama 所运行的编码 agent 终端复用器，所有 pane、agent 与改名操作都经由它的 CLI 完成。
+- [Rex](https://www.superlogical.com/rex)：Nakama 也运行其上的终端复用器，block、程序状态与输入都经它的 CLI。
 - [Orca](https://orca.dev)（[stablyai/orca](https://github.com/stablyai/orca)，MIT）：Nakama 也可运行其上的 agent 终端工作区（预览），成员通过它的 CLI 驱动。
 - [motion-use](https://github.com/leeguooooo/motion-use)（MIT）：用于编排和渲染使用演示视频，包括字幕、画面文字和旁白的检查。
 - [Azure AI 语音](https://azure.microsoft.com/products/ai-services/ai-speech)：视频旁白的神经网络语音合成。

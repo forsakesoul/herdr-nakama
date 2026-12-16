@@ -28,7 +28,8 @@ import (
 //     文件运行中不删除、不替换，进程退出时锁由内核释放，所以没有过期回收。
 //   - D = sha256(Python json.dumps({pane_id, terminal_id, session}, sort_keys=True))，按其默认的
 //     ", "/": " 分隔与 ensure_ascii 转义逐字节复现。
-//   - compact.py contract 输出 {"input_lock": 1, "agents": [...]}；旧版不含 agents 字段时视为仅支持 claude/codex/pi。
+//   - compact.py contract 输出 {"input_lock": 1, "agents": [...], "hosts": [...]}；旧版不含 agents 字段时视为仅支持
+//     claude/codex/pi，不含 hosts 字段时视为仅支持 herdr。Rex 的身份字段由两侧按同一规则算出（见 internal/runtime/rex）。
 // 修改任一项须两仓同步，并更新两侧的固定样例测试。
 
 func ltRoot() string {
@@ -234,8 +235,9 @@ func (a *app) lockAttempt(t *Team, req string, d time.Duration) (release func(),
 type ltContract struct {
 	inputLock  int
 	agents     map[string]bool
-	unreadable bool // 目录在但 scripts/compact.py 不是可读文件
-	failed     bool // 脚本可读，但 contract 执行失败、超时或输出不是 JSON
+	hosts      map[string]bool // 支持的宿主；旧脚本不声明即只有 herdr
+	unreadable bool            // 目录在但 scripts/compact.py 不是可读文件
+	failed     bool            // 脚本可读，但 contract 执行失败、超时或输出不是 JSON
 }
 
 // 缺少 agents 字段的旧 contract 视为只支持这三个引擎（GATE-6）；字段在但不是字符串数组（含 null）时不支持任何引擎。
@@ -684,6 +686,7 @@ func probeContract(dir string) ltContract {
 	var c struct {
 		InputLock int             `json:"input_lock"`
 		Agents    json.RawMessage `json:"agents"` // 显式 null 也会落到这里（非 nil），与字段缺失区分
+		Hosts     []string        `json:"hosts"`
 	}
 	// 旧版脚本没有 contract 子命令，argparse 以 2 退出：按旧版处理；超时、其他失败或输出不是 JSON 单独报出。
 	var ee *exec.ExitError
@@ -693,7 +696,13 @@ func probeContract(dir string) ltContract {
 	if err != nil || json.Unmarshal(out, &c) != nil {
 		return ltContract{failed: true}
 	}
-	cur := ltContract{inputLock: c.InputLock}
+	cur := ltContract{inputLock: c.InputLock, hosts: map[string]bool{"herdr": true}}
+	if c.Hosts != nil {
+		cur.hosts = map[string]bool{}
+		for _, h := range c.Hosts {
+			cur.hosts[h] = true
+		}
+	}
 	if c.Agents == nil {
 		if cur.inputLock >= 1 {
 			cur.agents = legacyLongTaskAgents()
@@ -709,7 +718,7 @@ func probeContract(dir string) ltContract {
 	for _, ag := range agents {
 		s, ok := ag.(string)
 		if !ok {
-			return ltContract{inputLock: cur.inputLock, agents: map[string]bool{}}
+			return ltContract{inputLock: cur.inputLock, agents: map[string]bool{}, hosts: cur.hosts}
 		}
 		cur.agents[s] = true
 	}
@@ -719,7 +728,8 @@ func probeContract(dir string) ltContract {
 // Owner/Advisor 经 long-task 自动压缩的判定（GATE-7）：读数、long-task、可靠的空闲状态；候选集无副本、覆盖已证实；
 // 所有可信候选都支持输入锁与该引擎（取交集）；只在角色自己的终端里（own：pane 一致且身份 bound）、无双宿主上下文时 enabled。
 // 其他终端无法证明该角色的启动环境与候选集，那里的行只作展示。
-func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
+// host 是编组所在运行时（herdr/rex；Orca 由调用方另行禁用）：long-task 必须声明支持该宿主。
+func autoCompactState(r *Role, kind, cwd, host string, own bool) (string, []string) {
 	if kind != "owner" && kind != "advisor" {
 		return "", nil
 	}
@@ -758,6 +768,8 @@ func autoCompactState(r *Role, kind, cwd string, own bool) (string, []string) {
 			return " auto_compact=disabled(long_task_outdated)", dirs
 		case !lt.agents[g.kind()]:
 			return " auto_compact=disabled(long_task_no_engine)", dirs
+		case !lt.hosts[host]:
+			return " auto_compact=disabled(long_task_no_host)", dirs
 		}
 	}
 	if os.Getenv("ORCA_TERMINAL_HANDLE") != "" {

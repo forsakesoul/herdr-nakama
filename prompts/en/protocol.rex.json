@@ -1,0 +1,18 @@
+[
+ {
+  "from": "never with a direct herdr agent prompt:",
+  "to": "never with a direct rex send:"
+ },
+ {
+  "from": "e.g. herdr agent prompt \"<actual Worker name>\" '/compact' --wait --timeout 120000;",
+  "to": "e.g. rex send -b <Worker block> '/compact' && rex send-key -b <Worker block> enter (the block is the pane in the mapping);"
+ },
+ {
+  "from": "first use herdr pane send-keys <pane> esc to interrupt the current idling or wrong tool",
+  "to": "first use rex send-key -b <pane> esc to interrupt the current idling or wrong tool"
+ },
+ {
+  "from": "inline the body in herdr agent prompt,",
+  "to": "inline the body in rex send (then rex send-key -b <block> enter),"
+ }
+]

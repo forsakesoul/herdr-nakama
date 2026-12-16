@@ -189,6 +189,10 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 	}
 	t.role(rn).PaneTerminal = term
 	t.Pending = nil
+	// Rex 的 block label 只用于显示：建 block 时即标成成员键（O1/A1…/W1…），失败不影响编组。
+	if a.isRex() && !a.rt.Rename(pane, rn) {
+		a.warnf(L("无法把 block %s 的标签设为 %s（只影响显示）。"), pane, rn)
+	}
 	return pane, a.save(t)
 }
 
@@ -385,7 +389,7 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	if _, err := cfg.modelWindows(); err != nil {
 		return a.fail("%v", err)
 	}
-	// pick 的锚点已由选择界面按 Herdr 核验；Orca 不经 pick 建组。
+	// pick 已在选择界面里选定运行时并核验锚点；Orca 不经 pick 建组。
 	if pickedScope == nil {
 		if err := a.selectHost(); err != nil {
 			return err
@@ -519,7 +523,7 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	// 名称先行：唯一生成点 + 任何 split 之前的 NAME 校验（失败零副作用）。
 	prefix, err := genPrefix(proj.short)
 	// 编组 id 在两个 store 间也必须唯一，否则 --team 无法定位（bindTeam 对同名拒绝）。
-	for i := 0; err == nil && (a.st.base().exists(prefix) || a.st.base().orca().exists(prefix)); i++ {
+	for i := 0; err == nil && a.st.anyExists(prefix); i++ {
 		if i >= 5 {
 			err = errExit
 			break
@@ -650,10 +654,14 @@ func (a *app) cmdUp(args []string, pickedScope *projectScope) error {
 	for _, key := range t.members() {
 		a.outf("- %s %s pane %s：%s\n", kindOf(key), key, t.role(key).Pane, a.hint(t.role(key).Engine))
 	}
-	if a.isOrca() {
+	switch {
+	case a.isOrca():
 		// init 的身份观测要求该终端出现在 orca agent list 中（runtime/orca Agent）。
 		a.outf("%s", L("- 等各角色 agent 出现在 Orca 的 agent list（orca agent list）后运行 nakama init\n"))
-	} else {
+	case a.isRex():
+		// init 的身份观测要求该 block 上有引擎上报的状态（runtime/rex Agent）。
+		a.outf("%s", L("- 等各角色 agent 在 Rex 中上报状态（rex block call <block> program_status）后运行 nakama init\n"))
+	default:
 		a.outf("%s", L("- cc/ccenv/pi 需等 Herdr 识别（herdr agent list）后运行 nakama init\n"))
 	}
 	return a.autoInit(cfg, t, handoffSet)
@@ -1066,7 +1074,7 @@ func (a *app) selfDeliveryHint(t *Team, r *Role) string {
 	if a.callerPane() == "" || a.callerPane() != string(r.Pane) {
 		return ""
 	}
-	if a.isOrca() {
+	if !a.named() {
 		return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama 时它不会空闲，无法给自己投递。请在其他 pane 运行 %s init --team %s。"), r.Name, a.cliPrefix(), t.TeamID)
 	}
 	return fmt.Sprintf(L("%s 就是调用者所在的 pane；在本 pane 前台运行 nakama（`!` 或 agent 的 shell 工具）时它不会空闲，无法给自己投递。请在其他 pane 运行 %s init --team %s，或在本 pane 以后台任务运行：herdr agent wait %s --until idle --until done && %s init --team %s"),
@@ -1096,8 +1104,9 @@ func (a *app) initRole(t *Team, rn string) int {
 			return 2
 		}
 		expected, firstFreeze = *r.LaunchIdentity, true
-		// Orca 没有 rename：verifyFirstFreeze 已核实的 handle 本身就是可再次寻址的稳定 ref。
-		taken := a.isOrca()
+		// Orca、Rex 没有 agent 名字：verifyFirstFreeze 已核实的 handle/block 本身就是可再次寻址的稳定 ref
+		// （Rex 的 block label 在 split 时已设为成员键，这里不改）。
+		taken := !a.named()
 		if !taken {
 			_, taken = a.rt.Agent(r.Name)
 		}
@@ -1356,8 +1365,8 @@ func (a *app) statusRepoLine(t *Team) {
 
 func (a *app) statusTeam(t *Team) {
 	phase := t.Phase
-	if a.isOrca() {
-		phase += " runtime=orca"
+	if !a.named() {
+		phase += " runtime=" + a.runtimeName()
 	}
 	a.outf(L("== 编组 %s（phase=%s）==\n"), t.TeamID, phase)
 	a.outf("anchor=%s cwd=%s binding=%s\n", t.Anchor.PaneID, t.Anchor.CWD, a.rebindAnchorBinding(t))
@@ -1387,7 +1396,7 @@ func (a *app) statusTeam(t *Team) {
 		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		// 本角色终端：调用方 pane 即记录 pane，且该 pane 上仍是冻结身份（防 pane 被另一会话复用）。
 		own := label == "bound" && string(r.Pane) == a.callerPane()
-		ac, ltDirs := autoCompactState(r, kind, t.CWD, own)
+		ac, ltDirs := autoCompactState(r, kind, t.CWD, a.runtimeName(), own)
 		if a.isOrca() {
 			// Orca 首版不宣告自动压缩：读不到原生 transcript，也不执行 long-task contract 探测。
 			ac, ltDirs = "", nil

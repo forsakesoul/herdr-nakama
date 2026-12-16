@@ -13,13 +13,13 @@
 - **GATE-2** 输入锁 = 对 `input/<lock_key>.lock` 持有 flock（文件不删除，由内核在进程退出时释放）。“开始压缩（创建窗口）”与“提交外部输入（在门内确认没有窗口）”在同一身份的输入锁内互斥。
 - **GATE-3** 外部输入包括 send、init、TEAM_UPDATE、rename 之后的提示等。它们 MUST 在输入锁内确认没有窗口后再提交。窗口状态无法读取时拒绝，原因记为 `compaction_state_unreadable`；锁长时间被占用时拒绝，原因记为 `input_busy`。
 - **GATE-4 控制器例外**：已原子认领某个 request 的控制器，只能对**同一身份、该请求当前阶段**提交原生压缩命令和恢复 prompt 这两类输入，这两类输入可以在自己的窗口内提交。控制器仍须核对身份、cwd、输入框为空和原生事件。普通调用者没有任何绕过闸门的开关。
-- **GATE-5** 锁键 `lock_key(identity)` 由档案定义。Herdr 使用 D0，永久冻结（见 `profiles/herdr.md`）；Orca 见 `profiles/orca.md`。
+- **GATE-5** 锁键 `lock_key(identity)` 由档案定义。Herdr 使用 D0，永久冻结（见 `profiles/herdr.md`）；Orca 见 `profiles/orca.md`；Rex 沿用 D0（见 `profiles/rex.md`）。
 
 ## 能力契约 `[client:compact]` `[impl]`
 
-- **GATE-6** `compact.py contract` 输出 `{"input_lock": 1, "agents": [...]}`。不含 `agents` 字段的旧输出视为只支持 claude、codex、pi。
+- **GATE-6** `compact.py contract` 输出 `{"input_lock": 1, "agents": [...], "hosts": [...]}`。不含 `agents` 字段的旧输出视为只支持 claude、codex、pi；不含 `hosts` 字段的旧输出视为只支持 herdr。
 - **GATE-7** 自动压缩是否启用由 Nakama 判定，**完全不依赖 prompt**（对仍用冻结旧规则的编组同样生效），只对 Owner 与 Advisor 判定（`compactgate.go` `autoCompactState` / `longTaskCandidates`）：
-  1. 只有本次 `status` 运行在该角色自己的终端时才继续判定，即调用方 `HERDR_PANE_ID` 等于成员 pane，且该行 `binding=bound`。其他终端无法证明该角色的启动环境与候选集，那里的行一律 `other_terminal`，不展开候选集，也不执行任何 contract。角色只能依据自己终端里本角色那一行启动压缩。
+  1. 只有本次 `status` 运行在该角色自己的终端时才继续判定，即调用方 pane（Herdr 为 `HERDR_PANE_ID`，Rex 为经读回核对的 `REX_BLOCK`）等于成员 pane，且该行 `binding=bound`。其他终端无法证明该角色的启动环境与候选集，那里的行一律 `other_terminal`，不展开候选集，也不执行任何 contract。角色只能依据自己终端里本角色那一行启动压缩。
   2. 引擎提供上下文读数、支持 long-task、idle 状态可靠，否则 `no_reading` / `no_long_task` / `idle_unreliable`。
   3. 按成员的引擎与编组 cwd 展开 Skill 根，范围见档案「Skill 加载路径」：
      - 可信根：显式覆盖目录、该引擎的用户级目录与管理员目录；
@@ -40,7 +40,8 @@
      - 任一份脚本不可读 `long_task_unreadable`；
      - 不支持输入锁 `long_task_outdated`，包括以退出码 2 结束（旧版 argparse 不认识 `contract` 子命令）；
      - 超时（5 秒）、以其他非零码退出、无法启动或输出不是 JSON `long_task_contract_failed`；
-     - `agents` 不含该引擎 `long_task_no_engine`。字段缺失按旧版处理（GATE-6）；字段存在但不是纯字符串数组（`null`、非数组、混入非字符串元素）视为能力未知，同样判 `long_task_no_engine`。
+     - `agents` 不含该引擎 `long_task_no_engine`。字段缺失按旧版处理（GATE-6）；字段存在但不是纯字符串数组（`null`、非数组、混入非字符串元素）视为能力未知，同样判 `long_task_no_engine`；
+     - `hosts` 不含编组所在运行时（herdr 或 rex）`long_task_no_host`。字段缺失按旧版处理（GATE-6）。
   7. 本角色终端同时存在 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时判为 `dual_context`，因为已发布的旧脚本不会拒绝双上下文。
 
   `status` 在本角色行下方以 `long_task=` 列出候选全集：可信安装在前，副本标 `(untrusted)`，未证实来源标 `(unproven)`。

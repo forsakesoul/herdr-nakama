@@ -20,6 +20,12 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 			return a.fail(L("无法确认 Orca 调用者终端（上下文缺失或读回核对失败）。拒绝继续。"))
 		}
 	}
+	if pane == "" && a.isRex() {
+		// Rex 锚点只来自 REX_BLOCK 且经 rex whoami 读回核对的 block；--pane 视为 block ID。
+		if pane = a.callerPane(); pane == "" {
+			return a.fail(L("无法确认 Rex 调用者 block（REX_BLOCK 缺失或读回核对失败）。拒绝继续。"))
+		}
+	}
 	if pane == "" {
 		var ctx struct {
 			Pane string `json:"focused_pane_id"`
@@ -27,7 +33,7 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 		_ = json.Unmarshal([]byte(os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")), &ctx)
 		pane = ctx.Pane
 	}
-	if pane == "" && !a.isOrca() {
+	if pane == "" && a.named() {
 		pane = os.Getenv("HERDR_PANE_ID")
 	}
 	var p runtime.Pane

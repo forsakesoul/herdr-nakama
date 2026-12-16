@@ -38,7 +38,7 @@ T = {
 "en": dict(
   docs="Docs", readme=f"{REPO}#readme", crumb="Multi-agent orchestration · Owner / Worker / Advisor",
   h1a="One pane.", h1b="A whole crew.", h1c="",
-  lead="Nakama turns coding agents into an Owner / Worker / Advisor team with clear roles. It runs inside Herdr (supported) and Orca (preview), initializes every role with the same protocol, and brings the same team back after a restart.",
+  lead="Nakama turns coding agents into an Owner / Worker / Advisor team with clear roles. It runs inside Herdr and Rex (supported) and Orca (preview), initializes every role with the same protocol, and brings the same team back after a restart.",
   cta_install="Install", cta_demo="Watch the demo", nav_restart="After a restart",
   video_note="109-second walkthrough · illustration, not a screen recording",
   steps_h="Three steps to your first crew",
@@ -61,7 +61,7 @@ T = {
 "zh": dict(
   docs="文档", readme=f"{REPO}/blob/main/README.zh-CN.md", crumb="多智能体编排 · Owner / Worker / Advisor",
   h1a="一个 pane，", h1b="一整船伙伴", h1c="。",
-  lead="Nakama 把编码 agent 组织成职责清晰的 Owner / Worker / Advisor 编组，运行在 Herdr（已支持）与 Orca（预览）中；用同一套协议初始化每个角色，电脑或 Herdr 重启后，还能把原来那支船团接回来。",
+  lead="Nakama 把编码 agent 组织成职责清晰的 Owner / Worker / Advisor 编组，运行在 Herdr、Rex（已支持）与 Orca（预览）中；用同一套协议初始化每个角色，电脑或 Herdr 重启后，还能把原来那支船团接回来。",
   cta_install="安装", cta_demo="先看演示", nav_restart="重启接回",
   video_note="109 秒使用演示 · 画面为示意动画，不是真实录屏",
   steps_h="三步组建你的第一支船团",
@@ -261,7 +261,7 @@ def page(media):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nakama — role-based multi-agent teams for coding agents</title>
-<meta name="description" content="Role-based Owner / Worker / Advisor orchestration for AI coding teams. Runs in Herdr (supported) and Orca (preview).">
+<meta name="description" content="Role-based Owner / Worker / Advisor orchestration for AI coding teams. Runs in Herdr and Rex (supported) and Orca (preview).">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?{FONTS}&display=swap">
 <style>{BASE_CSS}{THEME_CSS}</style>
