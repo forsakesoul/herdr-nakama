@@ -452,7 +452,11 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			delivery = "SENT"
 		case res.Kind == runtime.SubmitBlocked:
 			// 宿主在对话框前拒绝且未发送任何输入：确证未送达。
-			note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
+			if res.Code == "agent_working" {
+				note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
+			} else {
+				note = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
+			}
 		case sync && res.Kind == runtime.SubmitTimeout:
 			delivery, note = "SENT", "read_pending"
 		default:

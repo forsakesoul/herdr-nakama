@@ -348,7 +348,12 @@ type resumeHost struct {
 
 func (h *resumeHost) Agent(p string) (runtime.Agent, bool) {
 	h.touched[p]++
-	return runtime.Agent{PaneID: p, Status: "idle"}, h.ran[p] > 0
+	return runtime.Agent{PaneID: p, Kind: "codex", Session: "s-" + strings.TrimPrefix(p, "block:"), Status: "idle"}, h.ran[p] > 0
+}
+
+// 上下文核验：锚点与各 block 都在同一 workspace/tab/cwd。
+func (h *resumeHost) Pane(p string) (runtime.Pane, bool) {
+	return runtime.Pane{PaneID: p, TerminalID: "pid:1", WorkspaceID: "ws", TabID: "tab", CWD: "/p"}, true
 }
 
 func (h *resumeHost) Occupancy(p string) (string, string) { h.touched[p]++; return "idle", "" }
@@ -358,11 +363,12 @@ func (h *resumeHost) Run(p, _ string) bool { h.ran[p]++; return true }
 // 本次 --retire 停用的成员在 Rex 重绑接回时不查询、不启动；其余成员照常接回。
 func TestRexResumeSkipsRetired(t *testing.T) {
 	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", t.TempDir())
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", t.TempDir())
 	h := &resumeHost{touched: map[string]int{}, ran: map[string]int{}}
-	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, rt: h}
-	tm := &Team{Roles: map[string]*Role{}}
+	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, rt: h, st: newStore()}
+	tm := &Team{Roles: map[string]*Role{}, Anchor: Anchor{PaneID: "anchor", WorkspaceID: "ws", TabID: "tab", CWD: "/p"}}
 	for _, k := range []string{"O1", "W1", "W2"} {
-		tm.Roles[k] = &Role{Pane: NullStr("block:" + k), Engine: "codex/gpt-6-luna:low", Identity: &Ident{Session: "s-" + k}}
+		tm.Roles[k] = &Role{Pane: NullStr("block:" + k), Engine: "codex/gpt-6-luna:low", Identity: &Ident{PaneID: "block:" + k, Kind: "codex", Session: "s-" + k}}
 	}
 	if err := a.rexResume(tm, []string{"W2"}); err != nil {
 		t.Fatal(err)

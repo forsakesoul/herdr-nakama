@@ -101,17 +101,24 @@ func (r Runtime) resumeSession(b block, pid int, program, flag string) string {
 	if !r.callJSON(&v, "block", "call", "-s", b.Session, "-b", b.ID, "program_resume_records") {
 		return ""
 	}
+	// 多于一个不同候选时无法证明哪个是当前会话：返回空串。records[].chosen 表示下次重启会恢复的记录，不能证明当前会话，不用。
+	found := ""
 	for _, x := range v.Records {
 		if x.Owner.PID != pid || x.Program != program {
 			continue
 		}
 		for i := 0; i+1 < len(x.Command); i++ {
-			if x.Command[i] == flag {
-				return x.Command[i+1]
+			if x.Command[i] != flag {
+				continue
 			}
+			sess := x.Command[i+1]
+			if sess == "" || (found != "" && sess != found) {
+				return ""
+			}
+			found = sess
 		}
 	}
-	return ""
+	return found
 }
 
 var (

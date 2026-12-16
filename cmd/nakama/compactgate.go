@@ -686,7 +686,7 @@ func probeContract(dir string) ltContract {
 	var c struct {
 		InputLock int             `json:"input_lock"`
 		Agents    json.RawMessage `json:"agents"` // 显式 null 也会落到这里（非 nil），与字段缺失区分
-		Hosts     []string        `json:"hosts"`
+		Hosts     json.RawMessage `json:"hosts"`  // 同 agents：缺字段为 nil，显式 null 与其他非法形态都不能沿用默认宿主
 	}
 	// 旧版脚本没有 contract 子命令，argparse 以 2 退出：按旧版处理；超时、其他失败或输出不是 JSON 单独报出。
 	var ee *exec.ExitError
@@ -698,10 +698,7 @@ func probeContract(dir string) ltContract {
 	}
 	cur := ltContract{inputLock: c.InputLock, hosts: map[string]bool{"herdr": true}}
 	if c.Hosts != nil {
-		cur.hosts = map[string]bool{}
-		for _, h := range c.Hosts {
-			cur.hosts[h] = true
-		}
+		cur.hosts = parseHosts(c.Hosts)
 	}
 	if c.Agents == nil {
 		if cur.inputLock >= 1 {
@@ -723,6 +720,23 @@ func probeContract(dir string) ltContract {
 		cur.agents[s] = true
 	}
 	return cur
+}
+
+// parseHosts 只接受纯字符串数组；null、非数组或含非字符串元素时整份声明无效，返回空集（不支持任何宿主）。
+func parseHosts(raw json.RawMessage) map[string]bool {
+	hosts := map[string]bool{}
+	var list []any
+	if json.Unmarshal(raw, &list) != nil {
+		return hosts
+	}
+	for _, h := range list {
+		s, ok := h.(string)
+		if !ok {
+			return map[string]bool{}
+		}
+		hosts[s] = true
+	}
+	return hosts
 }
 
 // Owner/Advisor 经 long-task 自动压缩的判定（GATE-7）：读数、long-task、可靠的空闲状态；候选集无副本、覆盖已证实；

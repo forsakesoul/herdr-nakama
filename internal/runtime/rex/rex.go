@@ -421,6 +421,9 @@ func (r Runtime) Submit(target, text string, o runtime.SubmitOpts) runtime.Submi
 		return runtime.SubmitOutcome{Kind: runtime.SubmitFailed, Code: "agent_not_found"}
 	case before.State == "blocked":
 		return runtime.SubmitOutcome{Kind: runtime.SubmitBlocked, Code: "agent_blocked"}
+	// 正在处理上一轮时粘贴会被当作排队或吞掉，且无法区分于本轮的开始；零输入拒绝。
+	case before.State == "working":
+		return runtime.SubmitOutcome{Kind: runtime.SubmitBlocked, Code: "agent_working"}
 	}
 	if !r.paste(b, text) {
 		return runtime.SubmitOutcome{Kind: runtime.SubmitFailed, Code: "paste_failed"}
@@ -429,8 +432,12 @@ func (r Runtime) Submit(target, text string, o runtime.SubmitOpts) runtime.Submi
 	if !r.key(b, "enter") {
 		return runtime.SubmitOutcome{Kind: runtime.SubmitFailed, Code: "enter_failed"}
 	}
+	// before 已排除 working，因此 working 必然是本轮开始；done/blocked 须 updated_at 相对 before 前进，否则是上一轮的旧记录。
 	started := func(s statusRecord) bool {
-		return s.State == "working" || (s.UpdatedAt != before.UpdatedAt && (s.State == "done" || s.State == "blocked"))
+		if s.State == "working" {
+			return true
+		}
+		return s.UpdatedAt != before.UpdatedAt && (s.State == "done" || s.State == "blocked")
 	}
 	deadline, retries := time.Now().Add(submitStartWait), 0
 	for {

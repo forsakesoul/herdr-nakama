@@ -573,6 +573,12 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, rexState(), "enabled", "声明 rex 后启用")
 	writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex"], "hosts": ["rex"]}`)
 	eq(t, state("codex/m", true), "disabled(long_task_no_host)", "显式 hosts 不含 herdr")
+	// 显式 null、空数组、非字符串元素、非数组都是非法声明：不沿用默认宿主，整组不支持任何宿主。
+	for _, bad := range []string{`null`, `[]`, `["herdr", null]`, `"herdr"`} {
+		writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex"], "hosts": `+bad+`}`)
+		eq(t, state("codex/m", true), "disabled(long_task_no_host)", "hosts="+bad+" 对 herdr 不可用")
+		eq(t, rexState(), "disabled(long_task_no_host)", "hosts="+bad+" 对 rex 不可用")
+	}
 	// 执行失败与旧版分开：argparse 的退出码 2 是旧版（见上），其他失败或输出不是 JSON 报 contract_failed。
 	writeFile(t, filepath.Join(agents, "scripts/compact.py"), []byte("raise SystemExit(1)\n"))
 	resetLongTaskCache()

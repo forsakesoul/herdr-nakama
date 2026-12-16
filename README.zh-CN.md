@@ -131,7 +131,7 @@ Nakama 在 [Rex](https://www.superlogical.com/rex) 中支持同样的完整流�
 - **动作与快捷键。** 在 `~/.config/rex/init.lua` 中加入 `dofile("/path/to/nakama/rex/nakama.lua")`，再运行 `rex config reload`。命令面板里会出现 *Nakama: pick engines and create a team*、*up*、*init*、*status*、*rebind*，每个都在焦点 block 的目录打开浮层终端，并以该 block 为锚点；可用 `rex.bind` 绑定快捷键，例如 `rex.bind("shift+cmd+t", "nakama_pick")`。
 - **命令行。** 在项目目录的 Rex 终端里，`nakama up …` 与 `nakama init --team <id>` 的用法与 Herdr 相同。成员以分屏 block 打开，标签为 O1、A1…、W1…；各 agent 在 Rex 中上报状态后再 init。
 - **自动压缩**需要支持 Rex 的 [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task)（其 `contract` 的 `hosts` 含 `rex`）；旧版时 `status` 显示 `auto_compact=disabled(long_task_no_host)`。Codex 成员以 `--no-daemon` 启动，以便 Nakama 找到其会话。
-- **Rex 重启后。** block 与标签会保留，但里面换成了 shell。运行 `nakama rebind --team <id> --preflight`：rebind 会在各成员原会话中重新启动它（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`），再重绑编组。锚点 shell 与 Herdr 一样需要 `--confirm-anchor`。
+- **Rex 重启后。** block 与标签会保留，但里面换成了 shell。先运行 `nakama rebind --team <id> --preflight`：它只做只读预检，不启动任何成员，也不重绑。然后按预检要求带上确认参数，执行 `nakama rebind --team <id>`（同上文两步）。这一步会在各成员原会话中重新启动它（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`），再重绑编组。锚点 shell 与 Herdr 一样需要 `--confirm-anchor`。
 - **数据位置。** 编组状态放在状态目录下的 `runtimes/rex/`，任务记录放在 `.nakama-rex/<team id>/`，与 Herdr、Orca 编组隔离。同一 id 存在于多个运行时时，用 `NAKAMA_RUNTIME=herdr|orca|rex` 指定。在 Rex 终端里运行的 Herdr 按 Herdr 处理。
 
 细节见参考文档的[在 Rex 上运行](docs/reference.zh-CN.md#在-rex-上运行)。

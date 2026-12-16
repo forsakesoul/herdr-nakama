@@ -172,6 +172,67 @@ func TestSubmit(t *testing.T) {
 	}
 }
 
+// 上一轮仍在 working 时零输入拒绝；idle→working 与 updated_at 前进的快速 done 才算本轮开始。
+func TestSubmitStartEvidence(t *testing.T) {
+	noInput := func(f *fake) {
+		t.Helper()
+		for _, c := range f.calls {
+			if strings.Contains(c, "block.event") || strings.HasPrefix(c, "send-key") {
+				t.Fatalf("typed into a working agent: %v", f.calls)
+			}
+		}
+	}
+	f := newFake(`{"records":[{"app":"pi","state":"working","updated_at":"t1"}]}`,
+		`{"records":[{"app":"pi","state":"working","updated_at":"t1"}]}`)
+	f.resp["api call -s S2 block.event -"] = "{}"
+	f.resp["send-key -s S2 -b B1 enter"] = ""
+	if out := f.rt(nil).Submit("B1", "hi", runtime.SubmitOpts{}); out.Kind != runtime.SubmitBlocked || out.Code != "agent_working" {
+		t.Fatalf("same working record must be refused: %+v %v", out, f.calls)
+	}
+	noInput(f)
+
+	f = newFake(`{"records":[{"app":"pi","state":"idle","updated_at":"t1"}]}`,
+		`{"records":[{"app":"pi","state":"working","updated_at":"t2"}]}`)
+	f.resp["api call -s S2 block.event -"] = "{}"
+	f.resp["send-key -s S2 -b B1 enter"] = ""
+	if out := f.rt(nil).Submit("B1", "hi", runtime.SubmitOpts{}); out.Kind != runtime.SubmitSent {
+		t.Fatalf("idle->working must be sent: %+v %v", out, f.calls)
+	}
+
+	f = newFake(`{"records":[{"app":"pi","state":"idle","updated_at":"t1"}]}`,
+		`{"records":[{"app":"pi","state":"done","updated_at":"t2"}]}`)
+	f.resp["api call -s S2 block.event -"] = "{}"
+	f.resp["send-key -s S2 -b B1 enter"] = ""
+	if out := f.rt(nil).Submit("B1", "hi", runtime.SubmitOpts{}); out.Kind != runtime.SubmitSent {
+		t.Fatalf("fast done with advanced updated_at must be sent: %+v %v", out, f.calls)
+	}
+}
+
+// 同 pid 与程序的 --session 去重：唯一值才认；不同值多于一个不猜。
+func TestResumeSessionCandidates(t *testing.T) {
+	const key = "block call -s S2 -b B1 program_resume_records"
+	cases := map[string]struct{ records, want string }{
+		"two different": {`{"records":[
+			{"program":"pi","command":["pi","--session","A"],"owner":{"pid":200}},
+			{"program":"pi","command":["pi","--session","B"],"owner":{"pid":200}}]}`, ""},
+		"same twice": {`{"records":[
+			{"program":"pi","command":["pi","--session","A"],"owner":{"pid":200}},
+			{"program":"pi","command":["pi","--session","A"],"owner":{"pid":200}}]}`, "A"},
+		"single": {`{"records":[{"program":"pi","command":["pi","--session","A"],"owner":{"pid":200}}]}`, "A"},
+		"other pid and program ignored": {`{"records":[
+			{"program":"pi","command":["pi","--session","A"],"owner":{"pid":200}},
+			{"program":"pi","command":["pi","--session","B"],"owner":{"pid":999}},
+			{"program":"claude","command":["claude","--session","C"],"owner":{"pid":200}}]}`, "A"},
+	}
+	for name, c := range cases {
+		f := newFake()
+		f.resp[key] = c.records
+		if got := f.rt(nil).resumeSession(block{Session: "S2", ID: "B1"}, 200, "pi", "--session"); got != c.want {
+			t.Errorf("%s: got %q want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestSplitPassesServer(t *testing.T) {
 	f := newFake()
 	f.resp["split -s S2 -b B1 --split below -c /p --focus=false --json --env REX_SERVER"] = `{"block_ids":["B2"]}`

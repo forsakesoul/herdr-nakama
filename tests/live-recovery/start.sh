@@ -61,6 +61,7 @@ printf '#!/bin/sh\nexec herdr --session "%s" "$@"\n' "$session" > "$run/tools/bo
 chmod 700 "$run/tools/cc" "$run/tools/bound-herdr"
 export HERDR_BIN_PATH="$run/tools/bound-herdr" PATH="$run/tools:$PATH"
 export HERDR_CONFIG_PATH="$run/herdr.toml"
+export NAKAMA_RUNTIME="$host"
 if [ "$host" = rex ]; then
     # A private server: every block it creates inherits this environment, as Herdr panes do from the named session.
     rex=${REX_BIN_DIR:-"$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"}/rex
@@ -71,7 +72,7 @@ python3 - "$run" <<'SETUP'
 import json, os, pathlib, shlex, sys
 run = pathlib.Path(sys.argv[1]).resolve()
 keys = ("HERDR_PLUGIN_CONFIG_DIR", "HERDR_PLUGIN_STATE_DIR", "HERDR_BIN_PATH",
-        "HERDR_CONFIG_PATH", "CODEX_HOME", "PATH") + (("REX_SERVER",) if "REX_SERVER" in os.environ else ())
+        "HERDR_CONFIG_PATH", "CODEX_HOME", "PATH", "NAKAMA_RUNTIME") + (("REX_SERVER",) if "REX_SERVER" in os.environ else ())
 env = "".join(f"export {key}={shlex.quote(os.environ[key])}\n" for key in keys)
 def script(path, command):
     path.write_text("#!/bin/sh\nset -eu\n" + env + command + "\n")
@@ -85,6 +86,11 @@ script(run / "repo/nk", "exec " + shlex.quote(str(run / "candidate/bin/nakama"))
 SETUP
 if [ "$host" = rex ]; then
     nohup "$rex" server run --listen "$REX_SERVER" --state-dir "$run/rex-state" </dev/null >"$run/rex.log" 2>&1 &
+    rex_pid=$!
+    # 失败或中断时回收本次启动的 server；交接成功后解除，server 留给 drive.sh。
+    trap 'kill "$rex_pid" 2>/dev/null || true' EXIT
+    trap 'kill "$rex_pid" 2>/dev/null || true; exit 130' INT
+    trap 'kill "$rex_pid" 2>/dev/null || true; exit 143' TERM
     i=0
     until "$rex" --autostart=false whoami >/dev/null 2>&1; do
         i=$((i + 1)); [ $i -le 50 ] || { echo "Rex server did not start; see $run/rex.log" >&2; exit 1; }
@@ -92,6 +98,7 @@ if [ "$host" = rex ]; then
     done
     "$rex" --autostart=false new "$session" --cwd "$run/repo" --shell none -- "$run/shell" >/dev/null
     printf 'Candidate %s\nRun directory %s\nRex server %s (session %s)\nDrive it: %s/tests/live-recovery/drive.sh %s\nAfterwards: REX_SERVER=%s rex server stop\n' "$rev" "$run" "$REX_SERVER" "$session" "$src" "$run" "$REX_SERVER"
+    trap - EXIT INT TERM
     exit 0
 fi
 printf 'Candidate %s\nRun directory %s\nSession %s\nIn its anchor: cd "%s/repo" && ./nk up --cwd "$PWD"\nOr from another terminal: %s/tests/live-recovery/drive.sh %s\n' "$rev" "$run" "$session" "$run" "$src" "$run"

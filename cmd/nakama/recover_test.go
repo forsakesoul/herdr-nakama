@@ -172,3 +172,33 @@ func TestQoderInitialRulesRequirePendingMember(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
 	e.mustFail(args...)
 }
+
+// Qoder 初始化提交超时：不能证明已读取，pending 保留为 UNKNOWN、不记 Inited，rules --initial 仍可读直到人工 resolve。
+// 非 Qoder 的超时仍按已送达收尾。
+func TestQoderInitialTimeoutStaysReadable(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(`{"default_profile":{"owner":"cc","worker":"qoder/DeepSeek-Flash","advisor":"none"}}`)
+	e.mustRun("up")
+	id := e.teamID()
+	args := []string{"rules", "--team", id, "--initial"}
+	t.Setenv("FAKE_PROMPT_ERROR", "timeout")
+	has(t, e.mustFail("init", "--team", id), "resolve --team "+id+" --delivered", "超时提示人工核实")
+	eq(t, e.str("roles", "W1", "inited"), "false", "超时不记为已初始化")
+	eq(t, e.str("pending", "delivery"), "UNKNOWN", "保留待核实的 pending")
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	has(t, e.mustRun(args...), "## 现在：只初始化", "超时后仍可取回初始化段")
+	t.Setenv("HERDR_PANE_ID", "")
+	e.mustRun("resolve", "--team", id, "--delivered")
+	eq(t, e.str("roles", "W1", "inited"), "true", "人工确认后记为已初始化")
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	e.mustFail(args...)
+}
+
+func TestNonQoderInitTimeoutStillDelivered(t *testing.T) {
+	e := newEnv(t)
+	e.config("codex")
+	e.mustRun("up")
+	t.Setenv("FAKE_PROMPT_ERROR", "timeout")
+	has(t, e.mustRun("init", "--team", e.teamID()), "不重发", "超时按已送达收尾")
+	eq(t, e.str("roles", "W1", "inited"), "true", "非 Qoder 超时仍记为已初始化")
+}

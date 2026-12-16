@@ -348,6 +348,9 @@ func (a *app) cmdResolve(args []string) error {
 		a.outf(L("编组 %s 没有待确认的副作用。\n"), id)
 		return nil
 	}
+	if p.Step == "rex_resume" {
+		return a.fail(L("step=rex_resume 的恢复不能用 resolve 处理：到该 block 核对；确认已恢复则重跑 nakama rebind 对账，未恢复则手工完成恢复后重跑。"))
+	}
 	r := t.role(p.Role)
 	if !resolvable[p.Step] || r == nil {
 		return a.fail(L("step=%s 的未确认副作用不能用 resolve 处理：人工核对后用 down 解散并重建。"), p.Step)
@@ -522,7 +525,11 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 					return false
 				}
 				all = false
-				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked"))
+				note := fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
+				if res.Code == "agent_working" {
+					note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
+				}
+				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), note)
 				continue
 			}
 			t.Pending.Delivery = "UNKNOWN"
@@ -824,7 +831,9 @@ func (a *app) cmdClean(args []string) error {
 }
 
 // 任务目录的写入者（在册与已停用的 Worker / Advisor）都不在执行才可清理。在册角色状态查不到（Herdr 不可用、
-// 改名丢失）按忙碌处理；已停用实例的 pane 可能已被用户关闭，查不到视为已停止。Owner 正是执行 clean 的一方，不检查。
+// 改名丢失）按忙碌处理；已停用实例的 pane 查不到时，Herdr、Orca 视为已停止（它们的 pane 可能已被用户关闭）。
+// Rex 的 block 不因停用消失且查询失败无法区分“已关闭”与“Rex 不可达”，所以只有 block 确证不存在或是空闲 shell 才放行。
+// Owner 正是执行 clean 的一方，不检查。
 func (a *app) tasksIdle(t *Team) bool {
 	type w struct {
 		name, addr string
@@ -851,7 +860,19 @@ func (a *app) tasksIdle(t *Team) bool {
 		case ok && (o.Status == "working" || o.Status == "blocked" || (a.isOrca() && o.Status != "done" && o.Status != "idle")):
 			a.errf(L("%s 当前状态为 %s；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, o.Status, t.TeamID)
 			return false
+		case !ok && x.retired && a.isRex() && !a.rexRetiredStopped(x.addr):
+			a.errf(L("无法确认 %s 的状态；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, t.TeamID)
+			return false
 		}
 	}
 	return true
+}
+
+// rexRetiredStopped：已停用成员的 Rex block 读不到时，只有 block 确证已关闭或仍是空闲 shell 才视为停止。
+func (a *app) rexRetiredStopped(addr string) bool {
+	if a.rt.PaneGone(addr) {
+		return true
+	}
+	state, _ := a.rt.Occupancy(addr)
+	return state == "idle"
 }

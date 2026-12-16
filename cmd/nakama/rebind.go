@@ -205,9 +205,24 @@ func (a *app) cmdRebind(args []string) error {
 		return a.discardRebind(t)
 	}
 	// 预检只读；已有计划时成员已接回，直接对账。
-	if a.isRex() && !o.preflight && t.RebindPending == nil {
-		if err := a.rexResume(t, o.retire); err != nil {
-			return err
+	// 适用性先于恢复：只放过 rex_resume 这一项（浅拷贝清掉它后检查），其他 pending、阶段不符一律拒绝且不运行任何恢复命令。
+	if a.isRex() && t.RebindPending == nil {
+		if o.preflight {
+			if p := t.Pending; p != nil && p.Step == "rex_resume" {
+				a.outf(L("编组 %s 存在未决的 Rex 恢复（role=%s）：预检只读，不重新运行恢复命令。到该 block 核对后重跑 rebind。\n"), t.TeamID, p.Role)
+				return nil
+			}
+		} else {
+			probe := *t
+			if probe.Pending != nil && probe.Pending.Step == "rex_resume" {
+				probe.Pending = nil
+			}
+			if msg := rebindApplicable(&probe, retireSet(o.retire)); msg != "" {
+				return a.fail("%s", msg)
+			}
+			if err := a.rexResume(t, o.retire); err != nil {
+				return err
+			}
 		}
 	}
 	if t.RebindPending != nil {

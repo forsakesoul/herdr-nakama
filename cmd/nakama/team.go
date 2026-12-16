@@ -294,6 +294,10 @@ func (a *app) pendingGuard(t *Team) bool {
 		t.Pending = nil
 		return a.save(t) == nil
 	}
+	if t.Pending.Step == "rex_resume" {
+		a.warnf(L("角色 %s 的 Rex 恢复未确认（rex_resume）：不重发、不 init。到该 block 核对；确认已恢复则重跑 rebind 对账。"), t.Pending.Role)
+		return false
+	}
 	d := t.Pending.Delivery
 	if d == "" {
 		d = "UNKNOWN"
@@ -1180,7 +1184,9 @@ func (a *app) initRole(t *Team, rn string) int {
 		}
 		return 2
 	}
-	if res.Kind == runtime.SubmitTimeout {
+	// Qoder 的 rules --initial 只在 pending 仍在时可读；超时后不能证明它已读取，所以不能记为已初始化，
+	// 停在 UNKNOWN 等人工核实（resolve --delivered 会记 Inited 并清 pending）。其他引擎的超时仍视为已送达。
+	if res.Kind == runtime.SubmitTimeout && eng.launcher != "qoder" {
 		// 已越过 stall 窗口仍在处理：输入已送达，按已发送收尾。
 		a.outf("%s\n", fmt.Sprintf(L("%s 初始化已送达，对端仍在处理（%s）；不重发。"), r.Name, res.Code))
 	} else if res.Kind != runtime.SubmitSent {
@@ -1191,10 +1197,19 @@ func (a *app) initRole(t *Team, rn string) int {
 			t.Pending.Delivery = "UNKNOWN"
 			_ = a.save(t)
 			return 1
+		case runtime.SubmitTimeout:
+			a.warnf(L("%s 初始化已提交但超时未确认（%s）；不要重发。核实其已读取初始化规则后运行 %s resolve --team %s --delivered。"), r.Name, res.Code, a.cliPrefix(), t.TeamID)
+			t.Pending.Delivery = "UNKNOWN"
+			_ = a.save(t)
+			return 1
 		case runtime.SubmitBlocked:
 			// 宿主在对话框前拒绝且未发送任何输入：确证未送达，清掉 pending，处理对话框后可重试。
 			t.Pending = nil
 			if a.save(t) != nil {
+				return 2
+			}
+			if res.Code == "agent_working" {
+				a.errf(L("%s 在 pane %s 仍在处理上一轮，输入未发出。等它空闲后重跑 init。"), r.Name, string(r.Pane))
 				return 2
 			}
 			a.errf(L("%s 在 pane %s 仍在等待授权或确认，输入未发出。处理后重按 prefix+i（或 init）。"), r.Name, string(r.Pane))
@@ -1446,7 +1461,10 @@ func (a *app) statusTeam(t *Team) {
 	}
 	if p := t.Pending; p != nil {
 		a.outf("  pending: step=%s delivery=%s\n", p.Step, p.Delivery)
-		if p.Delivery == "UNKNOWN" || p.Delivery == "NOT_SENT" {
+		if p.Step == "rex_resume" {
+			a.warnf(L("存在未确认的 Rex 恢复（role=%s）：不重发。"), p.Role)
+			a.outf(L("  到该 block 核对；确认已恢复则重跑 nakama rebind --team %s 对账，未恢复则手工完成恢复后重跑。\n"), t.TeamID)
+		} else if p.Delivery == "UNKNOWN" || p.Delivery == "NOT_SENT" {
 			role := p.Role
 			if role == "" {
 				role = "?"
