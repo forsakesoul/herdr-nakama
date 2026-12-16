@@ -58,7 +58,7 @@ func TestOrcaStoreRoundTripAndIsolation(t *testing.T) {
 	e, id, _ := ccSetup(t)
 	_ = e
 	h := newStore()
-	o := h.orca()
+	o := h.sub("orca")
 	if o.dir != filepath.Join(h.dir, "runtimes", "orca") || o.runtime != "orca" || o.base().dir != h.dir {
 		t.Fatalf("orca store = %+v", o)
 	}
@@ -130,7 +130,7 @@ func TestOrcaStoreRoundTripAndIsolation(t *testing.T) {
 // 同一 cwd 下 Herdr 与 Orca 各有 team_id 为 orca 的编组：任务目录互不相干，Herdr 侧 clean 不碰 Orca 数据。
 func TestOrcaTaskDirIsolation(t *testing.T) {
 	e, id, _ := ccSetup(t)
-	h, o := newStore(), newStore().orca()
+	h, o := newStore(), newStore().sub("orca")
 	cwd := herdrTeamMap(t, id)["cwd"].(string)
 	hDir, oDir := filepath.Join(cwd, ".nakama", "orca"), filepath.Join(cwd, ".nakama-orca", "orca")
 	if taskDirFor(&Team{CWD: cwd, TeamID: "orca"}) != hDir || taskDirFor(&Team{CWD: cwd, TeamID: "orca", Runtime: "orca"}) != oDir {
@@ -180,7 +180,7 @@ func TestOrcaTaskDirIsolation(t *testing.T) {
 // bindTeam：--team 定位的四种情况，加同名时 NAKAMA_RUNTIME=herdr 不读 Orca 文件。
 func TestBindTeam(t *testing.T) {
 	e, id, _ := ccSetup(t)
-	h, o := newStore(), newStore().orca()
+	h, o := newStore(), newStore().sub("orca")
 	cwd := herdrTeamMap(t, id)["cwd"].(string)
 	mk := func(dir, task string) {
 		os.MkdirAll(filepath.Join(dir, task), 0o700)

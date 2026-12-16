@@ -378,9 +378,6 @@ func (t *Team) migrateLegacy(lr legacyRoles) error {
 // runtime 为空是 Herdr 的状态根；"orca"、"rex" 是其下 runtimes/<runtime>/ 的独立根。各运行时互不读取对方的文件。
 type store struct{ dir, runtime string }
 
-// hostRuntimes 是 Herdr 之外的运行时，各自有独立的状态根。
-var hostRuntimes = []string{"orca", "rex"}
-
 // sub 由当前解析出的状态根派生指定运行时的 store；"" 或 "herdr" 即 Herdr 的状态根。
 func (s store) sub(rt string) store {
 	b := s.base()
@@ -390,14 +387,9 @@ func (s store) sub(rt string) store {
 	return store{dir: filepath.Join(b.dir, "runtimes", rt), runtime: rt}
 }
 
-func (s store) orca() store { return s.sub("orca") }
-
 // anyExists：id 在任一运行时的状态根下已存在（新建编组的 id 须在所有运行时间唯一）。
 func (s store) anyExists(id string) bool {
-	if s.base().exists(id) {
-		return true
-	}
-	for _, rt := range hostRuntimes {
+	for _, rt := range runtimeNames {
 		if s.sub(rt).exists(id) {
 			return true
 		}

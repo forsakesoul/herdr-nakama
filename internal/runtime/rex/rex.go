@@ -21,20 +21,17 @@ import (
 
 // Runtime 无状态。Exec、Getenv、OpenFiles 为空时使用真实 CLI、进程环境与 lsof；测试注入样本。
 type Runtime struct {
-	Stdout, Stderr io.Writer
-	Exec           func(stdin []byte, args ...string) (stdout []byte, code int)
-	Getenv         func(string) string
-	OpenFiles      func(pid int) []string
-	Poll           time.Duration
+	Exec      func(stdin []byte, args ...string) (stdout []byte, code int)
+	Getenv    func(string) string
+	OpenFiles func(pid int) []string
+	Poll      time.Duration
 }
 
 var _ runtime.Host = Runtime{}
 
-func New(stdout, stderr io.Writer) Runtime { return Runtime{Stdout: stdout, Stderr: stderr} }
+func New() Runtime { return Runtime{} }
 
-// Bin 依次取 NAKAMA_REX_BIN、REX_BIN_DIR/rex（Rex 注入到每个终端）、PATH 中的 rex、Rex for Mac 的默认安装位置。
-func Bin() string { return bin(os.Getenv) }
-
+// bin 依次取 NAKAMA_REX_BIN、REX_BIN_DIR/rex（Rex 注入到每个终端）、PATH 中的 rex、Rex for Mac 的默认安装位置。
 func bin(getenv func(string) string) string {
 	if b := getenv("NAKAMA_REX_BIN"); b != "" {
 		return b
@@ -512,17 +509,13 @@ func (r Runtime) Screen(pane string, ansi bool) (string, bool) {
 	return VisibleScreen(string(out), size.Rows, ansi), true
 }
 
-func (r Runtime) recentArgs(b block) []string {
-	return []string{"capture", "-s", b.Session, "-b", b.ID, "--unwrap", "--trim"}
-}
-
 func (r Runtime) Recent(target string, lines int, stdout, stderr io.Writer) {
 	b, ok, _ := r.locate(target)
 	if !ok {
 		io.WriteString(stderr, "rex: block not found: "+target+"\n")
 		return
 	}
-	out, _ := r.run(nil, r.recentArgs(b)...)
+	out, _ := r.run(nil, "capture", "-s", b.Session, "-b", b.ID, "--unwrap", "--trim")
 	rows := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	if len(rows) > lines {
 		rows = rows[len(rows)-lines:]

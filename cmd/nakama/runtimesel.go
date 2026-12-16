@@ -64,7 +64,7 @@ func (a *app) useRuntime(name string) {
 	case "orca":
 		a.rt = orca.New(a.stdout, a.stderr)
 	case "rex":
-		a.rt = rex.New(a.stdout, a.stderr)
+		a.rt = rex.New()
 	default:
 		if !wasHerdr {
 			a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
@@ -72,8 +72,6 @@ func (a *app) useRuntime(name string) {
 	}
 	a.callerDone, a.callerH = false, ""
 }
-
-func (a *app) useOrca() { a.useRuntime("orca") }
 
 func (a *app) isOrca() bool { return a.st.runtime == "orca" }
 func (a *app) isRex() bool  { return a.st.runtime == "rex" }
@@ -143,7 +141,7 @@ func (a *app) selectHost() error {
 	verify := map[string]func() bool{
 		"herdr": a.herdrContextReadable,
 		"orca":  func() bool { _, err := orca.New(a.stdout, a.stderr).Caller(); return err == nil },
-		"rex":   func() bool { _, err := rex.New(a.stdout, a.stderr).Caller(); return err == nil },
+		"rex":   func() bool { _, err := rex.New().Caller(); return err == nil },
 	}
 	for n, p := range probes {
 		if p.present && (explicit == "" || explicit == n) {

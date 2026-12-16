@@ -566,7 +566,7 @@ func TestStatusRepoRuntimeFollowsSelectHost(t *testing.T) {
 	e, a, _, _ := crossSetup(t)
 	h := newStore()
 	ot := asOrca(herdrTeamMap(t, a), "orcateam", filepath.Join(e.proj, ".nakama-orca", "orcateam"))
-	writeTeamMap(t, h.orca(), ot)
+	writeTeamMap(t, h.sub("orca"), ot)
 	cwd, _ := os.Getwd()
 	if err := os.Chdir(e.proj); err != nil {
 		t.Fatal(err)
