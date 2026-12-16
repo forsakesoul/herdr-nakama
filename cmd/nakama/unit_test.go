@@ -339,3 +339,35 @@ func TestResumeCommand(t *testing.T) {
 		eq(t, g.resumeCommand("prov", "", 60, "s'1"), want, raw)
 	}
 }
+
+// resumeHost 是只给 rexResume 用的假 Rex：block 上只剩空闲 shell，运行恢复命令后才有 agent。
+type resumeHost struct {
+	runtime.Host
+	touched, ran map[string]int
+}
+
+func (h *resumeHost) Agent(p string) (runtime.Agent, bool) {
+	h.touched[p]++
+	return runtime.Agent{PaneID: p, Status: "idle"}, h.ran[p] > 0
+}
+
+func (h *resumeHost) Occupancy(p string) (string, string) { h.touched[p]++; return "idle", "" }
+
+func (h *resumeHost) Run(p, _ string) bool { h.ran[p]++; return true }
+
+// 本次 --retire 停用的成员在 Rex 重绑接回时不查询、不启动；其余成员照常接回。
+func TestRexResumeSkipsRetired(t *testing.T) {
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", t.TempDir())
+	h := &resumeHost{touched: map[string]int{}, ran: map[string]int{}}
+	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, rt: h}
+	tm := &Team{Roles: map[string]*Role{}}
+	for _, k := range []string{"O1", "W1", "W2"} {
+		tm.Roles[k] = &Role{Pane: NullStr("block:" + k), Engine: "codex/gpt-6-luna:low", Identity: &Ident{Session: "s-" + k}}
+	}
+	if err := a.rexResume(tm, []string{"W2"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.touched["block:W2"]+h.ran["block:W2"] != 0 || h.ran["block:O1"] != 1 || h.ran["block:W1"] != 1 {
+		t.Fatalf("touched=%v ran=%v", h.touched, h.ran)
+	}
+}

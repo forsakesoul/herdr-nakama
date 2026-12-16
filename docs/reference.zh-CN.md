@@ -294,7 +294,7 @@ Rex 是完整运行时：本参考的全部内容都适用，差异如下（规�
 - **寻址与身份：** 成员以 block ID 寻址，Rex 重启后不变。`terminal_id` 为 `pid:<block 顶层进程>`，重启后变化。Rex 没有 agent 名字：block 标签设为成员键（O1、A1…、W1…）只作显示，身份比对不看名字。状态取自 block 的程序状态（OSC 7501）；`error` 按 `idle`，启动对话框阻塞按 `blocked`。
 - **会话：** Rex 不报告会话，Nakama 从上报状态的进程反查，只接受唯一候选：Claude Code 的 `sessions/<pid>.json`、Codex 打开着的 rollout 文件（Codex 成员以 `--no-daemon` 启动）、agy 的 `brain/<id>` 目录、Qoder 的会话分段、Pi 自己上报的恢复命令。
 - **发送：** 正文以一次粘贴输入后回车；观察到本轮开始（`working`，或更新的 `done`/`blocked`）才算送达。回车被吞时最多补按两次，否则结果不明，按不明投递处理。`blocked` 的成员不输入。
-- **重绑：** Rex server 重启后 block 保留 ID 与标签，但里面是 shell。`rebind` 先为每个已 init、block 为空闲 shell 的成员，用引擎的恢复命令和冻结的会话重新启动，等 agent 与启动对话框就绪后照常重绑（同一 pane、同一会话、新终端）。已在运行程序的 block 不动。锚点仍需 `--confirm-anchor`。
+- **重绑：** Rex server 重启后 block 保留 ID 与标签，但里面是 shell。`rebind` 先为每个已 init、block 为空闲 shell、且未被本次 `--retire` 停用的成员，用引擎的恢复命令和冻结的会话重新启动，等 agent 与启动对话框就绪后照常重绑（同一 pane、同一会话、新终端）。已在运行程序的 block 不动。锚点仍需 `--confirm-anchor`。
 - **自动压缩：** 与 Herdr 相同的闸门，另要求 long-task 的 `contract` 在 `hosts` 中列出 `rex`（否则 `long_task_no_host`）。锁键为 D0，long-task 的 Rex 宿主按同样的身份算出。
 - **入口：** `rex/nakama.lua` 定义 `nakama_pick`、`nakama_up`、`nakama_init`、`nakama_status`、`nakama_rebind` 五个 action，由 `~/.config/rex/init.lua` 用 `dofile` 引入；Nakama 不改写该文件。每个 action 在焦点 block 的目录打开浮层终端，以该 block 为锚点，nakama 退出后终端保留。在 `dofile` 前设置 `NAKAMA_BIN` 可指定二进制（默认为 `rex/` 同级的 `bin/nakama`）。
 - **存放位置：** 状态在 `<状态根>/runtimes/rex/`（schema 7，`runtime = "rex"`），任务目录在 `<cwd>/.nakama-rex/<team_id>/`。`status` 与 `clean --all` 列出 Rex 编组，行带 `runtime=rex`。

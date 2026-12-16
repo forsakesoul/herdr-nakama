@@ -5,15 +5,19 @@ import "time"
 // rexResume：Rex server 重启后 session、block ID 与 label 都保留，block 里的引擎换成了 shell。
 // 对仍空着（只有空闲 shell）的成员 block，用该引擎的恢复命令接回冻结的会话；之后的预检、确认与提交沿用通用 rebind
 // （pane 不变、terminal 变化、session 不变）。已有引擎在跑的 block（含 Rex 按自身规则自动恢复的）只核验、不重复启动。
-// 不是空闲 shell 的 block 一律不输入：重复运行本步骤是安全的。
-func (a *app) rexResume(t *Team) error {
+// 不是空闲 shell 的 block 一律不输入：重复运行本步骤是安全的。本次 --retire 停用的成员不查询、不接回。
+func (a *app) rexResume(t *Team, retire []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return a.fail("%v", err)
 	}
 	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
+	retired := retireSet(retire)
 	for _, rn := range t.members() {
 		r := t.role(rn)
+		if retired[rn] {
+			continue
+		}
 		if r.Identity == nil || r.Identity.Session == "" {
 			continue // 未初始化或没有会话可接回：留给通用预检报告
 		}

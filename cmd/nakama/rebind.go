@@ -206,7 +206,7 @@ func (a *app) cmdRebind(args []string) error {
 	}
 	// 预检只读；已有计划时成员已接回，直接对账。
 	if a.isRex() && !o.preflight && t.RebindPending == nil {
-		if err := a.rexResume(t); err != nil {
+		if err := a.rexResume(t, o.retire); err != nil {
 			return err
 		}
 	}
