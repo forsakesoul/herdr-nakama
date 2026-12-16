@@ -311,13 +311,13 @@ func (a *app) cmdRules(args []string) error {
 			return err
 		}
 		r := t.role(key)
-		if len(v["--section"]) != 0 || os.Getenv("HERDR_PANE_ID") != string(r.Pane) ||
+		if len(v["--section"]) != 0 || a.callerPane() != string(r.Pane) ||
 			r.Inited || r.Stale || r.Identity == nil || r.Identity.Kind != "qodercli" || t.Pending == nil ||
 			t.Pending.Step != "prompt" || t.Pending.Role != key {
 			return a.fail(L("当前实例没有可读取的初始化请求。"))
 		}
 		if obj, msg := a.verifyIdentity(t, key, r.Identity, false); msg != "" {
-			if _, ok := fillSession(*r.Identity, identOf(obj)); !ok || obj.Name != r.Name {
+			if _, ok := fillSession(*r.Identity, identOf(obj)); !ok || (a.named() && obj.Name != r.Name) {
 				return a.fail("%s", msg)
 			}
 		}

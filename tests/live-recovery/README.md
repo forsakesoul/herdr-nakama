@@ -29,6 +29,10 @@ tests/live-recovery/start.sh codex/gpt-6-luna:low gain
 
 3. 记录 `./nk status --team <id>`、独立测试和下表证据，可用 `python3 tests/live-recovery/audit.py <run>` 一次列出：SENT 链、工作区改动、`check.py`、status，以及 Codex rollout 中的每次 compacted 与前后 input tokens。12 分钟到时仍缺最终回报，记为超时。在另一终端对脚本打印的会话名执行 `herdr session stop <session>` 和 `herdr session delete <session>`。核实会话关闭后移除该次临时目录中的认证材料。按其余引擎和场景重复执行。
 
+## Rex 变体
+
+涉及 Rex 的 PR 另在 Rex 下跑同一张表：`start.sh <engine> <gain|tight> rex`。脚本为本次运行启动一个私有 Rex server（socket 在运行目录内），它创建的每个 block 都继承本次的隔离环境（状态目录、CODEX_HOME、PATH 与指回自身的 `REX_SERVER`），不碰本机正在使用的 Rex。随后用 `drive.sh <run>` 驱动：它按 Nakama 设置的 O1/W1 标签找成员，并在每轮给无人连接的 block 设定 160×48 的尺寸。Rex 下 Codex 不安装 Herdr 集成，不会出现钩子审查框。`audit.py` 自动识别 Rex 运行（状态在 `state/runtimes/rex/`，台账在 `.nakama-rex/`）。结束后对脚本打印的 server 执行 `rex server stop`，再按上文清理认证材料。
+
 ## 通过标准
 
 | 证据 | gain，有进展 | tight，无进展 |

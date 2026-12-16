@@ -26,6 +26,10 @@ func TestMain(m *testing.M) {
 		stdinIsTTY = func() bool { return os.Getenv("NAKAMA_TEST_TTY") != "" } // 子进程 stdin 是管道，按测试声明视作终端
 		os.Exit(run(os.Args[2:]))
 	}
+	if os.Getenv("NAKAMA_FAKE_REX_MODE") != "" { // fake rex 脚本 exec 测试二进制时设置
+		fakeRex(os.Args[1:])
+		os.Exit(0)
+	}
 	if os.Getenv("NAKAMA_FAKE_ORCA_MODE") != "" { // fake orca 脚本 exec 测试二进制时设置
 		fakeOrca(os.Args[1:])
 		return
@@ -34,6 +38,11 @@ func TestMain(m *testing.M) {
 		fakeHerdr(os.Args[1:])
 		return
 	}
+	// 测试从不连接运行测试者所在的真实 Rex：清掉 Rex 注入的上下文，未显式注入假 rex 的调用一律失败。
+	for _, k := range []string{"REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR"} {
+		os.Unsetenv(k)
+	}
+	os.Setenv("NAKAMA_REX_BIN", filepath.Join(os.TempDir(), "nakama-test-no-rex"))
 	os.Exit(m.Run())
 }
 
@@ -283,9 +292,12 @@ func fakeHerdr(args []string) {
 			}
 		}
 		if seq := os.Getenv("NAKAMA_FAKE_STATUS_SEQ"); seq != "" {
-			// 按成功 get 的次序逐个给出状态，末项重复；blocked/unknown 时无 session，进入 idle 等稳定状态后才上报 NAKAMA_FAKE_LATE_SESSION。
+			// 按 get 的次序逐个给出状态，末项重复，miss 为一次读取失败；blocked/unknown 时无 session，进入 idle 等稳定状态后才上报 NAKAMA_FAKE_LATE_SESSION。
 			states := strings.Split(seq, ",")
 			status = states[min(counter(log+".statusget"), len(states))-1]
+			if status == "miss" { // 一次读取失败
+				errOut("agent_not_found")
+			}
 			if status == "blocked" || status == "unknown" {
 				sess = "null"
 			} else if late := os.Getenv("NAKAMA_FAKE_LATE_SESSION"); late != "" && sess == "null" {

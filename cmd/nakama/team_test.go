@@ -923,6 +923,20 @@ func TestAuthorizationWaitBounded(t *testing.T) { // B1：授权等待有上限�
 	has(t, e.mustFail("up"), "等待授权超时", "超时信息说明是授权等待")
 }
 
+func TestAuthorizationWaitToleratesMissedRead(t *testing.T) { // 授权等待中偶发读不到状态不中止；连续读不到才停
+	e := newEnv(t)
+	e.config("codex")
+	t.Setenv("NAKAMA_FAKE_START_NOT_READY", "1")
+	t.Setenv("NAKAMA_FAKE_STATUS_SEQ", "blocked,miss,blocked,idle")
+	e.mustRun("up")
+	eq(t, e.str("roles", "O1", "identity", "kind"), "codex", "偶发失败后仍取得身份")
+
+	e = newEnv(t)
+	e.config("codex")
+	t.Setenv("NAKAMA_FAKE_STATUS_SEQ", "blocked,miss")
+	has(t, e.mustFail("up"), "等待授权时无法读取状态", "连续读不到状态时停止")
+}
+
 func TestCcSessionWaitSkipsBlockedWindow(t *testing.T) { // B1 cc / 裁决 3：blocked 期间不计入 NAKAMA_START_POLL_TRIES 窗口，授权后仍能取得 session
 	e := newEnv(t)
 	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "codex/gpt-6.1-luna:medium", "advisor": "none" }, "projects": {} }`)

@@ -1,0 +1,18 @@
+[
+ {
+  "from": "不直接 herdr agent prompt：",
+  "to": "不直接 rex send："
+ },
+ {
+  "from": "可用 herdr agent prompt \"<实际 Worker 名称>\" '/compact' --wait --timeout 120000",
+  "to": "可用 rex send -b <Worker block> '/compact' && rex send-key -b <Worker block> enter（block 即映射中的 pane）"
+ },
+ {
+  "from": "先用 herdr pane send-keys <pane> esc 中断当前空转或错误工具",
+  "to": "先用 rex send-key -b <pane> esc 中断当前空转或错误工具"
+ },
+ {
+  "from": "正文内联在 herdr agent prompt 中",
+  "to": "正文内联在 rex send 中（随后 rex send-key -b <block> enter）"
+ }
+]

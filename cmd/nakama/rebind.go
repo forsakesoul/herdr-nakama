@@ -204,6 +204,27 @@ func (a *app) cmdRebind(args []string) error {
 	if o.discard {
 		return a.discardRebind(t)
 	}
+	// 预检只读；已有计划时成员已接回，直接对账。
+	// 适用性先于恢复：只放过 rex_resume 这一项（浅拷贝清掉它后检查），其他 pending、阶段不符一律拒绝且不运行任何恢复命令。
+	if a.isRex() && t.RebindPending == nil {
+		if o.preflight {
+			if p := t.Pending; p != nil && p.Step == "rex_resume" {
+				a.outf(L("编组 %s 存在未决的 Rex 恢复（role=%s）：预检只读，不重新运行恢复命令。到该 block 核对后重跑 rebind。\n"), t.TeamID, p.Role)
+				return nil
+			}
+		} else {
+			probe := *t
+			if probe.Pending != nil && probe.Pending.Step == "rex_resume" {
+				probe.Pending = nil
+			}
+			if msg := rebindApplicable(&probe, retireSet(o.retire)); msg != "" {
+				return a.fail("%s", msg)
+			}
+			if err := a.rexResume(t, o.retire); err != nil {
+				return err
+			}
+		}
+	}
 	if t.RebindPending != nil {
 		if err := validatePlanAgainstTeam(t, t.RebindPending); err != nil {
 			return a.fail(L("编组 %s 的重绑计划与编组记录不一致（%v）：视为损坏，拒绝对账与提交，不补默认值。可人工核对后用 --discard-pending 放弃。"), t.TeamID, err)
@@ -485,11 +506,13 @@ func (a *app) observeRebindRole(t *Team, rn string, confirm map[string]string, r
 		res.problems = append(res.problems, fmt.Sprintf(L("角色 %s：kind 变化（记录 %s，观测 %s），拒绝。"), rn, old.Kind, nid.Kind))
 		return
 	}
-	a.checkRebindSession(rn, old, nid, old.TerminalID == nid.TerminalID && obj.Name == r.Name, confirm, res)
+	// 没有 agent 名字的运行时（Rex）按 block 寻址：名字不参与连续性判断，也不改名（label 保持成员键）。
+	nameOK := !a.named() || obj.Name == r.Name
+	a.checkRebindSession(rn, old, nid, old.TerminalID == nid.TerminalID && nameOK, confirm, res)
 	cur := obj.Name
 	step := RebindStep{Role: rn, Pane: pane, Name: r.Name, Current: cur, Old: old, New: nid}
 	switch {
-	case cur == r.Name:
+	case cur == r.Name || !a.named():
 	case cur == "" || cur == bridgeAutoName(t.CWD, nid.TerminalID):
 		step.Rename = true
 		owner, st := a.rt.NameOwner(r.Name)
@@ -735,7 +758,8 @@ func validatePlanAgainstTeam(t *Team, p *RebindPlan) error {
 			return fmt.Errorf(L("角色 %s 的新 session 为空"), s.Role)
 		}
 		if s.Old.Session != "" && s.New.Session != s.Old.Session {
-			if s.Old.TerminalID != s.New.TerminalID || s.Current != s.Name {
+			// 没有 agent 名字的运行时（Rex）不以名字作连续性证据。
+			if s.Old.TerminalID != s.New.TerminalID || (t.Runtime == "" && s.Current != s.Name) {
 				return fmt.Errorf(L("角色 %s 的 session 漂移伴随 terminal 或任务名变化，证据不足"), s.Role)
 			}
 			if !confirmed(s.Role + ":session") {
@@ -839,7 +863,7 @@ func (a *app) revalidatePlan(t *Team, final bool) error {
 		}
 		changeable := obj.Name == "" || obj.Name == bridgeAutoName(t.CWD, s.New.TerminalID)
 		switch {
-		case obj.Name == s.Name:
+		case obj.Name == s.Name || !a.named():
 		case s.Result == "done" || final || !s.Rename || !changeable:
 			return a.fail(L("角色 %s 任务名 %q 与计划不符（漂移）：计划保留，零新增 rename。"), s.Role, obj.Name)
 		}
@@ -901,8 +925,8 @@ func (a *app) rebindStep(t *Team, s *RebindStep) error {
 	if !ok || identOf(obj) != s.New {
 		return a.fail(L("角色 %s 执行前身份漂移（计划与观测不同）；停止，计划保留，不重发。可人工核对后用 --discard-pending 放弃计划。"), s.Role)
 	}
-	if obj.Name == s.Name {
-		// 名称已是目标：同一身份同名即视为已完成，不重发 rename。
+	if obj.Name == s.Name || !a.named() {
+		// 名称已是目标（或运行时没有 agent 名字）：同一身份即视为已完成，不重发 rename。
 		s.Result = "done"
 		return a.save(t)
 	}
@@ -1031,7 +1055,7 @@ func (a *app) rebindRoleBinding(r *Role) (string, runtime.Agent) {
 	case !id.complete() || id.PaneID != pane:
 		return "unverified", o
 	// Orca 没有任务名，身份完全一致即 bound。
-	case id == old && (a.isOrca() || o.Name == r.Name):
+	case id == old && (!a.named() || o.Name == r.Name):
 		return "bound", o
 	case id == old:
 		return "unverified", o

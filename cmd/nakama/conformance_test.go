@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/forsakesoul/nakama/internal/runtime/herdr"
+	"github.com/forsakesoul/nakama/internal/runtime/rex"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -322,6 +323,31 @@ func TestConformanceGateRekey(t *testing.T) {
 }
 
 // MANIFEST.sha256 让外部副本（awesome-skills）能核对自己固定的版本；fixture 改动须同步重算。
+// Rex 的 VT 抓屏规范化后与 Herdr 同形，输入框判定照用；锁键沿用 D0（compact.py 的 Rex 宿主算出同一身份）。
+func TestConformanceRexScreen(t *testing.T) {
+	var f struct {
+		Screen []struct {
+			Name, Kind, VT, Screen string
+			Rows                   int
+		}
+	}
+	loadFixture(t, "rex/terminal.json", &f)
+	if len(f.Screen) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range f.Screen {
+		got := rex.VisibleScreen(c.VT, c.Rows, true)
+		eq(t, got, c.Screen, c.Name)
+		if c.Kind != "" {
+			eq(t, emptyComposer(c.Kind, got), strings.HasSuffix(c.Name, "_empty"), c.Name+" composer")
+		}
+	}
+	id := Ident{TerminalID: "pid:4242", PaneID: "block:01a2", Session: "s-1"}
+	if got, err := lockKeyFor("rex", id); err != nil || got != ltDigest(id) {
+		t.Errorf("rex lock key must be D0: %q %v", got, err)
+	}
+}
+
 func TestConformanceManifest(t *testing.T) {
 	var names []string
 	sums := map[string]string{}

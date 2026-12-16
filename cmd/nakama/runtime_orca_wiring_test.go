@@ -232,7 +232,7 @@ func TestStatusAndCleanListBothStores(t *testing.T) {
 	hasNot(t, strings.SplitN(out, "== 编组 "+oid, 2)[0], "runtime=orca", "Herdr 部分不含 runtime=orca")
 
 	// 任务目录：两边各放一个，clean 不带 --team 时都列出，Orca 行带标记，删除各回各自的目录。
-	hs, os_ := newStore().load, newStore().orca().load
+	hs, os_ := newStore().load, newStore().sub("orca").load
 	ht, _ := hs(hid)
 	ot, _ := os_(oid)
 	os.MkdirAll(filepath.Join(ht.TaskDir, "ht1"), 0o700)
@@ -252,8 +252,14 @@ func TestStatusAndCleanListBothStores(t *testing.T) {
 	}
 }
 
-// 渲染：Herdr 字节不变；Orca 对两种语言各替换 4 处，每个源片段恰好出现一次；漂移时失败。
+// 渲染：Herdr 字节不变；Orca、Rex 对两种语言各替换 4 处，每个源片段恰好出现一次；漂移时失败。
 func TestOrcaRulesRender(t *testing.T) {
+	for _, rt := range []string{"orca", "rex"} {
+		testRulesRender(t, rt)
+	}
+}
+
+func testRulesRender(t *testing.T, rt string) {
 	repo, _ := filepath.Abs("../..")
 	for _, lang := range []string{"zh", "en"} {
 		dir := filepath.Join(repo, "prompts", lang)
@@ -266,28 +272,28 @@ func TestOrcaRulesRender(t *testing.T) {
 			t.Fatalf("%s：Herdr 渲染必须逐字节不变：%v", lang, err)
 		}
 		var swaps []struct{ From, To string }
-		raw, err := os.ReadFile(filepath.Join(dir, orcaSwapsFile))
+		raw, err := os.ReadFile(filepath.Join(dir, swapsFile(rt)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(raw, &swaps); err != nil {
 			t.Fatal(err)
 		}
-		eq(t, len(swaps), 4, lang+" 片段数")
+		eq(t, len(swaps), 4, rt+"/"+lang+" 片段数")
 		for _, s := range swaps {
-			eq(t, strings.Count(files["protocol"], s.From), 1, lang+" 源片段恰好出现一次："+s.From)
+			eq(t, strings.Count(files["protocol"], s.From), 1, rt+"/"+lang+" 源片段恰好出现一次："+s.From)
 		}
-		out, err := renderRules("orca", dir, files)
+		out, err := renderRules(rt, dir, files)
 		if err != nil {
-			t.Fatalf("%s：%v", lang, err)
+			t.Fatalf("%s/%s：%v", rt, lang, err)
 		}
-		hasNot(t, out["protocol"], "herdr agent prompt", lang+" 渲染后不含 herdr agent prompt")
-		hasNot(t, out["protocol"], "herdr pane send-keys", lang+" 渲染后不含 send-keys")
+		hasNot(t, out["protocol"], "herdr agent prompt", rt+"/"+lang+" 渲染后不含 herdr agent prompt")
+		hasNot(t, out["protocol"], "herdr pane send-keys", rt+"/"+lang+" 渲染后不含 send-keys")
 		for _, s := range swaps {
-			eq(t, strings.Count(out["protocol"], s.To), 1, lang+" 替换文本恰好一次")
+			eq(t, strings.Count(out["protocol"], s.To), 1, rt+"/"+lang+" 替换文本恰好一次")
 		}
 		for _, n := range []string{"owner", "worker", "advisor"} {
-			eq(t, out[n], files[n], lang+" "+n+" 不变")
+			eq(t, out[n], files[n], rt+"/"+lang+" "+n+" 不变")
 		}
 		// 源 prompt 漂移（片段被改）→ 渲染失败，不静默跳过。
 		drift := ruleFiles{}
@@ -295,8 +301,8 @@ func TestOrcaRulesRender(t *testing.T) {
 			drift[k] = v
 		}
 		drift["protocol"] = strings.Replace(files["protocol"], swaps[2].From, "改动过的文字", 1)
-		if _, err := renderRules("orca", dir, drift); err == nil {
-			t.Errorf("%s：片段漂移时必须报错", lang)
+		if _, err := renderRules(rt, dir, drift); err == nil {
+			t.Errorf("%s/%s：片段漂移时必须报错", rt, lang)
 		}
 	}
 }

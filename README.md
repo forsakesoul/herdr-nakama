@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
+Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Rex](https://www.superlogical.com/rex) is supported with the same full workflow; see [Running on Rex](#running-on-rex). [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
 https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736
 
@@ -123,6 +123,19 @@ If a Worker or Advisor cannot be recovered (its pane was closed, or its session 
 
 You can also press `prefix+u` in any pane of the team and choose `b`: it shows the same preflight and, once you confirm, rebinds with the values it observed.
 
+## Running on Rex
+
+Nakama runs the same full workflow in [Rex](https://www.superlogical.com/rex): create and initialize a team, send messages, add or remove members, automatic compaction, and rebinding after a restart, with all five engines.
+
+- **Get `nakama`.** Use the [release package](#without-go-use-a-release-package) or `go build -trimpath -o bin/nakama ./cmd/nakama` in a checkout. Rex has no plugin manager; Nakama never starts a Rex server on its own.
+- **Actions and key bindings.** Add `dofile("/path/to/nakama/rex/nakama.lua")` to `~/.config/rex/init.lua` and run `rex config reload`. The command palette then has *Nakama: pick engines and create a team*, *up*, *init*, *status* and *rebind*. Each opens a floating terminal in the focused block's directory and uses that block as the anchor; bind them with `rex.bind`, for example `rex.bind("shift+cmd+t", "nakama_pick")`.
+- **From the command line.** In a Rex terminal in your project directory, `nakama up …` and `nakama init --team <id>` work as in Herdr. Members open as split blocks labelled O1, A1…, W1…; init runs once each agent reports its status in Rex.
+- **Automatic compaction** needs a [long-task](https://github.com/forsakesoul/awesome-skills/tree/main/long-task) that supports Rex (its `contract` lists `rex` under `hosts`); with an older one `status` shows `auto_compact=disabled(long_task_no_host)`. Codex members are started with `--no-daemon` so Nakama can find their session.
+- **After a Rex restart.** Blocks and their labels come back as shells. Run `nakama rebind --team <id> --preflight` first: it is read-only, starts no member and rebinds nothing. Then run `nakama rebind --team <id>` with the confirmation arguments the preflight asks for, as in the two steps above. That run starts each member again in its own session (`claude --resume`, `codex resume`, `pi --session`, `agy --conversation`, `qodercli --resume`) and rebinds the team. The anchor shell needs `--confirm-anchor` as in Herdr.
+- **Where data lives.** Team state is under `runtimes/rex/` in the state directory and task records in `.nakama-rex/<team id>/`, separate from Herdr and Orca teams. When a team id exists in more than one runtime, choose with `NAKAMA_RUNTIME=herdr|orca|rex`. Herdr running inside a Rex terminal is treated as Herdr.
+
+Details: [Running on Rex in the reference](docs/reference.md#running-on-rex).
+
 ## Running on Orca (preview)
 
 Nakama can also create and run a team in Orca terminals. The first release supports Codex and Claude Code members only.
@@ -194,6 +207,7 @@ Teams created with 0.0.16 keep their shared protocol and role templates across u
 ## Acknowledgements
 
 - [Herdr](https://herdr.dev) ([herdrdev/herdr](https://github.com/herdrdev/herdr), Apache-2.0) — the terminal multiplexer for coding agents that Nakama plugs into; every pane, agent and rename goes through its CLI.
+- [Rex](https://www.superlogical.com/rex) — the terminal multiplexer that Nakama also runs on; blocks, program status and input go through its CLI.
 - [Orca](https://orca.dev) ([stablyai/orca](https://github.com/stablyai/orca), MIT) — the agent terminal workspace that Nakama can also run on (preview); members are driven through its CLI.
 - [motion-use](https://github.com/leeguooooo/motion-use) (MIT) — used to direct and render the usage video, including its subtitle, text and narration checks.
 - [Azure AI Speech](https://azure.microsoft.com/products/ai-services/ai-speech) — neural text-to-speech for the video narration.

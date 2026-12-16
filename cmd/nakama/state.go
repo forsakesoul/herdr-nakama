@@ -18,7 +18,7 @@ import (
 // schema 4 把 roles 改为成员键（O1/W1/A1）到角色的 map，支持多 Worker 与多 Advisor。
 // schema 5 显式保存旧版本隐含的引擎默认值，使它们与本地默认值区分开。
 // schema 6 预览版记录各项目上下文及其工作树。
-// schema 7 只用于 Orca 运行时的编组（runtime="orca"、spec_version="1"），存放在 <状态根>/runtimes/orca/ 下，Herdr 的状态目录从不写它。
+// schema 7 只用于非 Herdr 运行时的编组（runtime="orca"|"rex"、spec_version="1"），存放在 <状态根>/runtimes/<runtime>/ 下，Herdr 的状态目录从不写它。
 // 旧二进制读到更高的 schema 即拒绝，因此不会在丢失新字段的情况下覆盖状态。
 const schemaVersion = schemaVersionV7
 
@@ -375,20 +375,31 @@ func (t *Team) migrateLegacy(lr legacyRoles) error {
 	return nil
 }
 
-// runtime 为空是 Herdr 的状态根；"orca" 是其下 runtimes/orca/ 的独立根。两者互不读取对方的文件。
+// runtime 为空是 Herdr 的状态根；"orca"、"rex" 是其下 runtimes/<runtime>/ 的独立根。各运行时互不读取对方的文件。
 type store struct{ dir, runtime string }
 
-// orca 由当前解析出的状态根派生；已是 Orca store 时返回自身。
-func (s store) orca() store {
-	if s.runtime == "orca" {
-		return s
+// sub 由当前解析出的状态根派生指定运行时的 store；"" 或 "herdr" 即 Herdr 的状态根。
+func (s store) sub(rt string) store {
+	b := s.base()
+	if rt == "" || rt == "herdr" {
+		return b
 	}
-	return store{dir: filepath.Join(s.dir, "runtimes", "orca"), runtime: "orca"}
+	return store{dir: filepath.Join(b.dir, "runtimes", rt), runtime: rt}
 }
 
-// base 是 Herdr 的状态根（Orca store 向上两级）。
+// anyExists：id 在任一运行时的状态根下已存在（新建编组的 id 须在所有运行时间唯一）。
+func (s store) anyExists(id string) bool {
+	for _, rt := range runtimeNames {
+		if s.sub(rt).exists(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// base 是 Herdr 的状态根（其他运行时的 store 向上两级）。
 func (s store) base() store {
-	if s.runtime == "orca" {
+	if s.runtime != "" {
 		return store{dir: filepath.Dir(filepath.Dir(s.dir))}
 	}
 	return s
@@ -553,7 +564,7 @@ func (s store) save(t *Team) error {
 	if err := mkdirSecure(s.teamsDir()); err != nil {
 		return err
 	}
-	if t.Runtime == "orca" {
+	if t.Runtime != "" {
 		t.SchemaVersion, t.SpecVersion = schemaVersionV7, "1"
 	}
 	// A snapshot uses the original context_file contract. Preserve format 6 only for teams already using it.
@@ -702,11 +713,11 @@ func validateTeam(raw []byte) error {
 			}
 		}
 	}
-	// schema 7 ⇔ runtime=="orca" ⇔ spec_version=="1"；低版本出现这两个字段即损坏。
+	// schema 7 ⇔ runtime∈{orca,rex} ⇔ spec_version=="1"；低版本出现这两个字段即损坏。
 	rt, hasRT := t["runtime"]
 	sv, hasSV := t["spec_version"]
 	if v == schemaVersionV7 {
-		if rt != "orca" || sv != "1" {
+		if (rt != "orca" && rt != "rex") || sv != "1" {
 			return bad
 		}
 	} else if hasRT || hasSV {

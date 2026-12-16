@@ -441,7 +441,7 @@ func TestStatusCompactionAndAutoCompact(t *testing.T) {
 	probed := false
 	longTaskContract = func(string) ltContract { probed = true; return ltContract{inputLock: 1} }
 	for g, want := range map[string]string{"pi/m:low": "idle_unreliable", "qoder/m": "no_reading"} {
-		got, _ := autoCompactState(&Role{Engine: g}, "owner", "", true)
+		got, _ := autoCompactState(&Role{Engine: g}, "owner", "", "herdr", true)
 		eq(t, got, " auto_compact=disabled("+want+")", g)
 	}
 	eq(t, probed, false, "引擎能力不满足时不探测 long-task")
@@ -516,7 +516,7 @@ func TestAutoCompactCandidates(t *testing.T) {
 	os.Mkdir(filepath.Join(proj, ".git"), 0o755)
 	const full = `{"input_lock": 1, "agents": ["claude", "codex", "pi", "agy"]}`
 	state := func(engine string, own bool) string {
-		s, _ := autoCompactState(&Role{Engine: engine}, "owner", proj, own)
+		s, _ := autoCompactState(&Role{Engine: engine}, "owner", proj, "herdr", own)
 		return strings.TrimPrefix(s, " auto_compact=")
 	}
 	eq(t, state("codex/m", true), "disabled(long_task_missing)", "没装")
@@ -563,6 +563,22 @@ func TestAutoCompactCandidates(t *testing.T) {
 	eq(t, state("codex/m", true), "disabled(long_task_no_engine)", "混入 null 元素")
 	writeLongTask(t, agents, `{"input_lock": 1}`)
 	eq(t, state("codex/m", true), "enabled", "缺字段按旧版：含 codex")
+	// hosts 缺字段的旧版只支持 Herdr：Rex 编组 disabled，Herdr 不受影响。
+	rexState := func() string {
+		s, _ := autoCompactState(&Role{Engine: "codex/m"}, "owner", proj, "rex", true)
+		return strings.TrimPrefix(s, " auto_compact=")
+	}
+	eq(t, rexState(), "disabled(long_task_no_host)", "旧版不支持 Rex")
+	writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex"], "hosts": ["herdr", "rex"]}`)
+	eq(t, rexState(), "enabled", "声明 rex 后启用")
+	writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex"], "hosts": ["rex"]}`)
+	eq(t, state("codex/m", true), "disabled(long_task_no_host)", "显式 hosts 不含 herdr")
+	// 显式 null、空数组、非字符串元素、非数组都是非法声明：不沿用默认宿主，整组不支持任何宿主。
+	for _, bad := range []string{`null`, `[]`, `["herdr", null]`, `"herdr"`} {
+		writeLongTask(t, agents, `{"input_lock": 1, "agents": ["codex"], "hosts": `+bad+`}`)
+		eq(t, state("codex/m", true), "disabled(long_task_no_host)", "hosts="+bad+" 对 herdr 不可用")
+		eq(t, rexState(), "disabled(long_task_no_host)", "hosts="+bad+" 对 rex 不可用")
+	}
 	// 执行失败与旧版分开：argparse 的退出码 2 是旧版（见上），其他失败或输出不是 JSON 报 contract_failed。
 	writeFile(t, filepath.Join(agents, "scripts/compact.py"), []byte("raise SystemExit(1)\n"))
 	resetLongTaskCache()
@@ -580,7 +596,7 @@ func TestAutoCompactCandidates(t *testing.T) {
 	untrusted := func(engine, cwd, what string, b ...string) {
 		t.Helper()
 		probedDirs = nil
-		got, dirs := autoCompactState(&Role{Engine: engine}, "owner", cwd, true)
+		got, dirs := autoCompactState(&Role{Engine: engine}, "owner", cwd, "herdr", true)
 		eq(t, got, " auto_compact=disabled(long_task_untrusted_copy)", what)
 		has(t, strings.Join(dirs, ","), b[0]+"(untrusted)", what+"：列出副本")
 		eq(t, len(probedDirs), 0, what+"：判定前不执行任何 contract")
@@ -589,7 +605,7 @@ func TestAutoCompactCandidates(t *testing.T) {
 	os.Mkdir(sub, 0o755)
 	writeLongTask(t, filepath.Join(proj, ".agents/skills/long-task"), full)
 	untrusted("codex/m", sub, "仓库内副本", filepath.Join(realPath(proj), ".agents/skills/long-task"))
-	_, dirs := autoCompactState(&Role{Engine: "codex/m"}, "owner", sub, true)
+	_, dirs := autoCompactState(&Role{Engine: "codex/m"}, "owner", sub, "herdr", true)
 	has(t, strings.Join(dirs, ","), realPath(agents), "可信安装同时列出")
 	os.RemoveAll(filepath.Join(proj, ".agents"))
 	os.Symlink(filepath.Join(home, ".agents"), filepath.Join(proj, ".agents"))

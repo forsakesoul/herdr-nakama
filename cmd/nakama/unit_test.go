@@ -321,3 +321,59 @@ func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=155040", "Codex Worker 按 worker_codex 60% 注入")
 	eq(t, e.str("roles", "W1", "native_compact_pct"), "60", "Codex Worker 记录 60%")
 }
+
+// Rex 重绑：在原启动命令上接回冻结的会话（session 按 POSIX 单引号编码）。
+func TestResumeCommand(t *testing.T) {
+	cases := map[string]string{
+		"cc/haiku":                     `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60 cc --model 'haiku' --resume 's'\''1'`,
+		"codex/m:low":                  `codex resume '--no-daemon' '--model' 'm' '-c' 'model_reasoning_effort="low"' '--dangerously-bypass-approvals-and-sandbox' '--no-alt-screen' 's'\''1'`,
+		"pi/m:low":                     `pi --approve --provider 'prov' --model 'm' --thinking 'low' --session 's'\''1'`,
+		"agy/gemini-4-hydrogen-medium": `AGY_CLI_AUTO_COMPACT_OVERRIDE=60% agy --model 'gemini-4-hydrogen-medium' --dangerously-skip-permissions --conversation 's'\''1'`,
+		"qoder/Qwen3.8-Flash":          `qodercli '--model' 'Qwen3.8-Flash' '--permission-mode' 'bypass_permissions' '--settings' '{"promptSuggestionEnabled":false}' --resume 's'\''1'`,
+	}
+	for raw, want := range cases {
+		g, ok := parseEngine(raw)
+		if !ok {
+			t.Fatalf("parse %s", raw)
+		}
+		eq(t, g.resumeCommand("prov", "", 60, "s'1"), want, raw)
+	}
+}
+
+// resumeHost 是只给 rexResume 用的假 Rex：block 上只剩空闲 shell，运行恢复命令后才有 agent。
+type resumeHost struct {
+	runtime.Host
+	touched, ran map[string]int
+}
+
+func (h *resumeHost) Agent(p string) (runtime.Agent, bool) {
+	h.touched[p]++
+	return runtime.Agent{PaneID: p, Kind: "codex", Session: "s-" + strings.TrimPrefix(p, "block:"), Status: "idle"}, h.ran[p] > 0
+}
+
+// 上下文核验：锚点与各 block 都在同一 workspace/tab/cwd。
+func (h *resumeHost) Pane(p string) (runtime.Pane, bool) {
+	return runtime.Pane{PaneID: p, TerminalID: "pid:1", WorkspaceID: "ws", TabID: "tab", CWD: "/p"}, true
+}
+
+func (h *resumeHost) Occupancy(p string) (string, string) { h.touched[p]++; return "idle", "" }
+
+func (h *resumeHost) Run(p, _ string) bool { h.ran[p]++; return true }
+
+// 本次 --retire 停用的成员在 Rex 重绑接回时不查询、不启动；其余成员照常接回。
+func TestRexResumeSkipsRetired(t *testing.T) {
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", t.TempDir())
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", t.TempDir())
+	h := &resumeHost{touched: map[string]int{}, ran: map[string]int{}}
+	a := &app{stdout: &syncBuf{}, stderr: &syncBuf{}, rt: h, st: newStore()}
+	tm := &Team{Roles: map[string]*Role{}, Anchor: Anchor{PaneID: "anchor", WorkspaceID: "ws", TabID: "tab", CWD: "/p"}}
+	for _, k := range []string{"O1", "W1", "W2"} {
+		tm.Roles[k] = &Role{Pane: NullStr("block:" + k), Engine: "codex/gpt-6-luna:low", Identity: &Ident{PaneID: "block:" + k, Kind: "codex", Session: "s-" + k}}
+	}
+	if err := a.rexResume(tm, []string{"W2"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.touched["block:W2"]+h.ran["block:W2"] != 0 || h.ran["block:O1"] != 1 || h.ran["block:W1"] != 1 {
+		t.Fatalf("touched=%v ran=%v", h.touched, h.ran)
+	}
+}

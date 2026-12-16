@@ -20,6 +20,12 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 			return a.fail(L("无法确认 Orca 调用者终端（上下文缺失或读回核对失败）。拒绝继续。"))
 		}
 	}
+	if pane == "" && a.isRex() {
+		// Rex 锚点只来自 REX_BLOCK 且经 rex whoami 读回核对的 block；--pane 视为 block ID。
+		if pane = a.callerPane(); pane == "" {
+			return a.fail(L("无法确认 Rex 调用者 block（REX_BLOCK 缺失或读回核对失败）。拒绝继续。"))
+		}
+	}
 	if pane == "" {
 		var ctx struct {
 			Pane string `json:"focused_pane_id"`
@@ -27,7 +33,7 @@ func (a *app) normalizeAnchor(cliPane, cliCwd string) error {
 		_ = json.Unmarshal([]byte(os.Getenv("HERDR_PLUGIN_CONTEXT_JSON")), &ctx)
 		pane = ctx.Pane
 	}
-	if pane == "" && !a.isOrca() {
+	if pane == "" && a.named() {
 		pane = os.Getenv("HERDR_PANE_ID")
 	}
 	var p runtime.Pane
@@ -295,6 +301,7 @@ type authGate struct {
 // settle 在观测为 blocked（授权对话框）或 unknown（启动中尚未分类）时，按同一 deadline 重新观察，
 // 直到离开这两种状态；返回的对象不是 blocked/unknown。不发送任何输入。
 func (g *authGate) settle(obj runtime.Agent) (runtime.Agent, bool) {
+	misses := 0
 	for obj.Status == "blocked" || obj.Status == "unknown" {
 		if !g.announced {
 			g.a.outf(L("%s 在 pane %s 等待授权或启动完成，请到该 pane 查看；Ctrl-C 取消。\n"), g.rn, g.pane)
@@ -310,9 +317,14 @@ func (g *authGate) settle(obj runtime.Agent) (runtime.Agent, bool) {
 		sleepFor(g.a.poll)
 		o, ok := g.a.rt.Agent(g.pane)
 		if !ok {
-			g.a.errf(L("%s 在 pane %s 等待授权时无法读取状态；停止。"), g.rn, g.pane)
-			return obj, false
+			// 单次读取失败不等于 agent 已不在（Rex 每次观测要调用多次 CLI）；连续读不到或 pane 已不存在才停。
+			if misses++; misses >= pollTries() || g.a.rt.PaneGone(g.pane) {
+				g.a.errf(L("%s 在 pane %s 等待授权时无法读取状态；停止。"), g.rn, g.pane)
+				return obj, false
+			}
+			continue
 		}
+		misses = 0
 		obj = o
 	}
 	return obj, true

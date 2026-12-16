@@ -286,11 +286,24 @@ CLI 无法证明 Herdr server 命名空间；锚点证据是 `pane get` 的 work
 **不会自动发生。** `init` 与 `up` 不执行重绑；`init` 在检测到“仅 terminal、名称或 session 变化的候选”时只提示 `可能需要显式 rebind --team <id>`，
 不标 stale、不写状态。`status` 只读，按记录 pane 观测，输出 `binding=bound|candidate|unverified`（锚点另有 `closed`：pane 已关闭），并区分生命周期 `status` 与绑定是否有效。`bound` 还要求当前任务名等于记录的角色名；名称为他人名或为空时至多 `unverified`。`candidate` 只是候选（同 pane 与 kind，terminal、名称或 session 已变；运行期 session 漂移也属于候选），不保证 `rebind` 能通过预检，需先 `--preflight` 核对。
 
+## 在 Rex 上运行
+
+Rex 是完整运行时：本参考的全部内容都适用，差异如下（规范见 `spec/v1/profiles/rex.md`）。
+
+- **选择：** `NAKAMA_RUNTIME=rex`，或 Rex 上下文：`REX_BLOCK` 必须与 `rex whoami` 读回的 block 一致，否则拒绝（`rex_context_missing`、`rex_unreachable`、`rex_context_mismatch`）。在 Herdr pane 里继承来的 `REX_BLOCK` 属于外层 Rex 终端，不予理会，以 Herdr 为准。同时存在其他上下文（如 Rex 与 Orca）时按 `dual_context` 拒绝。Nakama 调用 `rex` 时总带 `--autostart=false`，依次取 `NAKAMA_REX_BIN`、`REX_BIN_DIR/rex`、`PATH`、Rex for Mac 的安装位置，从不启动 server。
+- **寻址与身份：** 成员以 block ID 寻址，Rex 重启后不变。`terminal_id` 为 `pid:<block 顶层进程>`，重启后变化。Rex 没有 agent 名字：block 标签设为成员键（O1、A1…、W1…）只作显示，身份比对不看名字。状态取自 block 的程序状态（OSC 7501）；`error` 按 `idle`，启动对话框阻塞按 `blocked`。
+- **会话：** Rex 不报告会话，Nakama 从上报状态的进程反查，只接受唯一候选：Claude Code 的 `sessions/<pid>.json`、Codex 打开着的 rollout 文件（Codex 成员以 `--no-daemon` 启动）、agy 的 `brain/<id>` 目录、Qoder 的会话分段、Pi 自己上报的恢复命令。
+- **发送：** 正文以一次粘贴输入后回车；观察到本轮开始（`working`，或更新的 `done`/`blocked`）才算送达。回车被吞时最多补按两次，否则结果不明，按不明投递处理。`blocked` 的成员不输入。
+- **重绑：** Rex server 重启后 block 保留 ID 与标签，但里面是 shell。`rebind` 先为每个已 init、block 为空闲 shell、且未被本次 `--retire` 停用的成员，用引擎的恢复命令和冻结的会话重新启动，等 agent 与启动对话框就绪后照常重绑（同一 pane、同一会话、新终端）。已在运行程序的 block 不动。锚点仍需 `--confirm-anchor`。
+- **自动压缩：** 与 Herdr 相同的闸门，另要求 long-task 的 `contract` 在 `hosts` 中列出 `rex`（否则 `long_task_no_host`）。锁键为 D0，long-task 的 Rex 宿主按同样的身份算出。
+- **入口：** `rex/nakama.lua` 定义 `nakama_pick`、`nakama_up`、`nakama_init`、`nakama_status`、`nakama_rebind` 五个 action，由 `~/.config/rex/init.lua` 用 `dofile` 引入；Nakama 不改写该文件。每个 action 在焦点 block 的目录打开浮层终端，以该 block 为锚点，nakama 退出后终端保留。在 `dofile` 前设置 `NAKAMA_BIN` 可指定二进制（默认为 `rex/` 同级的 `bin/nakama`）。
+- **存放位置：** 状态在 `<状态根>/runtimes/rex/`（schema 7，`runtime = "rex"`），任务目录在 `<cwd>/.nakama-rex/<team_id>/`。`status` 与 `clean --all` 列出 Rex 编组，行带 `runtime=rex`。
+
 ## 在 Orca 上运行（首版）
 
 Nakama 可以把编组跑在 Orca 终端里，而不只是 Herdr pane。宿主按命令选择：
 
-- **`NAKAMA_RUNTIME=herdr|orca`** 显式指定。带 `--team <id>` 的命令只在所选运行时中查找编组；未设置时用持有该编组的状态目录，同一个 id 两边都有时拒绝并要求设置该变量。新建编组（`up`）无法从上下文推断宿主时，也用它选择。
+- **`NAKAMA_RUNTIME=herdr|orca|rex`** 显式指定。带 `--team <id>` 的命令只在所选运行时中查找编组；未设置时用持有该编组的状态目录，同一个 id 两边都有时拒绝并要求设置该变量。新建编组（`up`）无法从上下文推断宿主时，也用它选择。
 - **双上下文拒绝。** 同时存在 Herdr 上下文（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`）与 Orca 上下文（`ORCA_TERMINAL_HANDLE`）时，按 pane 定位编组的命令会停下并要求设置 `NAKAMA_RUNTIME`；上下文存在但读回核验失败同样拒绝，不会回退到另一个宿主。完全没有上下文时仍按 Herdr，与以前一致。
 - **首版支持范围：** `codex` 与 `cc`/`ccenv`（claude）成员，其余引擎在任何 split 之前拒绝。没有自动压缩（`status` 显示 `auto_compact=disabled(orca_unsupported)` 与 `ctx=unknown(orca_unsupported)`）；没有 `rebind`（Orca 重启后 handle 与终端实例都会变化，请 `down` 后新建）；没有自动中断：规则让 Owner 请用户手动中断。半组恢复会被拒绝，因为 Orca 无法证明 pane 空闲。
 - **init 就绪与状态：** `up` 输出 Orca 专用的 NEXT 提示：各角色 agent 出现在 `orca agent list` 后再运行 `init`。`agentStatus` 只把 Orca 的 `working`、`done`（claude 与 codex 实测仅见这两种，PR #69 O-4）映射为 `working` / `done`；其余取值以及 orphaned、未连接的终端仍为 `unknown`。

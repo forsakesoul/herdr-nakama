@@ -348,6 +348,9 @@ func (a *app) cmdResolve(args []string) error {
 		a.outf(L("编组 %s 没有待确认的副作用。\n"), id)
 		return nil
 	}
+	if p.Step == "rex_resume" {
+		return a.fail(L("step=rex_resume 的恢复不能用 resolve 处理：到该 block 核对；确认已恢复则重跑 nakama rebind 对账，未恢复则手工完成恢复后重跑。"))
+	}
 	r := t.role(p.Role)
 	if !resolvable[p.Step] || r == nil {
 		return a.fail(L("step=%s 的未确认副作用不能用 resolve 处理：人工核对后用 down 解散并重建。"), p.Step)
@@ -522,7 +525,11 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 					return false
 				}
 				all = false
-				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked"))
+				note := fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
+				if res.Code == "agent_working" {
+					note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
+				}
+				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), note)
 				continue
 			}
 			t.Pending.Delivery = "UNKNOWN"
@@ -540,12 +547,12 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 
 // ---- 任务目录 ----
 // <cwd>/.nakama/<team_id>/<task_id>/：编组层由插件创建并记录在状态里，任务层由 Owner 创建。
-// Orca 编组用 <cwd>/.nakama-orca/<team_id>，使同一 cwd 下两种运行时的 team_id 即使相同也不会互相覆盖或误删。
+// 非 Herdr 编组用 <cwd>/.nakama-<runtime>/<team_id>，使同一 cwd 下不同运行时的 team_id 即使相同也不会互相覆盖或误删。
 // 任务目录的父目录里写 .gitignore "*"，整个目录不进 git status / diff。
 
 func taskDirFor(t *Team) string {
-	if t.Runtime == "orca" {
-		return filepath.Join(t.CWD, ".nakama-orca", t.TeamID)
+	if t.Runtime != "" {
+		return filepath.Join(t.CWD, ".nakama-"+t.Runtime, t.TeamID)
 	}
 	return filepath.Join(t.CWD, ".nakama", t.TeamID)
 }
@@ -679,10 +686,9 @@ func (a *app) cmdClean(args []string) error {
 		return a.fail(L("--task 需要同时指定 --team。"))
 	}
 
-	// orca 记录该行所属运行时：同名编组可分居两个 store，之后的锁、读写与存活检查都要回到各自的运行时。
+	// rt 记录该行所属运行时：同名编组可分居多个 store，之后的锁、读写与存活检查都要回到各自的运行时。
 	type row struct {
-		team, task string
-		orca       bool
+		team, task, rt string
 	}
 	var rows []row
 	collect := func(ids []string) {
@@ -693,10 +699,10 @@ func (a *app) cmdClean(args []string) error {
 				continue
 			}
 			for _, k := range a.listTasks(t) {
-				rows = append(rows, row{id, k.name, a.isOrca()})
+				rows = append(rows, row{id, k.name, a.runtimeName()})
 				tag := ""
-				if a.isOrca() {
-					tag = " runtime=orca"
+				if !a.named() {
+					tag = " runtime=" + a.runtimeName()
 				}
 				a.outf("%3d  %s/%s  files=%d size=%s modified=%s%s\n", len(rows), id, k.name, k.files, humanSize(k.size), k.mod.Format("2006-01-02 15:04"), tag)
 			}
@@ -776,12 +782,13 @@ func (a *app) cmdClean(args []string) error {
 		}
 		done[r] = true
 		switch {
-		case r.orca && !a.isOrca():
-			a.useOrca()
-		case !r.orca && a.isOrca():
-			a.st, a.rt = origSt.base(), origRt
+		case r.rt == a.runtimeName():
+		case r.rt == "herdr" && origSt.runtime == "":
+			a.st, a.rt = origSt, origRt
+		default:
+			a.useRuntime(r.rt)
 		}
-		key := row{team: r.team, orca: r.orca}
+		key := row{team: r.team, rt: r.rt}
 		t, seen := locked[key]
 		if !seen {
 			// 锁内重读：与正在 init / 变更的进程互斥；Worker / Advisor 仍在执行时目录是恢复依据，默认不删。
@@ -824,7 +831,9 @@ func (a *app) cmdClean(args []string) error {
 }
 
 // 任务目录的写入者（在册与已停用的 Worker / Advisor）都不在执行才可清理。在册角色状态查不到（Herdr 不可用、
-// 改名丢失）按忙碌处理；已停用实例的 pane 可能已被用户关闭，查不到视为已停止。Owner 正是执行 clean 的一方，不检查。
+// 改名丢失）按忙碌处理；已停用实例的 pane 查不到时，Herdr、Orca 视为已停止（它们的 pane 可能已被用户关闭）。
+// Rex 的 block 不因停用消失且查询失败无法区分“已关闭”与“Rex 不可达”，所以只有 block 确证不存在或是空闲 shell 才放行。
+// Owner 正是执行 clean 的一方，不检查。
 func (a *app) tasksIdle(t *Team) bool {
 	type w struct {
 		name, addr string
@@ -836,7 +845,7 @@ func (a *app) tasksIdle(t *Team) bool {
 	}
 	for _, x := range t.Retired {
 		addr := x.Name
-		if a.isOrca() {
+		if !a.named() {
 			addr = string(x.Pane)
 		}
 		ws = append(ws, w{x.Name, addr, true})
@@ -851,7 +860,19 @@ func (a *app) tasksIdle(t *Team) bool {
 		case ok && (o.Status == "working" || o.Status == "blocked" || (a.isOrca() && o.Status != "done" && o.Status != "idle")):
 			a.errf(L("%s 当前状态为 %s；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, o.Status, t.TeamID)
 			return false
+		case !ok && x.retired && a.isRex() && !a.rexRetiredStopped(x.addr):
+			a.errf(L("无法确认 %s 的状态；任务目录仍可能在使用，未清理编组 %s（确需清理加 --force）。"), x.name, t.TeamID)
+			return false
 		}
 	}
 	return true
+}
+
+// rexRetiredStopped：已停用成员的 Rex block 读不到时，只有 block 确证已关闭或仍是空闲 shell 才视为停止。
+func (a *app) rexRetiredStopped(addr string) bool {
+	if a.rt.PaneGone(addr) {
+		return true
+	}
+	state, _ := a.rt.Occupancy(addr)
+	return state == "idle"
 }

@@ -10,12 +10,15 @@ import sys
 
 run = sys.argv[1]
 repo = os.path.join(run, "repo")
-team = os.path.basename(glob.glob(os.path.join(run, "state/teams/*.json"))[0])[:-5]
+# A Rex run (start.sh ... rex) keeps its team under runtimes/rex/ and its records in .nakama-rex/.
+rex = os.path.exists(os.path.join(run, "rex.sock"))
+team = os.path.basename(glob.glob(os.path.join(run, "state/runtimes/rex/teams/*.json" if rex else "state/teams/*.json"))[0])[:-5]
+taskdir = ".nakama-rex" if rex else ".nakama"
 sh = lambda *a: subprocess.run(a, cwd=repo, capture_output=True, text=True)
 
 print("team", team, "started", open(os.path.join(run, "accept.start")).read().strip() if os.path.exists(os.path.join(run, "accept.start")) else "?")
 final = {}
-for line in open(os.path.join(repo, ".nakama", team, "op/ledger.jsonl")):
+for line in open(os.path.join(repo, taskdir, team, "op/ledger.jsonl")):
     r = json.loads(line)
     final[r["req"]] = r.get("delivery")
     if r.get("delivery") == "SENT":
@@ -25,7 +28,7 @@ for line in open(os.path.join(repo, ".nakama", team, "op/ledger.jsonl")):
 print("final delivery:", final)
 
 print("--- workspace")
-print("".join(l for l in sh("git", "status", "--porcelain").stdout.splitlines(True) if l.rstrip() not in ("?? nk", "?? .nakama/", "?? .pressure.json")) or "(clean)")
+print("".join(l for l in sh("git", "status", "--porcelain").stdout.splitlines(True) if l.rstrip() not in ("?? nk", "?? .nakama/", "?? .nakama-rex/", "?? .pressure.json")) or "(clean)")
 print("check.py:", "OK" if sh("python3", "check.py").returncode == 0 else "FAIL")
 
 print("--- status")

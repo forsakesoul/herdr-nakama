@@ -293,7 +293,11 @@ func (a *app) deliverHandoff(t *Team) bool {
 		// 宿主在对话框前拒绝且未发送任何输入：确证未送达，清 pending、保留标记。
 		t.Pending = nil
 		_ = a.save(t)
-		a.errf(L("Owner 在对话框前被拒，交接未发出；标记保留，处理后重跑 nakama init --team %s。"), t.TeamID)
+		if res.Code == "agent_working" {
+			a.errf(L("Owner 仍在处理上一轮，交接未发出；标记保留，待其空闲后重跑 nakama init --team %s。"), t.TeamID)
+		} else {
+			a.errf(L("Owner 在对话框前被拒，交接未发出；标记保留，处理后重跑 nakama init --team %s。"), t.TeamID)
+		}
 		if h := a.selfDeliveryHint(t, r); h != "" {
 			a.errf("%s", h)
 		}
@@ -301,7 +305,7 @@ func (a *app) deliverHandoff(t *Team) bool {
 	}
 	t.Pending.Delivery = "UNKNOWN"
 	_ = a.save(t)
-	if a.isOrca() {
+	if !a.named() {
 		a.errf(L("交接投递结果未确认（UNKNOWN）：先核对 Owner 是否已收到，再运行 nakama resolve --team %s --delivered|--not-delivered。"), t.TeamID)
 	} else {
 		a.errf(L("交接投递结果未确认（UNKNOWN）：先 herdr agent get/read 核对 Owner，再运行 nakama resolve --team %s --delivered|--not-delivered。"), t.TeamID)
