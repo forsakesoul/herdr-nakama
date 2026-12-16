@@ -186,23 +186,25 @@ func TestUpHandoffOrRolesRefusedOnExistingGroup(t *testing.T) {
 	}
 }
 
+// 只在忙碌阶段缩短超时。重试 init 时要给真实的两次身份核验留出正常等待窗口。
+func startBusyHandoff(t *testing.T, e *tenv, path string) string {
+	t.Helper()
+	old := handoffIdleWait
+	handoffIdleWait = 30 * time.Millisecond
+	defer func() { handoffIdleWait = old }()
+	has(t, e.mustFail("up", "--handoff", path), "交接未投递", "忙时提示保留待投")
+	return e.teamID()
+}
+
 func TestHandoffWaitsForIdleOwnerThenDeliversOnce(t *testing.T) {
 	statusFile := filepath.Join(t.TempDir(), "status")
 	if err := os.WriteFile(statusFile, []byte("working"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NAKAMA_FAKE_STATUS_FILE", statusFile)
-	old := handoffIdleWait
-	handoffIdleWait = 30 * time.Millisecond
-	t.Cleanup(func() { handoffIdleWait = old })
 
 	e := newHandoffEnv(t)
-	ok, out := e.run("up", "--handoff", writeHandoffFile(t, "忙时交接\n"))
-	if ok {
-		t.Fatalf("Owner 忙时 up 应非零退出：\n%s", out)
-	}
-	has(t, out, "交接未投递", "忙时提示保留待投")
-	id := e.teamID()
+	id := startBusyHandoff(t, e, writeHandoffFile(t, "忙时交接\n"))
 	if _, err := os.Stat(handoffMarkPath(id)); err != nil {
 		t.Fatalf("忙时标记应保留：%v", err)
 	}
@@ -388,14 +390,10 @@ func TestHandoffSnapshotDriftRefusedAtDeliveryAndOriginalRewriteIgnored(t *testi
 	statusFile := filepath.Join(t.TempDir(), "status")
 	os.WriteFile(statusFile, []byte("working"), 0o644)
 	t.Setenv("NAKAMA_FAKE_STATUS_FILE", statusFile)
-	old := handoffIdleWait
-	handoffIdleWait = 30 * time.Millisecond
-	t.Cleanup(func() { handoffIdleWait = old })
 
 	e := newHandoffEnv(t)
 	orig := writeHandoffFile(t, "原文\n")
-	e.run("up", "--handoff", orig)
-	id := e.teamID()
+	id := startBusyHandoff(t, e, orig)
 	// 投递前改写原文件：不影响投递内容。
 	os.WriteFile(orig, []byte("改写后的原文件\n"), 0o600)
 	// 等待期间改写快照：必须拒绝投递。
@@ -413,14 +411,10 @@ func TestHandoffUsesSnapshotNotRewrittenOriginal(t *testing.T) {
 	statusFile := filepath.Join(t.TempDir(), "status")
 	os.WriteFile(statusFile, []byte("working"), 0o644)
 	t.Setenv("NAKAMA_FAKE_STATUS_FILE", statusFile)
-	old := handoffIdleWait
-	handoffIdleWait = 30 * time.Millisecond
-	t.Cleanup(func() { handoffIdleWait = old })
 
 	e := newHandoffEnv(t)
 	orig := writeHandoffFile(t, "原文\n")
-	e.run("up", "--handoff", orig)
-	id := e.teamID()
+	id := startBusyHandoff(t, e, orig)
 	os.WriteFile(orig, []byte("改写后的原文件\n"), 0o600)
 	os.WriteFile(statusFile, []byte("idle"), 0o644)
 	e.mustRun("init", "--team", id)

@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      use_intel:
+        description: "GitHub 托管 macOS arm64 容量不足时，改用 Intel 运行本次任务"
+        type: boolean
+        default: false
       go_test:
         description: "只跑定向 go test，填 go test 之后的参数，例如 -race -run TestSend ./cmd/nakama；留空跑完整检查"
         required: false
@@ -24,7 +28,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} (macOS)
     # The plugin targets macOS only (tty_darwin.go, herdr-plugin.toml platforms).
-    runs-on: macos-latest
+    # Set MACOS_USE_INTEL=true to route automatic runs during an arm64 capacity shortage.
+    runs-on: ${{ (inputs.use_intel || (github.event_name != 'workflow_dispatch' && vars.MACOS_USE_INTEL == 'true')) && 'macos-26-intel' || 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
