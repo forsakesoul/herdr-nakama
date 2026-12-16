@@ -29,6 +29,8 @@ type app struct {
 	beforeUnlock   func()        // 测试钩子：pick 在释放锁前调用
 	driftChecked   bool          // 二进制过期告警每进程最多一次
 
+	authNow func() time.Time // 测试中按授权观测进度推进时间
+
 	// 测试钩子（nil 时无作用）：rebind 在对应检查点调用，用于注入漂移、中断与 Bridge 竞争。
 	hookBeforeRename func(role string)
 	hookAfterRename  func(role string)

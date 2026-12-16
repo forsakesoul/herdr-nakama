@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      use_intel:
+        description: "GitHub 托管 macOS arm64 容量不足时，改用 Intel 运行本次任务"
+        type: boolean
+        default: false
       tag:
         description: "Existing tag to (re)build packages for, e.g. v0.0.3"
         required: true
@@ -21,7 +25,8 @@ concurrency:
 jobs:
   release:
     name: Package and publish (macOS)
-    runs-on: macos-latest
+    # Set MACOS_USE_INTEL=true to route automatic runs during an arm64 capacity shortage.
+    runs-on: ${{ (inputs.use_intel || (github.event_name != 'workflow_dispatch' && vars.MACOS_USE_INTEL == 'true')) && 'macos-26-intel' || 'macos-latest' }}
     env:
       GH_TOKEN: ${{ github.token }}
       INPUT_TAG: ${{ inputs.tag }}

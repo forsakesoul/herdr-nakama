@@ -237,13 +237,20 @@ func (a *app) verifyFirstFreeze(t *Team, rn string) string {
 	return ""
 }
 
+func (a *app) authorizationTime() time.Time {
+	if a.authNow != nil {
+		return a.authNow()
+	}
+	return time.Now()
+}
+
 // 启动后落盘启动观测（launch_identity）；native 已具名时同时落盘 identity。
 // 取证失败返回 false（不得 identity=null 却当成功）。
 func (a *app) captureIdentity(t *Team, rn string) bool {
 	r := t.role(rn)
 	eng, _ := parseEngine(r.Engine)
 	// 一次取证只有一个授权预算；每次观察（含首次）都经过 settle，冻结前的观测不是 blocked/unknown。
-	gate := &authGate{a: a, rn: rn, pane: string(r.Pane), deadline: time.Now().Add(startWait())}
+	gate := &authGate{a: a, rn: rn, pane: string(r.Pane), deadline: a.authorizationTime().Add(startWait())}
 	var obj runtime.Agent
 	var ok bool
 	if a.manualLaunch(eng) {
@@ -302,7 +309,7 @@ func (g *authGate) settle(obj runtime.Agent) (runtime.Agent, bool) {
 		if g.a.interrupted() {
 			return obj, false
 		}
-		if time.Now().After(g.deadline) {
+		if g.a.authorizationTime().After(g.deadline) {
 			g.a.errf(L("%s 在 pane %s 等待授权超时（上限 NAKAMA_START_WAIT_SECONDS=%.0f 秒）；停止。"), g.rn, g.pane, startWait().Seconds())
 			return obj, false
 		}
