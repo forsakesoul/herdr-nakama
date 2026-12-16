@@ -288,9 +288,12 @@ func fakeHerdr(args []string) {
 			}
 		}
 		if seq := os.Getenv("NAKAMA_FAKE_STATUS_SEQ"); seq != "" {
-			// 按成功 get 的次序逐个给出状态，末项重复；blocked/unknown 时无 session，进入 idle 等稳定状态后才上报 NAKAMA_FAKE_LATE_SESSION。
+			// 按 get 的次序逐个给出状态，末项重复，miss 为一次读取失败；blocked/unknown 时无 session，进入 idle 等稳定状态后才上报 NAKAMA_FAKE_LATE_SESSION。
 			states := strings.Split(seq, ",")
 			status = states[min(counter(log+".statusget"), len(states))-1]
+			if status == "miss" { // 一次读取失败
+				errOut("agent_not_found")
+			}
 			if status == "blocked" || status == "unknown" {
 				sess = "null"
 			} else if late := os.Getenv("NAKAMA_FAKE_LATE_SESSION"); late != "" && sess == "null" {
