@@ -48,6 +48,12 @@ type app struct {
 	// Orca 调用者（Caller 读回）按进程缓存：status 逐角色比对 pane 时不重复调用 CLI。
 	callerH    string
 	callerDone bool
+
+	// 报错反馈：tee 截取 stderr，ttyOut 表示有人在终端前看，hinted 保证只打印一次。
+	tee    *errTee
+	ttyOut bool
+	hinted bool
+	args   []string
 }
 
 // errExit：信息已在产生处输出，调用方只需转成非零退出码。
@@ -181,9 +187,12 @@ func (a *app) dispatch(args []string) error {
 func run(args []string) int {
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, root: pluginRoot(), st: newStore(), poll: time.Second, in: bufio.NewReader(os.Stdin)}
 	// pick 在 overlay 里运行，没有程序读它的 stderr：错误（含 herdr 子进程的）一律写到用户看得到的 stdout（#89）。
+	out := os.Stderr
 	if len(args) > 0 && args[0] == "pick" {
-		a.stderr = a.stdout
+		a.stderr, out = a.stdout, os.Stdout
 	}
+	a.tee, a.ttyOut, a.args = &errTee{w: a.stderr}, feedbackTTY(out), args
+	a.stderr = a.tee
 	a.rt = herdr.Runtime{Stdout: a.stdout, Stderr: a.stderr}
 	defer a.unlockAll()
 	// pick 与 up 的输入阶段不持锁、无副作用，保持默认信号处理；执行阶段由 pick 或 cmdUp 自行接管。
@@ -191,6 +200,7 @@ func run(args []string) int {
 		defer a.watchSignals()()
 	}
 	if err := a.dispatch(args); err != nil {
+		a.issueHint()
 		return 1
 	}
 	// 最后一个副作用恰在信号后完成：结果已落盘不回滚，但命令按被中断处理。

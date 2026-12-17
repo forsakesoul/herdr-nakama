@@ -241,6 +241,7 @@ When `init` or a `[TEAM_UPDATE]` ends with an unknown result (for example `agent
 - After SIGHUP/SIGINT/SIGTERM, the one Herdr operation that already passed the dispatch checkpoint completes and is persisted, and no new side effect starts; the command exits non-zero and locks are released on the normal exit path. SIGKILL cannot be handled; stale locks fail closed per "never taken over" and must be removed after manual inspection.
 - `up` re-entry checks the protocol/context hash only on the `starting` path (which performs new writes); the launched/initialized paths add no Herdr writes and `init` checks the hash.
 - Never closes or renames the user's existing panes; never takes over running old teams.
+- Problem reports: when a command fails with an `ERROR` line and its output goes to a terminal (including the picker's result page, before "press Enter"), Nakama prints one link to a new GitHub issue prefilled with the version and build, OS, runtime, the subcommand and flag names (no flag values), and the last ~1.5 KB of that run's stderr with your home directory shown as `~`. Nothing is sent: you open the link, review and edit it, then submit. Agents' shell tools are not terminals, so they never get the link.
 
 ## Restoring teams after a computer or Herdr restart
 

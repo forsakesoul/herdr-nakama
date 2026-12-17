@@ -241,6 +241,7 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 - 收到 SIGHUP/SIGINT/SIGTERM 后，已通过派发检查点的那一个 Herdr 操作会完成并落盘，之后不再开始新的副作用；命令以非零退出，锁由正常退出路径释放；SIGKILL 不可处理，遗留锁按「不自动接管」fail-closed，需人工核对后删除。
 - `up` 重入只在 `starting`（会产生新写操作）路径核对 protocol/context hash；launched/initialized 路径不新增 Herdr 写操作，hash 由 `init` 核对。
 - 不关闭、不改名用户既有 pane；不接管运行中的旧组。
+- 问题反馈：命令带 `ERROR` 行失败、且输出到终端时（包括 pick 结果页，在“按回车关闭”之前），Nakama 打印一个新建 GitHub issue 的链接，预填版本与构建、系统、运行时、子命令和参数名（不含参数值），以及本次 stderr 末尾约 1.5 KB，家目录显示为 `~`。不会自动发送：由你打开链接、检查修改后再提交。agent 的 shell 工具不是终端，不会收到这个链接。
 
 ## 电脑或 Herdr 重启后恢复编组
 

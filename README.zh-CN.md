@@ -197,6 +197,10 @@ nakama update [--check] [--yes]
 
 用 0.0.16 新建的编组会保存共享协议和三个角色模板，升级后继续使用原规则。更早的编组遇到协议漂移时，可从建组时的可信版本恢复：`nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh`。恢复后，在受影响的成员 pane 重读原来的 `rules` 即可。
 
+## 反馈问题
+
+命令在终端或选择界面里报错时，Nakama 会给出一个新建 GitHub issue 的链接，已预填版本、环境和本次报错日志。不会自动发送：检查内容、删去不想公开的部分后再提交。
+
 ## 更多
 
 - [参考文档](docs/reference.zh-CN.md)：完整配置、命令细则、状态与安全、重启恢复的全部规则、协议来源、测试与已知限制。

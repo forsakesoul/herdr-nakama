@@ -704,6 +704,8 @@ var catalog = map[string]string{
 	"交接：待投（READY 后由 init 投递首个任务）":             "handoff: pending (delivered by init after READY)",
 	"交接保留待投，修复上述问题后重跑 nakama init --team %s。": "handoff stays pending; fix the issues above and rerun nakama init --team %s.",
 	"无法解析交接快照路径：%v":                           "cannot resolve the handoff snapshot path: %v",
-	"交接投递结果未确认（UNKNOWN）：先核对 Owner 是否已收到，再运行 nakama resolve --team %s --delivered|--not-delivered。": "handoff delivery unconfirmed (UNKNOWN): first check whether the Owner received it, then run nakama resolve --team %s --delivered|--not-delivered.",
-	"交接：结果不明（UNKNOWN）；核对 Owner 后运行 nakama resolve --team %s --delivered|--not-delivered":           "handoff: result unknown (UNKNOWN); after checking the Owner, run nakama resolve --team %s --delivered|--not-delivered",
+	"交接投递结果未确认（UNKNOWN）：先核对 Owner 是否已收到，再运行 nakama resolve --team %s --delivered|--not-delivered。":                                                           "handoff delivery unconfirmed (UNKNOWN): first check whether the Owner received it, then run nakama resolve --team %s --delivered|--not-delivered.",
+	"交接：结果不明（UNKNOWN）；核对 Owner 后运行 nakama resolve --team %s --delivered|--not-delivered":                                                                     "handoff: result unknown (UNKNOWN); after checking the Owner, run nakama resolve --team %s --delivered|--not-delivered",
+	"## 现象\n\n<!-- 当时想做什么、实际发生了什么 -->\n\n## 环境\n\n- nakama %s（%s）\n- %s/%s，运行时 %s\n- 命令：`%s`\n\n## 报错日志\n\n<!-- 自动截取，提交前请检查并删去不想公开的内容 -->\n\n```\n%s\n```\n": "## What happened\n\n<!-- What you were trying to do and what happened instead -->\n\n## Environment\n\n- nakama %s (%s)\n- %s/%s, runtime %s\n- Command: `%s`\n\n## Error log\n\n<!-- Captured automatically; review it and remove anything you do not want to make public before submitting -->\n\n```\n%s\n```\n",
+	"遇到问题？可提交 issue（已预填本次报错，提交前可修改）：\n%s\n":                                                                                                                  "Hit a problem? Open an issue (prefilled with this error; edit it before submitting):\n%s\n",
 }

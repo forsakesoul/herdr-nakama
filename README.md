@@ -197,6 +197,10 @@ Check what you have and what is available with `herdr plugin action invoke versi
 
 Teams created with 0.0.16 keep their shared protocol and role templates across upgrades. An older team reporting drift can recover from the trusted templates used at creation. Run `nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en` with the team's original language, then reread `rules` in each affected member pane.
 
+## Reporting problems
+
+When a command fails in your terminal or in the picker, Nakama prints a link to a new GitHub issue prefilled with the version, environment and the error log of that run. Nothing is sent automatically; review the text, remove anything you do not want to share, then submit.
+
 ## More
 
 - [Reference](docs/reference.md): full configuration, command details, state and safety, every rule for restoring after a restart, protocol source, tests and known limitations.
