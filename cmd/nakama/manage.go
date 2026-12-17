@@ -489,7 +489,7 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 		}
 		if msg != "" {
 			all = false
-			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), msg)
+			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), msg, a.cliPrefix(), t.TeamID)
 			if h := a.selfDeliveryHint(t, r); h != "" {
 				a.errf("%s", h)
 			}
@@ -511,7 +511,7 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 				return false
 			}
 			all = false
-			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
+			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why), a.cliPrefix(), t.TeamID)
 			if h := a.selfDeliveryHint(t, r); h != "" {
 				a.errf("%s", h)
 			}
@@ -529,7 +529,7 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 				if res.Code == "agent_working" {
 					note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
 				}
-				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 init。"), note)
+				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), note, a.cliPrefix(), t.TeamID)
 				continue
 			}
 			t.Pending.Delivery = "UNKNOWN"

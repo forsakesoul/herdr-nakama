@@ -174,7 +174,9 @@ func TestTeamUpdateDeferredWhileBusy(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	n := e.count("agent", "prompt")
 	t.Setenv("FAKE_STATUS", "working")
-	has(t, e.mustFail("drop", "--team", id), "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	out := e.mustFail("drop", "--team", id)
+	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	has(t, out, "init --team "+id, "提示带 --team，编组外 pane 也能照抄（#104）")
 	eq(t, e.count("agent", "prompt"), n, "不向 working 角色发 prompt")
 	eq(t, e.str("roles", "A1"), "<nil>", "变更本身已落盘")
 	eq(t, e.str("roles", "W1", "team_update_pending"), "true", "标记保留")
@@ -469,10 +471,10 @@ func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {
 	has(t, buf.String(), "resolve --team x", "UNKNOWN 指向 resolve")
 	hasNot(t, buf.String(), "重跑 init", "不让重跑 init")
 	var buf2 syncBuf
-	a = &app{stdout: &buf2, stderr: &buf2}
+	a = &app{stdout: &buf2, stderr: &buf2, st: newStore()}
 	tm.Pending = nil
 	a.teamUpdateHint(tm)
-	has(t, buf2.String(), "重跑 init", "普通待投才提示重跑")
+	has(t, buf2.String(), "init --team x", "普通待投才提示重跑，且带 --team")
 }
 
 func TestTaskDirMissingNeedsCWD(t *testing.T) {

@@ -1001,7 +1001,7 @@ func (a *app) teamUpdateHint(t *Team) {
 	}
 	for _, rn := range t.members() {
 		if t.role(rn).TeamUpdate {
-			a.outf("%s", L("仍有 [TEAM_UPDATE] 待投递，等其空闲后重跑 init。\n"))
+			a.outf(L("仍有 [TEAM_UPDATE] 待投递，等其空闲后重跑 %s init --team %s。\n"), a.cliPrefix(), t.TeamID)
 			return
 		}
 	}
