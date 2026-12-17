@@ -15,6 +15,8 @@ var (
 	agyPlaceholder          = regexp.MustCompile("^\x1b\\[0m\x1b\\[38;2;66;133;244m>(?:\x1b\\[0m \x1b\\[0m| \x1b\\[0m)\x1b\\[38;2;95;99;104m[^\x1b]+\x1b\\[0m$")
 	qoderCursor             = regexp.MustCompile("\x1b\\[48;[0-9;]+m \x1b\\[0m\x1b\\[38;[0-9;]+m Type your message or @path/to/file")
 	editorBorder            = regexp.MustCompile("^─{3,}$")
+	// Claude 会话有名字（--name、/rename）时，名字画在输入框上边框里：──── <名字> ─。
+	claudeNamedBorder = regexp.MustCompile("^─{3,} \\S.* ─$")
 	// Claude Code 的对话框（AskUserQuestion、权限确认、文件夹信任）替换输入框与状态栏：最后一个非空行是脚注，上方有选中行。
 	claudeDialogFooter   = regexp.MustCompile(`^\s*(Enter to (select|confirm)\b.*·\s*Esc to cancel|Esc to cancel\b)`)
 	claudeDialogSelected = regexp.MustCompile(`^\s*❯ (\d+\. )?\S`)
@@ -88,7 +90,7 @@ func emptyComposer(kind, screen string) bool {
 		if !editorBorder.MatchString(plain(i)) {
 			continue
 		}
-		if i < 2 || rows[i-2] != rows[i] {
+		if i < 2 || (rows[i-2] != rows[i] && !(kind == "claude" && claudeNamedBorder.MatchString(plain(i-2)))) {
 			return false
 		}
 		row := strings.TrimSpace(plain(i - 1))
