@@ -320,6 +320,17 @@ func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	}
 	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=155040", "Codex Worker 按 worker_codex 60% 注入")
 	eq(t, e.str("roles", "W1", "native_compact_pct"), "60", "Codex Worker 记录 60%")
+
+	// Codex Advisor 启动时按 fallback 注入：luna 258.4k × 50%；OVER 判定仍按 advisor_codex。
+	e = newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6-luna:max" }, "projects": {} }`)
+	e.mustRun("up")
+	all = nil
+	for _, a := range e.argvs() {
+		all = append(all, strings.Join(a, " "))
+	}
+	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=129200", "Codex Advisor 按 fallback 50% 注入")
+	eq(t, e.str("roles", "A1", "native_compact_pct"), "50", "Codex Advisor 记录兜底 50%")
 }
 
 // Rex 重绑：在原启动命令上接回冻结的会话（session 按 POSIX 单引号编码）。

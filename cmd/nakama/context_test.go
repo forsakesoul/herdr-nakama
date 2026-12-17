@@ -85,11 +85,25 @@ func TestEngineWindowAndString(t *testing.T) {
 	eq(t, ctxReading{used: 350_000, window: 1_000_000}.String("owner"), "ctx=350k/1M(35%) OVER", "Owner 到 35%")
 	eq(t, ctxReading{used: 120_000, window: 258_400}.String(thresholdKey("worker", "codex/gpt-6-luna:max")), "ctx=120k/258k(46%)", "Codex Worker 按 worker_codex 60%")
 	eq(t, ctxReading{used: 120_000, window: 258_400}.String(thresholdKey("worker", "cc/haiku")), "ctx=120k/258k(46%) OVER", "其他 Worker 仍按 40%")
-	eq(t, thresholdKey("advisor", "codex/gpt-6.2-sol:high"), "advisor", "只有 Worker 按引擎区分")
+	eq(t, thresholdKey("advisor", "codex/gpt-6.2-sol:high"), "advisor_codex", "Codex Advisor 按 advisor_codex")
+	eq(t, thresholdKey("advisor", "cc/haiku"), "advisor", "其他 Advisor 仍按 advisor")
+	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max", NativeCompactPct: 50}, "advisor"), 45, "Advisor 不看启动注入的兜底值")
+	eq(t, roleThreshold(&Role{Engine: "cc", NativeCompactPct: 50}, "advisor"), 30, "Claude Advisor 仍为 30%")
+	if ctx := (ctxReading{used: 116_279, window: 258_400}); ctx.overAt(roleThreshold(&Role{Engine: "codex/gpt-6-luna:max"}, "advisor")) {
+		t.Fatal("Codex Advisor 未到 45% 不应标 OVER")
+	}
+	if ctx := (ctxReading{used: 116_280, window: 258_400}); !ctx.overAt(roleThreshold(&Role{Engine: "codex/gpt-6-luna:max"}, "advisor")) {
+		t.Fatal("Codex Advisor 正好 45% 应标 OVER")
+	}
 	eq(t, thresholdKey("worker", "agy/gemini-4-hydrogen-low"), "worker", "agy Worker 沿用 worker 阈值")
 	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max", NativeCompactPct: 40}, "worker"), 40, "运行中的 Worker 按启动时注入的比例")
 	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max"}, "worker"), 60, "未记录注入时按当前配置")
 	eq(t, roleThreshold(&Role{Engine: "cc", NativeCompactPct: 50}, "owner"), 35, "Owner 按配置阈值，不看兜底注入值")
+	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max", NativeCompactPct: 40}, "advisor"), 39, "Codex Advisor 注入 40 时 OVER 阈值让出一格")
+	eq(t, roleThreshold(&Role{Engine: "codex/gpt-6-luna:max", NativeCompactPct: 45}, "advisor"), 44, "Codex Advisor 注入等于配置 45 时也让出一格")
+	eq(t, roleThreshold(&Role{Engine: "cc", NativeCompactPct: 30}, "owner"), 29, "Owner 注入 30、配置 35 时阈值为 29")
+	eq(t, roleThreshold(&Role{Engine: "cc", NativeCompactPct: 35}, "owner"), 34, "Owner 注入等于配置 35 时也让出一格")
+	eq(t, roleThreshold(&Role{Engine: "cc"}, "advisor"), 30, "未记录注入时 Advisor 按配置")
 	eq(t, ctxReading{used: 290_000, window: 1_000_000}.String("advisor"), "ctx=290k/1M(29%)", "Advisor 未到缺省 30%")
 	eq(t, ctxReading{used: 300_000, window: 1_000_000}.String("advisor"), "ctx=300k/1M(30%) OVER", "Advisor 到 30%")
 	eq(t, ctxReading{used: 136_000, window: 258_400}.String("advisor"), "ctx=136k/258k(52%) OVER", "codex 窗口")

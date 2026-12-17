@@ -23,7 +23,8 @@ import (
 // worker_codex：Codex 压缩后基线约占窗口 15%（Claude 约 2%），40% 下 Codex Worker 每 5–8 分钟压缩一次（#44），单独取 60%。
 // fallback 是 Owner/Advisor 的原生自动压缩兜底：long-task 依赖模型在安全停点自查读数，漏查时（如长时间与用户直接对话）
 // 由引擎在该比例自行压缩，避免一路涨到窗口上限。
-var defaultCompactPct = map[string]int{"worker": 40, "worker_codex": 60, "owner": 35, "advisor": 30, "fallback": 50}
+// advisor_codex：#44 实测 gpt-6.3-astra（窗口 258k）的 Advisor 在 30% 下压缩间隔中位 16 分钟，单独取 45%；Claude Advisor 不变。
+var defaultCompactPct = map[string]int{"worker": 40, "worker_codex": 60, "owner": 35, "advisor": 30, "advisor_codex": 45, "fallback": 50}
 
 // 取配置中的比例：每次读取，改配置立即作用于 status 的 OVER 判定，不必重新建组；Worker 的原生阈值在启动时注入。
 // 配置不可读或不合法时回落缺省值（up 会先校验并拒绝不合法的配置）。
@@ -37,10 +38,14 @@ func compactThreshold(kind, engineRaw string) int {
 	return defaultCompactPct[kind]
 }
 
-// 角色在 compact_pct 中对应的键：只有 Codex Worker 单独取 worker_codex。
+// 角色在 compact_pct 中对应的键：Codex 的 Worker 与 Advisor 各取自己的键，其余沿用角色名。
 func thresholdKey(kind, engineRaw string) string {
-	if g, _ := parseEngine(engineRaw); kind == "worker" && g.launcher == "codex" {
+	g, _ := parseEngine(engineRaw)
+	switch {
+	case kind == "worker" && g.launcher == "codex":
 		return "worker_codex"
+	case kind == "advisor" && g.launcher == "codex":
+		return "advisor_codex"
 	}
 	return kind
 }
@@ -50,7 +55,12 @@ func roleThreshold(r *Role, kind string) int {
 	if kind == "worker" && r.NativeCompactPct > 0 {
 		return r.NativeCompactPct
 	}
-	return compactThreshold(thresholdKey(kind, r.Engine), r.Engine)
+	pct := compactThreshold(thresholdKey(kind, r.Engine), r.Engine)
+	// 兜底在启动时注入，运行中改配置不会改变实例的兜底；OVER 阈值须低于它，否则引擎会先于 long-task 自行压缩。
+	if r.NativeCompactPct > 0 && pct >= r.NativeCompactPct {
+		return r.NativeCompactPct - 1
+	}
+	return pct
 }
 
 type ctxReading struct {

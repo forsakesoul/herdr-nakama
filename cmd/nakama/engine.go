@@ -190,7 +190,7 @@ func launchCompactPct(kind, engineRaw string) int {
 	switch kind {
 	case "worker", "worker_codex":
 		return compactThreshold(kind, engineRaw)
-	case "owner", "advisor":
+	case "owner", "advisor", "advisor_codex":
 		return compactThreshold("fallback", engineRaw)
 	}
 	return 0
