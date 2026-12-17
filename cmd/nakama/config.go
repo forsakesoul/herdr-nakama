@@ -61,7 +61,7 @@ func (c *config) ccEnvFiles() map[string]any {
 // fallback 须高于 owner、advisor，否则原生兜底会抢在 long-task 之前压缩。
 // compact_pct_by_engine 再按引擎串前缀覆盖（owner/worker/advisor/fallback）。这里同时校验两者，up 据此拒绝不合法配置。
 func (c *config) compactPct() (map[string]int, error) {
-	base, err := c.compactBase()
+	base, _, err := c.compactBase()
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +74,10 @@ func (c *config) compactPct() (map[string]int, error) {
 			return nil, err
 		}
 	}
+	// 短前缀（如 "co"）本身不是 codex 串，但运行时会命中 codex 引擎，须按 codex 串再校验一次。
+	if _, err := c.compactPctFor("codex/"); err != nil {
+		return nil, err
+	}
 	return base, nil
 }
 
@@ -84,27 +88,36 @@ func checkCompactFallback(m map[string]int, where string) error {
 	return nil
 }
 
-func (c *config) compactBase() (map[string]int, error) {
+// compactBase 返回缺省与全局配置合并后的比例，以及 advisor_codex 是否被全局显式配置：缺省时要按有效 fallback 截断，需要区分。
+func (c *config) compactBase() (map[string]int, bool, error) {
 	m := map[string]int{}
 	for k, v := range defaultCompactPct {
 		m[k] = v
 	}
 	raw, ok := asMap(c.root["default_profile"])["compact_pct"]
 	if !ok {
-		return m, nil
+		return m, false, nil
 	}
 	obj, isMap := raw.(map[string]any)
 	if !isMap {
-		return nil, errors.New(L("default_profile.compact_pct 须为对象，如 {\"owner\": 20}"))
+		return nil, false, errors.New(L("default_profile.compact_pct 须为对象，如 {\"owner\": 20}"))
 	}
+	explicitCodex := false
 	for k, v := range obj {
 		n, isNum := v.(float64)
 		if _, known := defaultCompactPct[k]; !known || !isNum || n != float64(int(n)) || n < 1 || n > 90 {
-			return nil, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、worker_codex、advisor、fallback，值为 1–90 的整数"), k)
+			return nil, false, fmt.Errorf(L("default_profile.compact_pct.%s 不合法：键只能是 owner、worker、worker_codex、advisor、advisor_codex、fallback，值为 1–90 的整数"), k)
 		}
 		m[k] = int(n)
+		explicitCodex = explicitCodex || k == "advisor_codex"
 	}
-	return m, checkCompactFallback(m, "default_profile.compact_pct")
+	if err := checkCompactFallback(m, "default_profile.compact_pct"); err != nil {
+		return nil, false, err
+	}
+	if explicitCodex && m["advisor_codex"] >= m["fallback"] {
+		return nil, false, fmt.Errorf(L("%s 的有效 advisor_codex 须小于 fallback"), "default_profile.compact_pct")
+	}
+	return m, explicitCodex, nil
 }
 
 // compact_pct_by_engine：引擎串前缀 → {owner|worker|advisor|fallback: 1–90}。
@@ -138,7 +151,7 @@ func (c *config) compactEntries() (map[string]map[string]int, error) {
 // 某个引擎串适用的比例：取 compact_pct_by_engine 中最长的匹配前缀，其角色键覆盖 compact_pct；
 // Codex Worker 的 worker 对应合并结果里的 worker_codex。
 func (c *config) compactPctFor(engineRaw string) (map[string]int, error) {
-	m, err := c.compactBase()
+	m, explicitCodex, err := c.compactBase()
 	if err != nil {
 		return nil, err
 	}
@@ -152,16 +165,39 @@ func (c *config) compactPctFor(engineRaw string) (map[string]int, error) {
 			best = prefix
 		}
 	}
-	if best == "" {
+	g, _ := parseEngine(engineRaw)
+	codex := g.launcher == "codex"
+	where := "default_profile.compact_pct"
+	if best != "" {
+		where = fmt.Sprintf("default_profile.compact_pct_by_engine[%q]", best)
+		for k, v := range entries[best] {
+			switch {
+			case k == "worker":
+				m[thresholdKey(k, engineRaw)] = v
+			case k == "advisor" && codex:
+				// 旧配置的 Codex 条目 advisor 同时覆盖 advisor_codex，fallback 判定结果与升级前一致。
+				m["advisor"], m["advisor_codex"] = v, v
+				explicitCodex = true
+			default:
+				m[k] = v
+			}
+		}
+	}
+	if err := checkCompactFallback(m, where); err != nil {
+		return nil, err
+	}
+	if !codex {
 		return m, nil
 	}
-	for k, v := range entries[best] {
-		if k == "worker" {
-			k = thresholdKey(k, engineRaw)
+	if explicitCodex {
+		if m["advisor_codex"] >= m["fallback"] {
+			return nil, fmt.Errorf(L("%s 的有效 advisor_codex 须小于 fallback"), where)
 		}
-		m[k] = v
+		return m, nil
 	}
-	return m, checkCompactFallback(m, fmt.Sprintf("default_profile.compact_pct_by_engine[%q]", best))
+	// 缺省值在合并之后按有效 fallback 截断，条目调高 fallback 后仍能恢复到缺省值。
+	m["advisor_codex"] = min(defaultCompactPct["advisor_codex"], m["fallback"]-1)
+	return m, nil
 }
 
 // default_profile.model_windows：模型名前缀 → 窗口 token 数（正整数），优先于内置表。

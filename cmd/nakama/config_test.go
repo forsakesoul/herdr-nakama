@@ -148,6 +148,59 @@ func TestStateDirFallbackToPluginDir(t *testing.T) {
 	eq(t, newStore().dir, "/explicit", "显式 HERDR_PLUGIN_STATE_DIR 优先于插件目录")
 }
 
+// advisor_codex：Codex Advisor 的缺省 45%，显式值须小于有效 fallback；旧配置的 advisor 语义保持不变。
+func TestCompactPctAdvisorCodex(t *testing.T) {
+	e := newEnv(t)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6-luna:max" }, "projects": {} }`)
+	eq(t, compactThreshold("advisor_codex", "codex/gpt-6-luna:max"), 45, "缺省 Codex Advisor 45%")
+	eq(t, compactThreshold("advisor", "cc/haiku"), 30, "Claude Advisor 仍为 30%")
+	eq(t, launchCompactPct("advisor_codex", "codex/gpt-6-luna:max"), 50, "Codex Advisor 兜底注入取 fallback")
+
+	for _, tc := range []struct {
+		name, cfg string
+		want      int
+	}{
+		{"缺省值在 fallback 40 时截断", `"compact_pct": {"fallback": 40}`, 39},
+		{"条目调高 fallback 后恢复缺省", `"compact_pct": {"fallback": 40}, "compact_pct_by_engine": {"codex/": {"fallback": 60}}`, 45},
+		{"显式全局值生效", `"compact_pct": {"advisor_codex": 40}`, 40},
+		{"旧配置 Codex 条目 advisor 同时覆盖", `"compact_pct": {"advisor": 44}, "compact_pct_by_engine": {"codex/": {"advisor": 30, "fallback": 40}}`, 30},
+	} {
+		e2 := newEnv(t)
+		e2.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + tc.cfg + ` }, "projects": {} }`)
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if _, err := cfg.compactPct(); err != nil {
+			t.Fatalf("%s: 合法配置被拒绝：%v", tc.name, err)
+		}
+		eq(t, compactThreshold("advisor_codex", "codex/gpt-6-luna:max"), tc.want, tc.name)
+	}
+	e3 := newEnv(t)
+	e3.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct": {"advisor": 44}, "compact_pct_by_engine": {"codex/": {"advisor": 30, "fallback": 40}} }, "projects": {} }`)
+	eq(t, compactThreshold("advisor", "codex/gpt-6-luna:max"), 30, "Codex 条目 advisor 覆盖全局 advisor")
+	eq(t, compactThreshold("advisor", "cc/haiku"), 44, "非 Codex Advisor 仍用全局 advisor")
+
+	for _, bad := range []string{
+		`"compact_pct": {"advisor_codex": 50}`,
+		`"compact_pct": {"fallback": 45, "advisor_codex": 45}`,
+		`"compact_pct": {"advisor_codex": 0}`,
+		`"compact_pct": {"advisor_codex": 45}, "compact_pct_by_engine": {"co": {"fallback": 40}}`,
+		`"compact_pct_by_engine": {"codex/": {"advisor_codex": 30}}`,
+		`"compact_pct": {"advisor_codex": 40}, "compact_pct_by_engine": {"codex/": {"fallback": 40}}`,
+	} {
+		e4 := newEnv(t)
+		e4.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", ` + bad + ` }, "projects": {} }`)
+		has(t, e4.mustFail("up"), "compact_pct", "up 拒绝："+bad)
+		eq(t, e4.count("pane", "split"), 0, "拒绝时不建 pane："+bad)
+	}
+
+	e5 := newEnv(t)
+	e5.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "none", "compact_pct": {"advisor_codex": 45}, "compact_pct_by_engine": {"cc/": {"fallback": 40}} }, "projects": {} }`)
+	eq(t, launchCompactPct("advisor", "cc/haiku"), 40, "非 Codex 条目的 fallback 不受 advisor_codex 影响")
+	e5.mustRun("up")
+}
+
 // default_profile.compact_pct：按角色覆盖整理比例；status 每次读取配置，up 拒绝不合法的值。
 func TestCompactPctConfig(t *testing.T) {
 	e, _, _ := ccSetup(t)
