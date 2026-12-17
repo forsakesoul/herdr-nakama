@@ -97,6 +97,10 @@ func (a *app) rexResume(t *Team, retire []string) error {
 		if msg := a.clearRexResume(t); msg != "" {
 			return a.fail("%s", msg)
 		}
+		if a.resumedPct == nil {
+			a.resumedPct = map[string]int{}
+		}
+		a.resumedPct[c.rn] = c.eng.injectedPct(pct)
 	}
 	return nil
 }

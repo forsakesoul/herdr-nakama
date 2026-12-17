@@ -54,6 +54,28 @@ func (r Runtime) Exec(args ...string) Result {
 	return Result{so.Bytes(), se.Bytes(), code}
 }
 
+// Proc 是 pane 前台进程组里的一个进程。
+type Proc struct {
+	Argv []string `json:"argv"`
+	Pid  int      `json:"pid"`
+}
+
+// Foreground 返回 pane 前台进程组里的全部进程（含 agent 拉起的子进程）；读不到时 ok=false。
+func (r Runtime) Foreground(pane string) (procs []Proc, ok bool) {
+	res := r.Exec("pane", "process-info", "--pane", pane)
+	var v struct {
+		Result struct {
+			Info struct {
+				Procs []Proc `json:"foreground_processes"`
+			} `json:"process_info"`
+		} `json:"result"`
+	}
+	if !res.OK() || json.Unmarshal(res.Stdout, &v) != nil {
+		return nil, false
+	}
+	return v.Result.Info.Procs, true
+}
+
 // combined 合并 stdout/stderr（占用判定需要原始错误分类，无论输出落在哪个流）。
 func (r Runtime) combined(args ...string) Result {
 	var b bytes.Buffer

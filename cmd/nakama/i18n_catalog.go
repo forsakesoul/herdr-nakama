@@ -708,4 +708,8 @@ var catalog = map[string]string{
 	"交接：结果不明（UNKNOWN）；核对 Owner 后运行 nakama resolve --team %s --delivered|--not-delivered":                                                                     "handoff: result unknown (UNKNOWN); after checking the Owner, run nakama resolve --team %s --delivered|--not-delivered",
 	"## 现象\n\n<!-- 当时想做什么、实际发生了什么 -->\n\n## 环境\n\n- nakama %s（%s）\n- %s/%s，运行时 %s\n- 命令：`%s`\n\n## 报错日志\n\n<!-- 自动截取，提交前请检查并删去不想公开的内容 -->\n\n```\n%s\n```\n": "## What happened\n\n<!-- What you were trying to do and what happened instead -->\n\n## Environment\n\n- nakama %s (%s)\n- %s/%s, runtime %s\n- Command: `%s`\n\n## Error log\n\n<!-- Captured automatically; review it and remove anything you do not want to make public before submitting -->\n\n```\n%s\n```\n",
 	"遇到问题？可提交 issue（已预填本次报错，提交前可修改）：\n%s\n":                                                                                                                  "Hit a problem? Open an issue (prefilled with this error; edit it before submitting):\n%s\n",
+	"未带 --model": "no --model",
+	"%s 的进程与编组记录的启动参数不一致：%s（engine=%s）。重绑不会修正它。":               "%s's process does not match the launch arguments recorded for the team: %s (engine=%s). Rebinding does not fix this.",
+	"如需恢复，在该 pane 退出 agent，按 engine=%s 的原参数接回原会话后，再重跑 rebind。": "To restore it, quit the agent in that pane, resume the original session with the original engine=%s arguments, then rerun rebind.",
+	"如需恢复，在 pane %s 退出 agent 后运行下面的命令接回原会话，再重跑 rebind：\n  %s":  "To restore it, quit the agent in pane %s, run the command below to resume the original session, then rerun rebind:\n  %s",
 }

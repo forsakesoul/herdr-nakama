@@ -155,6 +155,18 @@ func fakeHerdr(args []string) {
 			errOut("server_unavailable")
 		}
 		fmt.Printf(`{"id":"cli:pane:%s","result":{"pane":{"pane_id":"%s","cwd":"%s","workspace_id":"w0","scroll":{"offset_from_bottom":0},"tab_id":"%s","terminal_id":"%s","agent_status":"unknown"}}}`+"\n", get(1), pane, cwd, tab, term)
+	case "pane process-info":
+		// FAKE_PROC_ARGV="pane=arg1 arg2|arg1 ...;..."：该 pane 前台进程组（| 分隔进程，空格分隔 argv）。
+		argv, ok := paneOverride("FAKE_PROC_ARGV", get(3))
+		if !ok {
+			errOut("pane_not_found")
+		}
+		var procs []map[string]any
+		for i, p := range strings.Split(argv, "|") {
+			procs = append(procs, map[string]any{"argv": strings.Fields(p), "pid": 4242 + i})
+		}
+		b, _ := json.Marshal(procs)
+		fmt.Printf(`{"result":{"process_info":{"foreground_processes":%s}}}`+"\n", b)
 	case "pane rename":
 		if os.Getenv("NAKAMA_FAKE_PANE_RENAME_FAIL") != "" {
 			errOut("server_unavailable")

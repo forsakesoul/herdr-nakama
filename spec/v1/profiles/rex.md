@@ -36,7 +36,7 @@ Rex 沿用 Herdr 的 D0（`profiles/herdr.md`）：`compact.py` 的 Rex 宿主�
 ## 启动与重绑
 
 - 所有引擎都在新 block 的 shell 里手动启动，init 时首次冻结身份，不改名。`split` 带上调用方的 `REX_SERVER`，成员里的 `rex` 调用连回同一个 server。
-- Rex server 重启后 block ID 与 label 保留，block 内程序换成原目录下的 shell。`rebind` 先为每个已 init、block 上只剩空闲 shell、且不在本次 `--retire` 中的成员，用冻结的 session 执行该引擎的恢复命令（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`，带原启动参数），再走通用重绑：同一 pane、同一 session、新终端。锚点 shell 的新终端仍需 `--confirm-anchor`。block 上已有程序（例如 Rex 自己恢复了它）时只核验，不重复启动。
+- Rex server 重启后 block ID 与 label 保留，block 内程序换成原目录下的 shell。`rebind` 先为每个已 init、block 上只剩空闲 shell、且不在本次 `--retire` 中的成员，用冻结的 session 执行该引擎的恢复命令（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`，带原启动参数），再走通用重绑：同一 pane、同一 session、新终端。锚点 shell 的新终端仍需 `--confirm-anchor`。block 上已有程序（例如 Rex 自己恢复了它）时只核验，不重复启动。 提交重绑时，由 Nakama 接回的成员 `native_compact_pct` 记为接回时实际注入的比例；未由本次接回的成员记 0。
 - `rex_resume`（`pending.step`，`delivery` 恒为 `UNKNOWN`）：恢复命令运行前原子写入并保存；只有 block 上的 agent 经与首次恢复相同的就绪判定（等待授权，blocked 不算）且 pane 与 kind 同冻结身份、`session` 非空并等于冻结会话（terminal 可变）时才清除，之后该成员记为已接回。`Run` 失败、未观测到或会话不符时保留。重跑 rebind 只对账，绝不再次运行恢复命令或输入；`--retire` 不能跳过它；`--preflight` 只报告；`init`/`resolve` 不处理它（`resolve` 给出到该 block 核对的提示）。恢复输入前，锚点与各将接回的 block 必须先通过 workspace/tab/cwd 核验，任一不符则零输入。
 - Rex 自带的恢复规则只覆盖部分引擎且会拒绝带额外参数的命令，因此不依赖它。
 
