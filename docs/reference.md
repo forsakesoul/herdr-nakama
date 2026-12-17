@@ -140,6 +140,7 @@ printf '%s\n' 'task text' | nakama up --roles ow --handoff -
 - The anchor pane/cwd come from the injected context (`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`) and are verified read-only with `herdr pane get/current`; **the plugin root `$PWD` is never used as the project directory** — if it cannot be determined, it refuses.
 - Every Herdr call goes through `HERDR_BIN_PATH` (default `herdr`) with argv passed per argument — no eval, no shell concatenation.
 - `split` always passes `--pane/--cwd/--no-focus` explicitly.
+- After a split (`up`, `add`, `swap`), the new pane is labelled with its member key (O1, A1…, W1…) via `pane rename`. The label is display only: Nakama never reads it, and it is separate from the agent name used for delivery. It is set once at split, so a label you change later is kept. If labelling fails, a warning is shown and the team carries on.
 - If a role stops at an authorization/trust dialog after launch, `up` waits for you to approve it in that pane; each role's capture has a single wait limit `NAKAMA_START_WAIT_SECONDS` (default 600 s), and no input is sent while waiting.
 - The `init` anchor may be any role pane of a team: when a role pane is focused, the team is found by pane, and the caller is first verified to still be that team's role instance (read-only, refused before any prompt/rename). If multiple teams match, it errors and requires `--team`. `up` still decides existing teams by the anchor pane only; `pick` opens the team's management menu from the anchor or any role pane. An existing member pane cannot serve as the anchor for a new team.
 
@@ -240,6 +241,7 @@ When `init` or a `[TEAM_UPDATE]` ends with an unknown result (for example `agent
 - After SIGHUP/SIGINT/SIGTERM, the one Herdr operation that already passed the dispatch checkpoint completes and is persisted, and no new side effect starts; the command exits non-zero and locks are released on the normal exit path. SIGKILL cannot be handled; stale locks fail closed per "never taken over" and must be removed after manual inspection.
 - `up` re-entry checks the protocol/context hash only on the `starting` path (which performs new writes); the launched/initialized paths add no Herdr writes and `init` checks the hash.
 - Never closes or renames the user's existing panes; never takes over running old teams.
+- Problem reports: when a command fails with an `ERROR` line and its output goes to a terminal (including the picker's result page, before "press Enter"), Nakama prints one link to a new GitHub issue prefilled with the version and build, OS, runtime, the subcommand and flag names (no flag values), and the last ~1.5 KB of that run's stderr with your home directory shown as `~`. Nothing is sent: you open the link, review and edit it, then submit. Agents' shell tools are not terminals, so they never get the link.
 
 ## Restoring teams after a computer or Herdr restart
 

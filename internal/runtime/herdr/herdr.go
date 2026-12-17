@@ -221,6 +221,11 @@ func (h Runtime) Rename(pane, name string) bool {
 	return h.ExecPass("agent", "rename", pane, name).OK()
 }
 
+// Label 用 pane 标签，与 agent 名字（Rename）互不影响。
+func (h Runtime) Label(pane, label string) bool {
+	return h.Exec("pane", "rename", pane, label).OK()
+}
+
 func (h Runtime) StartOnce(name, kind, pane string, extra []string) runtime.StartOutcome {
 	r := h.ExecPass(append([]string{"agent", "start", name, "--kind", kind, "--pane", pane, "--"}, extra...)...)
 	switch code := errorCode(r.Stderr); {

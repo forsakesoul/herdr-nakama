@@ -83,7 +83,7 @@ description = "nakama: init (initialize the team of the current anchor)"
 
 ## Quick start
 
-1. **Create a team.** In a pane inside your project directory, press `prefix+u` and choose the engines for the Owner, Workers and Advisors, plus how many Workers and Advisors you want (Enter takes the default; the Advisor can be `none`). After you confirm, the plugin splits one pane per member in the current tab and starts the agents.
+1. **Create a team.** In a pane inside your project directory, press `prefix+u` and choose the engines for the Owner, Workers and Advisors, plus how many Workers and Advisors you want (Enter takes the default; the Advisor can be `none`). After you confirm, the plugin splits one pane per member in the current tab, labels each pane with its member key (O1, A1…, W1…; display only), and starts the agents.
 2. **Initialize.** Once the agents are up (clear any approval dialog first), press `prefix+i`. Each member receives its role description and the collaboration rules.
 3. **Start working.** Describe the task in the Owner's pane. The Owner splits it up and hands it to the Workers, the Workers report back when done, and the Advisors review on request.
 4. **Split work from an agent session you are already in.** If you are working in an agent pane and want to divide the task, have that agent run `nakama up --roles ow --handoff ./task.md` (use `oaw` with an Advisor engine). It creates the team with the given roles, initializes it and sends the task to the Owner as its first task. See [`up --roles` and `up --handoff`](docs/reference.md#usage).
@@ -196,6 +196,10 @@ nakama update [--check] [--yes]
 Check what you have and what is available with `herdr plugin action invoke version --plugin forsakesoul.nakama`, and upgrade with the `update` action (or `bin/nakama update` in the plugin directory). How it upgrades depends on how you installed: a GitHub install is handed to `herdr plugin update`; a linked release package is downloaded, checked against `SHA256SUMS` and replaced in place; a source checkout is left alone and you are told to `git pull` and rebuild. A linked source checkout must be rebuilt after every `git pull`: until you do, every `nakama` command warns on stderr that the binary is older than the checkout. Incompatible changes bump the minor version (`0.0.x → 0.1.0`); upgrades and that warning then point you to the release notes, so read them before continuing with existing teams. Run `herdr server reload-config` afterwards.
 
 Teams created with 0.0.16 keep their shared protocol and role templates across upgrades. An older team reporting drift can recover from the trusted templates used at creation. Run `nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/en` with the team's original language, then reread `rules` in each affected member pane.
+
+## Reporting problems
+
+When a command fails in your terminal or in the picker, Nakama prints a link to a new GitHub issue prefilled with the version, environment and the error log of that run. Nothing is sent automatically; review the text, remove anything you do not want to share, then submit.
 
 ## More
 

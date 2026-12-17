@@ -24,6 +24,8 @@ type Host interface {
 	Split(base, dir, cwd string) (Pane, bool)
 	Run(pane, command string) bool
 	Rename(pane, name string) bool
+	// Label：pane 的显示标签，Nakama 不读它；宿主没有标签概念时视为成功。
+	Label(pane, label string) bool
 	StartOnce(name, kind, pane string, extra []string) StartOutcome
 	Submit(name, text string, o SubmitOpts) SubmitOutcome
 	// Wait：等待 agent 状态变化（until 非空时等到其一）或超时；ok=false 为超时或命令失败。

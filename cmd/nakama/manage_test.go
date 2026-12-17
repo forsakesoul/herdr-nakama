@@ -174,7 +174,9 @@ func TestTeamUpdateDeferredWhileBusy(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	n := e.count("agent", "prompt")
 	t.Setenv("FAKE_STATUS", "working")
-	has(t, e.mustFail("drop", "--team", id), "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	out := e.mustFail("drop", "--team", id)
+	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	has(t, out, "init --team "+id, "提示带 --team，编组外 pane 也能照抄（#104）")
 	eq(t, e.count("agent", "prompt"), n, "不向 working 角色发 prompt")
 	eq(t, e.str("roles", "A1"), "<nil>", "变更本身已落盘")
 	eq(t, e.str("roles", "W1", "team_update_pending"), "true", "标记保留")
@@ -469,10 +471,10 @@ func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {
 	has(t, buf.String(), "resolve --team x", "UNKNOWN 指向 resolve")
 	hasNot(t, buf.String(), "重跑 init", "不让重跑 init")
 	var buf2 syncBuf
-	a = &app{stdout: &buf2, stderr: &buf2}
+	a = &app{stdout: &buf2, stderr: &buf2, st: newStore()}
 	tm.Pending = nil
 	a.teamUpdateHint(tm)
-	has(t, buf2.String(), "重跑 init", "普通待投才提示重跑")
+	has(t, buf2.String(), "init --team x", "普通待投才提示重跑，且带 --team")
 }
 
 func TestTaskDirMissingNeedsCWD(t *testing.T) {
@@ -527,4 +529,46 @@ func TestAnchorClosedTeamStaysManageable(t *testing.T) {
 	t.Setenv("NAKAMA_FAKE_PANE_GET_FAIL", "1")
 	has(t, e.mustFail("add", "--team", id, "--engine", "cc"), "无法读取 anchor pane", "非 not_found 失败照旧拒绝")
 	eq(t, e.count("pane", "split"), splits, "拒绝路径零 split")
+}
+
+// #123：Herdr 新建成员 pane 时把 pane 标签设为成员键，只用于显示；up/add/swap 走同一 split 入口。
+func TestHerdrSplitLabelsPaneWithMemberKey(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	e.mustRun("add", "--team", id, "--engine", "cc")
+	e.mustRun("init", "--team", id)
+	panes := map[string]string{"W1": e.str("roles", "W1", "pane")} // swap 后 W1 停用，先记下
+	e.mustRun("swap", "--team", id, "--role", "worker")
+	for _, key := range []string{"O1", "A1", "A2", "W2"} {
+		panes[key] = e.str("roles", key, "pane")
+	}
+	for key, pane := range panes {
+		v := e.argvOf("pane", "rename", pane)
+		if len(v) != 4 || v[3] != key {
+			t.Fatalf("%s 的 pane %s 标签应设为 %s：%v", key, pane, key, v)
+		}
+	}
+	eq(t, e.count("pane", "rename"), 5, "每个新 pane 只设一次")
+}
+
+func TestHerdrPaneLabelFailureOnlyWarns(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	t.Setenv("NAKAMA_FAKE_PANE_RENAME_FAIL", "1")
+	has(t, e.mustRun("up"), "只影响显示", "标签失败给出提示")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("phase"), "initialized", "标签失败不影响 init")
+}
+
+// 提示会被复制到 cwd 不同的 pane：相对的 HERDR_PLUGIN_STATE_DIR 必须输出为绝对路径。
+func TestCliPrefixUsesAbsoluteStateDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HERDR_PLUGIN_STATE_DIR", "state")
+	a := &app{st: newStore()}
+	want, _ := filepath.Abs("state")
+	has(t, a.cliPrefix(), "HERDR_PLUGIN_STATE_DIR="+posixQuote(want)+" ", "相对路径转为绝对路径")
 }

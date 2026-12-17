@@ -191,7 +191,12 @@ func selfLine(t *Team, key string) string {
 // 插件 CLI 的调用前缀（状态目录环境变量 + 可执行文件路径）；映射附加行与投递提示共用。
 func (a *app) cliPrefix() string {
 	exe, _ := os.Executable()
-	return "HERDR_PLUGIN_STATE_DIR=" + posixQuote(a.st.base().dir) + " " + posixQuote(exe)
+	// 提示会被复制到别的 pane（cwd 不同）运行，相对的状态目录必须先转成绝对路径。
+	dir := a.st.base().dir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return "HERDR_PLUGIN_STATE_DIR=" + posixQuote(dir) + " " + posixQuote(exe)
 }
 
 // 映射之后的附加行：规则命令（所有组都有）、已停用实例、任务目录与清理命令（仅有任务目录时）。

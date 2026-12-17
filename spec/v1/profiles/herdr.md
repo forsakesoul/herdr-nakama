@@ -38,6 +38,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 |---|---|
 | anchor / verify | `pane get`、`pane current --current` |
 | split | `pane split --pane <base> --direction … --cwd … --no-focus` |
+| label | `pane rename <pane> <成员键>`：split 后设一次，只作显示，不参与身份与投递；失败只警告 |
 | launch | `agent start`（agent-start 类引擎）或 `pane run`（cc/ccenv/pi/agy） |
 | observe | `agent get` |
 | screen | `pane read --source visible --format ansi` |

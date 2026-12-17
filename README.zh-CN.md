@@ -83,7 +83,7 @@ description = "nakama: init（初始化当前 anchor 的编组）"
 
 ## 快速上手
 
-1. **建组**：在项目目录的一个 pane 里按 `prefix+u`，依次选择 Owner、Worker、Advisor 的引擎，以及 Worker / Advisor 的数量（回车取默认，Advisor 可填 `none`）。确认后，插件在当前标签页里为每个成员分出一个 pane 并启动 agent。
+1. **建组**：在项目目录的一个 pane 里按 `prefix+u`，依次选择 Owner、Worker、Advisor 的引擎，以及 Worker / Advisor 的数量（回车取默认，Advisor 可填 `none`）。确认后，插件在当前标签页里为每个成员分出一个 pane，把 pane 标签设为成员键（O1、A1…、W1…，只作显示），再启动 agent。
 2. **初始化**：等各 pane 里的 agent 启动好（有授权对话框就先处理），按 `prefix+i`。每个成员会收到自己的角色说明和协作规则。
 3. **开始工作**：在 Owner 的 pane 里说出需求。Owner 拆分任务并交给 Worker，Worker 完成后回报，Advisor 按需审查。
 4. **在已有 Agent 会话里分工**：如果你已在某个 Agent pane 里工作，想拆分任务，可以让该 Agent 运行 `nakama up --roles ow --handoff ./task.md`（需要 Advisor 时用 `oaw`，并配置 Advisor 引擎）。它按组合建组、完成初始化，并把整理好的任务作为首个任务交给 Owner。规则见 [`up --roles` 与 `up --handoff`](docs/reference.zh-CN.md#用法)。
@@ -196,6 +196,10 @@ nakama update [--check] [--yes]
 用 `herdr plugin action invoke version --plugin forsakesoul.nakama` 查看当前版本和最新发布，用 `update` action（或在插件目录执行 `bin/nakama update`）升级。升级方式取决于安装方式：从 GitHub 安装的交给 `herdr plugin update`；link 的发布包会下载新包、按 `SHA256SUMS` 校验后原地替换；源码检出不会被改动，只提示你 `git pull` 后重新构建。link 的源码检出每次 `git pull` 后都要重新构建；重建之前，每条 `nakama` 命令都会在 stderr 提示二进制落后于源码树。不兼容变更会升 minor 版本（`0.0.x → 0.1.0`）；升级和上述提示遇到这种跨越时会指向发布说明，请读完再继续使用已有编组。升级后执行 `herdr server reload-config`。
 
 用 0.0.16 新建的编组会保存共享协议和三个角色模板，升级后继续使用原规则。更早的编组遇到协议漂移时，可从建组时的可信版本恢复：`nakama restore-rules --team <id> --from /path/to/trusted-old-copy/prompts/zh`。恢复后，在受影响的成员 pane 重读原来的 `rules` 即可。
+
+## 反馈问题
+
+命令在终端或选择界面里报错时，Nakama 会给出一个新建 GitHub issue 的链接，已预填版本、环境和本次报错日志。不会自动发送：检查内容、删去不想公开的部分后再提交。
 
 ## 更多
 

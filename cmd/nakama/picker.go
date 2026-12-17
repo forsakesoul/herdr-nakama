@@ -45,6 +45,7 @@ func (a *app) readLine() (string, error) {
 }
 
 func (a *app) waitEnter() {
+	a.issueHint()
 	a.outf("%s", L("按回车关闭…"))
 	_, _ = a.readLine()
 	a.outf("\n")
