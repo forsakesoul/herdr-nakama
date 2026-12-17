@@ -8,9 +8,9 @@
 | Codex | `codex/gpt-6-luna:low` | gain、tight，另核验原生压缩 |
 | Pi | `pi/deepseek-v4.1-flash:low` | gain、tight |
 | agy | `agy/gemini-4-hydrogen-low` | gain、tight |
-| Qoder | `qoder/Qwen3.8-Flash` | gain、tight |
+| Qoder | `qoder/deepseek-v4.1-flash-1214` | gain、tight |
 
-核对当前账号可用模型与价格。模型别名变动时记下实际型号、档位与选择依据。每组使用 Haiku Owner、一个 Worker，单组限时 12 分钟。
+核对当前账号可用模型与价格。Qoder 使用的是在 Qoder 中自行配置的自定义 provider 模型，`--model` 传模型 ID；内置的 Qwen3.8-Flash 会受 Qoder 账号额度限制，额度用完时 W1 会直接回 credit usage limit、不处理请求。模型别名变动时记下实际型号、档位与选择依据。每组使用 Haiku Owner、一个 Worker，单组限时 12 分钟。
 
 ## 启动与派单
 
