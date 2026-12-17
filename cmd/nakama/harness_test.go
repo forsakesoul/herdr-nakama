@@ -155,6 +155,11 @@ func fakeHerdr(args []string) {
 			errOut("server_unavailable")
 		}
 		fmt.Printf(`{"id":"cli:pane:%s","result":{"pane":{"pane_id":"%s","cwd":"%s","workspace_id":"w0","scroll":{"offset_from_bottom":0},"tab_id":"%s","terminal_id":"%s","agent_status":"unknown"}}}`+"\n", get(1), pane, cwd, tab, term)
+	case "pane rename":
+		if os.Getenv("NAKAMA_FAKE_PANE_RENAME_FAIL") != "" {
+			errOut("server_unavailable")
+		}
+		fmt.Println(`{"result":{"ok":true}}`)
 	case "pane split":
 		if dir := os.Getenv("NAKAMA_FAKE_SPLIT_BARRIER"); dir != "" {
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err != nil {

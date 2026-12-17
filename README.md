@@ -83,7 +83,7 @@ description = "nakama: init (initialize the team of the current anchor)"
 
 ## Quick start
 
-1. **Create a team.** In a pane inside your project directory, press `prefix+u` and choose the engines for the Owner, Workers and Advisors, plus how many Workers and Advisors you want (Enter takes the default; the Advisor can be `none`). After you confirm, the plugin splits one pane per member in the current tab and starts the agents.
+1. **Create a team.** In a pane inside your project directory, press `prefix+u` and choose the engines for the Owner, Workers and Advisors, plus how many Workers and Advisors you want (Enter takes the default; the Advisor can be `none`). After you confirm, the plugin splits one pane per member in the current tab, labels each pane with its member key (O1, A1…, W1…; display only), and starts the agents.
 2. **Initialize.** Once the agents are up (clear any approval dialog first), press `prefix+i`. Each member receives its role description and the collaboration rules.
 3. **Start working.** Describe the task in the Owner's pane. The Owner splits it up and hands it to the Workers, the Workers report back when done, and the Advisors review on request.
 4. **Split work from an agent session you are already in.** If you are working in an agent pane and want to divide the task, have that agent run `nakama up --roles ow --handoff ./task.md` (use `oaw` with an Advisor engine). It creates the team with the given roles, initializes it and sends the task to the Owner as its first task. See [`up --roles` and `up --handoff`](docs/reference.md#usage).

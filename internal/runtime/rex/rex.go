@@ -351,6 +351,9 @@ func (r Runtime) Rename(pane, name string) bool {
 	return code == 0
 }
 
+// Rex 的 block label 就是显示名，与 Rename 相同。
+func (r Runtime) Label(pane, label string) bool { return r.Rename(pane, label) }
+
 // Split 在 base 旁新开一个 shell block，不抢焦点；方向沿用 Herdr 的 right/down。
 func (r Runtime) Split(base, dir, cwd string) (runtime.Pane, bool) {
 	b, ok, _ := r.locate(base)

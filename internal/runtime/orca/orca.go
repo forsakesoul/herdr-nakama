@@ -415,6 +415,7 @@ func (r Runtime) RecentCommand(handle string, lines int) string {
 
 // 以下能力 Orca 没有对应命令，不模拟：Rename、Occupancy、NameOwner、StartOnce 由调用方在 Orca 下绕开（pane run 启动、不改名）。
 func (r Runtime) Rename(pane, name string) bool { return false }
+func (r Runtime) Label(pane, label string) bool { return true }
 func (r Runtime) Run(pane, command string) bool {
 	// 在终端的 shell 里键入命令并回车，不带 --wait-submit：此时终端上还没有 agent，没有 turn 可观测。
 	_, ok := r.call("terminal", "send", "--terminal", pane, "--text", command, "--enter")

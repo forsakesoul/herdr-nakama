@@ -83,7 +83,7 @@ description = "nakama: init（初始化当前 anchor 的编组）"
 
 ## 快速上手
 
-1. **建组**：在项目目录的一个 pane 里按 `prefix+u`，依次选择 Owner、Worker、Advisor 的引擎，以及 Worker / Advisor 的数量（回车取默认，Advisor 可填 `none`）。确认后，插件在当前标签页里为每个成员分出一个 pane 并启动 agent。
+1. **建组**：在项目目录的一个 pane 里按 `prefix+u`，依次选择 Owner、Worker、Advisor 的引擎，以及 Worker / Advisor 的数量（回车取默认，Advisor 可填 `none`）。确认后，插件在当前标签页里为每个成员分出一个 pane，把 pane 标签设为成员键（O1、A1…、W1…，只作显示），再启动 agent。
 2. **初始化**：等各 pane 里的 agent 启动好（有授权对话框就先处理），按 `prefix+i`。每个成员会收到自己的角色说明和协作规则。
 3. **开始工作**：在 Owner 的 pane 里说出需求。Owner 拆分任务并交给 Worker，Worker 完成后回报，Advisor 按需审查。
 4. **在已有 Agent 会话里分工**：如果你已在某个 Agent pane 里工作，想拆分任务，可以让该 Agent 运行 `nakama up --roles ow --handoff ./task.md`（需要 Advisor 时用 `oaw`，并配置 Advisor 引擎）。它按组合建组、完成初始化，并把整理好的任务作为首个任务交给 Owner。规则见 [`up --roles` 与 `up --handoff`](docs/reference.zh-CN.md#用法)。

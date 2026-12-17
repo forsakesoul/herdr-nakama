@@ -536,7 +536,7 @@ var catalog = map[string]string{
 	"default_profile.model_windows 须为对象，如 {\"gpt-6-luna\": 258400}":                                   "default_profile.model_windows must be an object, e.g. {\"gpt-6-luna\": 258400}",
 	"default_profile.model_windows[%q] 不合法：键须为非空的模型名前缀，值须为正整数":                                        "default_profile.model_windows[%q] is invalid: keys must be non-empty model-name prefixes and values positive integers",
 	"无法确认 Orca 调用者终端（上下文缺失或读回核对失败）。拒绝继续。":                                                             "Cannot confirm the Orca caller terminal (context missing or read-back check failed). Refusing to continue.",
-	"无法把 block %s 的标签设为 %s（只影响显示）。":                                                                   "Could not set the label of block %s to %s (display only).",
+	"无法把 pane %s 的标签设为 %s（只影响显示）。":                                                                    "Could not set the label of pane %s to %s (display only).",
 	"%s 的 block %s 不是空闲 shell（%s %s），不接回会话。":                                                          "%s: block %s is not an idle shell (%s %s); not resuming its session.",
 	"  %s：在 block %s 接回会话 %s\n":                                                                       "  %s: in block %s, resuming session %s\n",
 	"无法确认 Rex 调用者 block（REX_BLOCK 缺失或读回核对失败）。拒绝继续。":                                                   "Cannot confirm the Rex caller block (REX_BLOCK missing or read-back check failed). Refusing to continue.",

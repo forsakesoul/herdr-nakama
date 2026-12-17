@@ -140,6 +140,7 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 - 锚点 pane/cwd 取自注入上下文（`HERDR_PLUGIN_CONTEXT_JSON` / `HERDR_PANE_ID`），并用 `herdr pane get/current` 只读核对；**不以插件根 `$PWD` 当项目目录**，无法确定则拒绝。
 - 所有 Herdr 调用走 `HERDR_BIN_PATH`（缺省 `herdr`），argv 逐参数，不 eval、不拼 shell。
 - `split` 一律显式 `--pane/--cwd/--no-focus`。
+- split 出新 pane 后（`up`、`add`、`swap`），用 `pane rename` 把它的标签设为成员键（O1、A1…、W1…）。标签只作显示：Nakama 不读它，也与投递所用的 agent 名字无关。只在 split 时设一次，之后手动改的标签会保留。设置失败只给警告，编组照常进行。
 - 角色启动后若停在授权/信任对话框，`up` 会等待你在该 pane 完成授权；每个角色的一次取证只有一个等待上限 `NAKAMA_START_WAIT_SECONDS`（缺省 600 秒），等待期间不发送任何输入。
 - `init` 的锚点可以是任一编组角色 pane：焦点在角色 pane 时按 pane 找所属编组，并先核验调用者仍是该组的对应角色实例（只读，任何 prompt/rename 前拒绝）；同时命中多个编组时报错，须用 `--team` 指定。`up` 仍只按锚点 pane 判断已有编组；`pick` 在锚点或角色 pane 上都会进入该编组的管理菜单。 已有成员 pane 不能作为新组的锚点。
 

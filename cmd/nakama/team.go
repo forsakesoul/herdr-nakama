@@ -189,9 +189,9 @@ func (a *app) runSplit(t *Team, rn, base, dir string) (string, error) {
 	}
 	t.role(rn).PaneTerminal = term
 	t.Pending = nil
-	// Rex 的 block label 只用于显示：建 block 时即标成成员键（O1/A1…/W1…），失败不影响编组。
-	if a.isRex() && !a.rt.Rename(pane, rn) {
-		a.warnf(L("无法把 block %s 的标签设为 %s（只影响显示）。"), pane, rn)
+	// 标签只用于显示：建 pane 时标成成员键（O1/A1…/W1…），之后不再改，失败不影响编组。
+	if !a.rt.Label(pane, rn) {
+		a.warnf(L("无法把 pane %s 的标签设为 %s（只影响显示）。"), pane, rn)
 	}
 	return pane, a.save(t)
 }
