@@ -55,7 +55,12 @@ func roleThreshold(r *Role, kind string) int {
 	if kind == "worker" && r.NativeCompactPct > 0 {
 		return r.NativeCompactPct
 	}
-	return compactThreshold(thresholdKey(kind, r.Engine), r.Engine)
+	pct := compactThreshold(thresholdKey(kind, r.Engine), r.Engine)
+	// 兜底在启动时注入，运行中改配置不会改变实例的兜底；OVER 阈值须低于它，否则引擎会先于 long-task 自行压缩。
+	if r.NativeCompactPct > 0 && pct >= r.NativeCompactPct {
+		return r.NativeCompactPct - 1
+	}
+	return pct
 }
 
 type ctxReading struct {
