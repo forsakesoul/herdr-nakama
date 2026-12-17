@@ -668,6 +668,7 @@ func (a *app) planRebind(t *Team, o rebindOpts) error {
 	}
 	res := a.observeRebind(t, o)
 	a.outRebindDiff(res)
+	a.warnLaunchDrift(t, res)
 	if len(res.problems) > 0 {
 		for _, p := range res.problems {
 			a.errf("%s", p)
@@ -977,7 +978,7 @@ func (a *app) commitRebind(t *Team) error {
 		r := t.role(s.Role)
 		id := s.New
 		r.Identity = &id
-		r.NativeCompactPct = 0 // 重启后的进程不一定带着原来的启动参数
+		r.NativeCompactPct = a.launchedPct(s.Role, r)
 		if r.PaneTerminal != "" {
 			r.PaneTerminal = id.TerminalID
 		}

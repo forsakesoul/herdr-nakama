@@ -50,6 +50,9 @@ type app struct {
 	callerDone bool
 
 	// 报错反馈：tee 截取 stderr，ttyOut 表示有人在终端前看，hinted 保证只打印一次。
+	// 本次 rebind 中由 Nakama 自己用原参数接回的 Rex 成员 → 实际注入的原生压缩比例。
+	resumedPct map[string]int
+
 	tee    *errTee
 	ttyOut bool
 	hinted bool

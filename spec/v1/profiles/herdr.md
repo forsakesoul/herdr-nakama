@@ -14,7 +14,7 @@
 | launch（本次 split 出的 pane） | 沿用 split 的证据，不再核 tab |
 | launch（半组恢复中已有但未启动的 pane） | pane 占用状态为 idle、引擎前置满足；不再核 tab（`ensureRole`） |
 | 首次冻结 | 启动取证的身份；pane-run 引擎另核 pane 的 terminal 等于 split 时记录的值（`verifyFirstFreeze`） |
-| rebind | 另核 workspace、tab、cwd，名字归属，原生会话 transcript 元数据 |
+| rebind | 另核 workspace、tab、cwd，名字归属，原生会话 transcript 元数据；提交时按 `pane process-info` 中与引擎同名的进程及其环境变量记录 `native_compact_pct`（读不到记 0），模型或注入缺失只警告 |
 | 已有编组的 add / swap / drop / init / up | 锚点 `pane get` 的 workspace、terminal 与身份须与记录一致；`pane get` 报 `pane_not_found` 时改为要求至少一名、且每名已冻结身份的成员仍为 bound（允许 ID-2 补全），此时 Worker 没有前序同类成员就从 Owner 向下 split（`checkAnchorServer`、`splitMember`） |
 
 - 调用者证据（见 `03-identity.md` ID-5）：
@@ -61,7 +61,7 @@ D0 = sha256_hex(json.dumps({"pane_id": P, "session": S, "terminal_id": T}, sort_
 
 ## 输入框判定
 
-`emptyComposer(kind, screen)` 读取带 ANSI 的可见屏幕。fixture 为 `conformance/v1/herdr/composer.json`，键为引擎，值为“样本标签 → 屏幕”；标签是 `empty` 或以 `empty_` 开头时，预期结果为 true。
+`emptyComposer(kind, screen)` 读取带 ANSI 的可见屏幕。Claude 的会话有名字时，名字画在输入框上边框里（`──── <名字> ─`），上边框可以与下边框不同，输入行仍按原规则判断。fixture 为 `conformance/v1/herdr/composer.json`，键为引擎，值为“样本标签 → 屏幕”；标签是 `empty` 或以 `empty_` 开头时，预期结果为 true。
 
 `compact.py` 尚未支持 qoder；它在 awesome-skills 中的副本是本 fixture 去掉 qodercli 后的内容，P1b 统一。codex 0.174 在提示行上下各画一整行 `─` 边框，`_v0174*` 样本覆盖该布局。
 agy 1.5.30 把提示符 `> ` 合进同一个着色段，旧版的分段写法仍然接受；两种写法后面都必须紧接暗色占位段才算空，接普通文字仍判为非空。`_v1530` 样本覆盖该布局。

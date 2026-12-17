@@ -260,6 +260,8 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
    - `--retire <成员键>`（可重复）用于已无法找回的 Worker/Advisor（pane 已关闭，或会话已换）：同一次重绑中把它移入 `retired`（与 `drop` 相同，pane 保留、不关闭），不观测它，其余成员照常重绑。不能停用 Owner，停用后至少保留一个 Worker。提交后 `team_rev` 只加一，在册成员待收 `[TEAM_UPDATE]`，运行 `init` 投递。重启后锚点 terminal 已变，`drop` 会因锚点不一致而拒绝，所以停用并入 `rebind`。
 3. 无需重绑（身份与名称都已一致）时输出 `无需重绑` 且不写状态；重复执行是完整 no-op，不增加 `team_rev`，也不增加审计。
 
+**重绑后的启动参数。** 被 Herdr 或重连重启过的成员，进程不一定带着 Nakama 启动它时的参数：`--model` 或原生自动压缩的覆盖值可能已经丢失。重绑会读取各成员的进程（`herdr pane process-info` 取 agent 的 argv，`ps` 取它的环境变量）。提交时，`native_compact_pct` 记为进程实际带的比例，没有或读不到时记 0。Rex 下由 Nakama 自己接回的成员，保留接回时注入的比例。模型或覆盖值缺失时，预检逐个成员给出警告（不阻断重绑，也不改动进程），并打印用原参数接回原会话的命令（`pi`、`ccenv` 带私有配置，只提示按原参数接回）。之后 `status` 在该成员行标出 `model_mismatch(<实际>)` 和/或 `native_compact=not_injected`。
+
 **从管理菜单重绑。** 编组看起来是重绑候选（重启后，或运行期成员 session 变化后）时，菜单显示 `b`。它输出同样的预检结果，列出需要显式确认的值，确认后正是用这些值执行 `rebind`；`rebind` 会重新观测，值不再一致就拒绝。
 
 **拒绝条件（全部零 rename、零状态写入）。** 编组既不是 `initialized` 也不是 `launched`（如 `changing`）、存在 pending、任一角色 stale 或未初始化；pane 不可读；

@@ -1407,6 +1407,11 @@ func (a *app) statusTeam(t *Team) {
 		if r.TeamUpdate {
 			upd = " team_update=pending"
 		}
+		if label == "bound" {
+			for _, d := range launchDrift(r, kindOf(rn), a.observeProcess(r)) {
+				upd += " " + d
+			}
+		}
 		kind, reading := kindOf(rn), a.contextUsage(r, o)
 		over := reading.overAt(roleThreshold(r, kind)) // 只读一次配置：stdout 的 OVER 与 stderr 的 WARN 不会因中途改阈值而不一致
 		// 本角色终端：调用方 pane 即记录 pane，且该 pane 上仍是冻结身份（防 pane 被另一会话复用）。
