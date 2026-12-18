@@ -134,7 +134,7 @@ Nakama runs the same full workflow in [Rex](https://www.superlogical.com/rex): c
 - **After a Rex restart.** Blocks and their labels come back as shells. Run `nakama rebind --team <id> --preflight` first: it is read-only, starts no member and rebinds nothing. Then run `nakama rebind --team <id>` with the confirmation arguments the preflight asks for, as in the two steps above. That run starts each member again in its own session (`claude --resume`, `codex resume`, `pi --session`, `agy --conversation`, `qodercli --resume`) and rebinds the team. The anchor shell needs `--confirm-anchor` as in Herdr.
 - **Where data lives.** Team state is under `runtimes/rex/` in the state directory and task records in `.nakama-rex/<team id>/`, separate from Herdr and Orca teams. When a team id exists in more than one runtime, choose with `NAKAMA_RUNTIME=herdr|orca|rex`. Herdr running inside a Rex terminal is treated as Herdr.
 
-Details: [Running on Rex in the reference](docs/reference.md#running-on-rex).
+To create or continue a team from your iPhone, see [Using Nakama on Rex for iOS](docs/rex-ios.md). For runtime details, see [Running on Rex in the reference](docs/reference.md#running-on-rex).
 
 ## Running on Orca (preview)
 

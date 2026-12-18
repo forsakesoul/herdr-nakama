@@ -134,7 +134,7 @@ Nakama 在 [Rex](https://www.superlogical.com/rex) 中支持同样的完整流�
 - **Rex 重启后。** block 与标签会保留，但里面换成了 shell。先运行 `nakama rebind --team <id> --preflight`：它只做只读预检，不启动任何成员，也不重绑。然后按预检要求带上确认参数，执行 `nakama rebind --team <id>`（同上文两步）。这一步会在各成员原会话中重新启动它（`claude --resume`、`codex resume`、`pi --session`、`agy --conversation`、`qodercli --resume`），再重绑编组。锚点 shell 与 Herdr 一样需要 `--confirm-anchor`。
 - **数据位置。** 编组状态放在状态目录下的 `runtimes/rex/`，任务记录放在 `.nakama-rex/<team id>/`，与 Herdr、Orca 编组隔离。同一 id 存在于多个运行时时，用 `NAKAMA_RUNTIME=herdr|orca|rex` 指定。在 Rex 终端里运行的 Herdr 按 Herdr 处理。
 
-细节见参考文档的[在 Rex 上运行](docs/reference.zh-CN.md#在-rex-上运行)。
+用 iPhone 建组或接着操作已有团队，见 [Rex 手机端使用指南](docs/rex-ios.zh-CN.md)。运行时细节见[在 Rex 上运行](docs/reference.zh-CN.md#在-rex-上运行)。
 
 ## 在 Orca 中运行（预览）
 
