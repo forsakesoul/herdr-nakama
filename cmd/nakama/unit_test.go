@@ -321,9 +321,9 @@ func TestUpInjectsWorkerThresholdAndBackstop(t *testing.T) {
 	has(t, strings.Join(all, "\n"), "model_auto_compact_token_limit=155040", "Codex Worker 按 worker_codex 60% 注入")
 	eq(t, e.str("roles", "W1", "native_compact_pct"), "60", "Codex Worker 记录 60%")
 
-	// Codex Advisor 启动时按 fallback 注入：luna 258.4k × 50%；OVER 判定仍按 advisor_codex。
+	// Codex Advisor 启动时按 fallback 注入：gpt-6.3-astra 窗口 258.4k × 50%（窗口表原先缺此型号，启动查不到窗口）。
 	e = newEnv(t)
-	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6-luna:max" }, "projects": {} }`)
+	e.rawConfig(`{ "default_profile": { "owner": "cc", "worker": "cc/haiku", "advisor": "codex/gpt-6.3-astra:medium" }, "projects": {} }`)
 	e.mustRun("up")
 	all = nil
 	for _, a := range e.argvs() {

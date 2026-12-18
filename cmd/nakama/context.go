@@ -105,7 +105,7 @@ var ctxWindowByModel = []struct {
 	// agy 实测 /context 与 statusLine 的 context_window_size（1<<20，40% 为 419.4k）。
 	{"gemini-4-", 1_048_576},
 	// codex 会话自报的 model_context_window（本机 rollout 统计）。
-	{"gpt-6.1-sol", 475_000}, {"gpt-6.2-sol", 475_000}, {"gpt-6-luna", 258_400}, {"gpt-6.2-astra", 258_400},
+	{"gpt-6.1-sol", 475_000}, {"gpt-6.2-sol", 475_000}, {"gpt-6-luna", 258_400}, {"gpt-6.2-astra", 258_400}, {"gpt-6.3-astra", 258_400},
 }
 
 var (

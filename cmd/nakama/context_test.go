@@ -79,6 +79,7 @@ func TestEngineWindowAndString(t *testing.T) {
 	eq(t, engineWindow("agy/gemini-4-hydrogen-low", "gemini-4-hydrogen-low"), 1_048_576, "agy gemini-4 窗口 1<<20")
 	eq(t, engineWindow("agy/claude-opus-5-5-medium", "claude-opus-5-5-medium"), 1_000_000, "agy claude 型号沿用 1M")
 	eq(t, engineWindow("cc", "claude-fable-5-2"), 0, "未实测的型号窗口未知")
+	eq(t, engineWindow("codex/gpt-6.3-astra:medium", "gpt-6.3-astra"), 258_400, "gpt-6.3-astra 窗口 258400（rollout 55 条全为 258400）")
 
 	eq(t, ctxReading{used: 400_000, window: 1_000_000}.String("worker"), "ctx=400k/1M(40%) OVER", "Worker 到 40% 标 OVER")
 	eq(t, ctxReading{used: 340_000, window: 1_000_000}.String("owner"), "ctx=340k/1M(34%)", "Owner 未到缺省 35%")
