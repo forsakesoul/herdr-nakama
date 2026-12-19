@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -170,9 +171,120 @@ func TestInitAndTeamUpdateUseInputGate(t *testing.T) {
 	eq(t, e.count("agent", "prompt"), n+sent+1, "W1 补发一次")
 }
 
+const initTestDraft = "────────\n❯ 会议草稿\n第二行\n────────"
+
+// init 等待输入框变空：第一次读屏是瞬时草稿，之后为空；必须重读并只投递一次。
+func TestInitWaitsForTransientDraft(t *testing.T) {
+	old := initComposerWait
+	initComposerWait = 10 * time.Second
+	defer func() { initComposerWait = old }()
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("FAKE_COMPOSER", "")
+	t.Setenv("FAKE_COMPOSER_FIRST", initTestDraft)
+	start := len(e.argvs())
+	e.mustRun("init", "--team", id)
+	// 只数 W1 首个投递之前的 ANSI 读屏：草稿之后必须重读一次，才会在空输入框上提交。
+	reads := 0
+	for _, v := range e.argvs()[start:] {
+		if len(v) > 1 && v[0] == "agent" && v[1] == "prompt" {
+			break
+		}
+		if len(v) > 1 && v[0] == "pane" && v[1] == "read" && slices.Contains(v, "ansi") {
+			reads++
+		}
+	}
+	eq(t, reads, 2, "W1 首个投递前恰好两次 ANSI 读屏（草稿、空屏）")
+	eq(t, len(e.prompts(id+"_execute")), 1, "草稿消失后只投递一次")
+	eq(t, e.str("phase"), "initialized", "角色已初始化")
+}
+
+// init 等待输入框变空：持续草稿（非自 pane）到上限后失败，零投递，pending 清空。
+func TestInitGivesUpOnPersistentDraft(t *testing.T) {
+	old := initComposerWait
+	initComposerWait = 300 * time.Millisecond
+	defer func() { initComposerWait = old }()
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	t.Setenv("HERDR_PANE_ID", "")
+	t.Setenv("FAKE_COMPOSER", initTestDraft)
+	start := time.Now()
+	out := e.mustFail("init", "--team", id)
+	has(t, out, "input_draft_or_unknown", "持续草稿的原因")
+	eq(t, time.Since(start) >= initComposerWait, true, "等到上限才放弃")
+	eq(t, len(e.prompts(id+"_execute")), 0, "零投递")
+	eq(t, e.str("pending"), "<nil>", "pending 已清")
+}
+
+// 自 pane 不等待：立即沿用原拒绝与出路提示。
+func TestInitSelfPaneDoesNotWait(t *testing.T) {
+	old := initComposerWait
+	initComposerWait = 10 * time.Second
+	defer func() { initComposerWait = old }()
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	t.Setenv("HERDR_PANE_ID", e.str("roles", "W1", "pane"))
+	t.Setenv("FAKE_COMPOSER", initTestDraft)
+	start := time.Now()
+	out := e.mustFail("init", "--team", id)
+	eq(t, time.Since(start) < 5*time.Second, true, "自 pane 不等待")
+	has(t, out, "input_draft_or_unknown", "原 reason 保留")
+	has(t, out, "herdr agent wait "+id+"_execute", "出路保留")
+	eq(t, len(e.prompts(id+"_execute")), 0, "零投递")
+}
+
+// 等待期间冻结身份漂移：重试前复核失败，零投递。
+func TestInitIdentityDriftDuringWaitDoesNotSend(t *testing.T) {
+	old := initComposerWait
+	initComposerWait = 10 * time.Second
+	defer func() { initComposerWait = old }()
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	t.Setenv("HERDR_PANE_ID", "")
+	screenFile := filepath.Join(e.root, "composer.txt")
+	os.WriteFile(screenFile, []byte(initTestDraft), 0o644)
+	t.Setenv("FAKE_COMPOSER_FILE", screenFile)
+	key := id + "_execute"
+	go func() {
+		// 等 W1 身份冻结后再令其 session 漂移，保证漂移发生在等待期间。
+		for range 200 {
+			if b, err := os.ReadFile(e.stateFile()); err == nil {
+				var m map[string]any
+				if json.Unmarshal(b, &m) == nil && dig(m, "roles", "W1", "identity") != nil {
+					break
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		rows := readRows(e.names())
+		for i := range rows {
+			if rows[i].key == key {
+				rows[i].sess = "S-drift"
+			}
+		}
+		writeRows(e.names(), rows)
+	}()
+	out := e.mustFail("init", "--team", id)
+	has(t, out, "身份漂移", "等待期间身份漂移被复核")
+	eq(t, len(e.prompts(key)), 0, "零投递")
+	eq(t, e.str("pending"), "<nil>", "pending 已清")
+}
+
 // 调用者 pane 就是投递目标时，前台运行 nakama 期间它不会空闲：被拒后必须给出可行出路，非自 pane 的输出不变。
 func TestSelfPaneDeliveryHint(t *testing.T) {
-	draft := "────────\n❯ 会议草稿\n第二行\n────────"
+	old := initComposerWait
+	initComposerWait = 200 * time.Millisecond
+	defer func() { initComposerWait = old }()
+	draft := initTestDraft
 	e := newEnv(t)
 	e.config("normal")
 	e.mustRun("up", "--advisor", "cc")

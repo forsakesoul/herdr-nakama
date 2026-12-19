@@ -148,7 +148,7 @@ func (a *app) cmdAdd(args []string) error {
 		return a.finishPrevious(t)
 	}
 	if !t.changeAllowed() {
-		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
+		return a.refuseChange(t)
 	}
 	if len(t.membersOf(kind)) >= maxPerRole {
 		return a.fail(L("编组 %s 的 %s 已达上限（%d 个）；请先移除或替换。"), t.TeamID, kind, maxPerRole)
@@ -173,7 +173,7 @@ func (a *app) cmdSwap(args []string) error {
 		return a.finishPrevious(t)
 	}
 	if !t.changeAllowed() {
-		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
+		return a.refuseChange(t)
 	}
 	if len(t.membersOf(kind)) == 0 {
 		return a.fail(L("编组 %s 没有独立 Advisor；请用 add。"), t.TeamID)
@@ -226,6 +226,19 @@ func (a *app) changeRole(t *Team, cfg *config, kind, cliEngine, oldKey string) e
 	return a.autoInit(cfg, t, false)
 }
 
+// stale 无法靠 init 恢复，所以 launched 组的拒绝点名成员，不笼统提示先 init。
+func (a *app) refuseChange(t *Team) error {
+	if t.Phase == "launched" {
+		if key := t.changeBlocker(); key != "" {
+			if t.droppable(key) {
+				return a.fail(L("编组有 stale 或身份缺失的成员 %s；先用 nakama status 核对，必要时 drop 该成员后再变更。"), key)
+			}
+			return a.fail(L("编组有 stale 或身份缺失的成员 %s，且它不能 drop；先用 nakama status 核对，必要时重新 up 新组。"), key)
+		}
+	}
+	return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
+}
+
 // 上一次 add / swap 中断：先补齐它，本次参数不执行，补齐后由用户重跑。
 func (a *app) finishPrevious(t *Team) error {
 	a.warnf(L("编组 %s 有未完成的变更，先补齐它；本次请求未执行，补齐后请重跑。"), t.TeamID)
@@ -276,7 +289,7 @@ func (a *app) cmdDrop(args []string) error {
 	if t.Phase == "changing" {
 		return a.fail(L("编组 %s 的变更尚未完成（phase=changing）；先重跑 add / swap 或 up 补齐，再 init。"), t.TeamID)
 	}
-	// 不用 changeAllowed：launched 的未稳定组也要能 drop，用于移除 init 失败的新成员。
+	// 不用 changeAllowed：drop 不设成员稳定性门槛，launched 组里 init 失败的新成员或 stale 成员也要能移除。
 	if t.Phase != "initialized" && t.Phase != "launched" {
 		return a.fail(L("编组 %s 尚未完成初始化（phase=%s）；先 init 再变更。"), t.TeamID, t.Phase)
 	}

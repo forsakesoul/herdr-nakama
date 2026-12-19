@@ -148,16 +148,16 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 
 ## 中途增减与替换角色
 
-编组初始化之后，可以增减或替换 Worker / Advisor，包括卡住的成员。Owner 不可替换。一个编组包含 1 个 Owner、1–4 个 Worker 与 0–4 个 Advisor（默认 1 个 Worker；Advisor 引擎不为 `none` 时默认 1 个 Advisor，否则没有）；人数上限针对同时在册的成员，不限制实例号。同类有多个成员时，`swap` 与 `drop` 须指定 `--instance N`。新 pane 一律在锚点所在的 tab 内 split；无法核验时停止操作，不新开 tab 或窗口。
+编组启动（`launched`）之后，无需先 `init`，即可增减或替换 Worker / Advisor（前置条件见下），包括卡住的成员；随后 `init` 按顺序初始化所有未初始化的成员。Owner 不可替换。一个编组包含 1 个 Owner、1–4 个 Worker 与 0–4 个 Advisor（默认 1 个 Worker；Advisor 引擎不为 `none` 时默认 1 个 Advisor，否则没有）；人数上限针对同时在册的成员，不限制实例号。同类有多个成员时，`swap` 与 `drop` 须指定 `--instance N`。新 pane 一律在锚点所在的 tab 内 split；无法核验时停止操作，不新开 tab 或窗口。
 
 - **入口**：在锚点或任一角色 pane 按 `prefix+u`，已有编组时显示管理菜单（`a` 添加 Advisor、`n` 添加 Worker、`x` 移除 Advisor、`r` 移除 Worker（不可移除最后一个）、`v` 替换 Advisor、`w` 替换 Worker、`c` 清理任务目录；同类有多个成员时菜单输入成员键如 `W2`，命令行 `--instance` 则用数字如 `2`），选引擎并确认后执行。管理菜单有自己的标题（`nakama：管理编组 <id>`）与操作提示，不会看起来像在新建编组。overlay 内的所有错误（含 Herdr 自身的）都和其余输出一起显示，按回车前原因一直留在屏幕上。命令行等价为 `nakama add / drop / swap --team <id>`。
 - **重绑与解散**：同一个菜单里，`b`（重绑）只在锚点或某个成员看起来是重绑候选（重启后，或运行期 session 变化后）、或有未完成的重绑计划时显示；`d`（解散）始终显示。见“电脑或 Herdr 重启后恢复编组”和“解散编组”。
 - **锚点 pane 已关闭**：建组后锚点只是查组入口与 split 起点。锚点 pane 被关闭后（`pane get` 报 `pane_not_found`），只要至少一名、且每名已初始化成员的身份仍与记录一致，`add` / `swap` / `drop` / `init` 照常执行，并提示一次锚点已关闭；Worker 没有前序同类成员时改从 Owner 向下 split。`status` 的锚点 `binding=closed`，管理菜单一进入就提示。有成员身份变化（例如 Herdr 重启后）时拒绝并提示先 `rebind --preflight`；锚点 pane 存在但 terminal 或身份不一致时仍按原样拒绝。
-- **两步完成**：`add` / `swap` 只创建 pane 并启动新实例；核对新实例的模型与授权后按 `prefix+i`，`init` 初始化新角色，再向其余在册角色各投递一次 `[TEAM_UPDATE]`（最新映射加该角色的新分工规则）。`drop` 没有新实例，直接投递。
+- **两步完成**：`add` / `swap` 只创建 pane 并启动新实例；核对新实例的模型与授权后按 `prefix+i`，`init` 按顺序（Worker、Advisor、Owner）初始化所有未初始化的成员，再只向变更前已初始化的在册角色投递一次 `[TEAM_UPDATE]`（最新映射加该角色的新分工规则）。因此全新编组（up→add→init）的首次 init 即全员首次初始化，不发送 `[TEAM_UPDATE]`。`drop` 没有新实例，直接投递。
 - **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。待投的 `[TEAM_UPDATE]` 不拖住 phase：成员全部初始化即为 `initialized`，`init` 仍非零退出并提示重跑。
 - **旧实例**：被替换或移除的实例记入状态的 `retired`，其 pane 不关闭、不改名、不再收到插件输入。替换 Worker 前请确认旧 Worker 已停止写入，之后自行处理该 pane。
 - **实例号不复用**：新实例为 `W2`、`A2`…，任务名为 `<prefix>_execute2`、`<prefix>_advisor2`…；首个实例沿用原名。
-- **前置条件**：编组处于 `initialized`（或 `launched` 且全部成员已初始化、冻结了身份、未 stale；`drop` 另接受成员未稳定的 `launched` 组，用于移除初始化失败的新成员）、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
+- **前置条件**：编组处于 `initialized`；或 `launched` 且没有 stale 成员、没有“已初始化却未冻结身份”的成员（未初始化的成员允许：全新或部分初始化的 `launched` 组可以 add / swap，随后 `init` 按序初始化它们；`drop` 不设稳定性门槛，用于移除初始化失败的新成员或 stale 成员）、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
 - **中断恢复**：变更中途失败时编组停在 `phase=changing`，`init` 会拒绝；核对后重跑同一命令或 `up` 补齐。
 
 ## 任务目录与清理

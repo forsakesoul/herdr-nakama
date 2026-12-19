@@ -1085,6 +1085,9 @@ func (a *app) selfDeliveryHint(t *Team, r *Role) string {
 		r.Name, a.cliPrefix(), t.TeamID, a.addr(r), a.cliPrefix(), t.TeamID)
 }
 
+// initComposerWait 是 init 等待输入框变空的上限；测试可改小。
+var initComposerWait = 30 * time.Second
+
 // init 单角色：pane 占用者复核 → rename（如需）→ 身份复核/落盘 → prompt。0=成功，1=UNKNOWN，2=失败。
 func (a *app) initRole(t *Team, rn string) int {
 	r := t.role(rn)
@@ -1172,12 +1175,63 @@ func (a *app) initRole(t *Team, rn string) int {
 	}
 	// 与 long-task 共用输入门：发送资格仍是上面的启动身份与对话框检查，门只负责与"开始压缩"互斥。
 	// Wait 必须远大于 herdr 的 5s stall 窗口：超时才能证明输入已被接受（stall 会先于超时报出）。
+	// 输入框可能只是启动期的瞬时草稿，值得有界等待；重试前复核身份与对话框，避免向已变化的 pane 投递。
+	selfPane := a.callerPane() != "" && a.callerPane() == string(r.Pane)
+	deadline := time.Now().Add(initComposerWait)
 	var res runtime.SubmitOutcome
-	if why := a.withComposerGate(*r.Identity, func() {
-		res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
-	}); why != "" {
+	var why string
+	submitted, expired := false, false
+	for {
+		why = a.withComposerGate(*r.Identity, func() {
+			if a.interrupted() {
+				return
+			}
+			if time.Now().After(deadline) {
+				expired = true
+				return
+			}
+			submitted = true
+			res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Wait: 60 * time.Second, Passthrough: true})
+		})
+		if submitted || why != "input_draft_or_unknown" || selfPane || !time.Now().Before(deadline) {
+			break
+		}
+		sleepFor(min(max(2*a.poll, 100*time.Millisecond), time.Until(deadline)))
+		if a.interrupted() {
+			t.Pending = nil
+			_ = a.save(t)
+			return 2 // interrupted() 已报告
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		if _, msg := a.verifyIdentity(t, rn, r.Identity, false); msg != "" {
+			t.Pending = nil
+			_ = a.save(t)
+			a.errf("%s", msg)
+			return 2
+		}
+		dialog, readOK := a.startupDialog(string(r.Pane))
+		if !readOK || dialog {
+			t.Pending = nil
+			_ = a.save(t)
+			if !readOK {
+				a.errf(L("无法读取 %s 的 pane %s 屏幕，不能确认没有启动对话框；停止，未发送输入。"), rn, string(r.Pane))
+			} else {
+				a.errf(L("%s 的 pane %s 停在启动对话框（输入会被对话框吞掉）；先到该 pane 处理，再重跑 init。"), rn, string(r.Pane))
+			}
+			return 2
+		}
+	}
+	if !submitted {
 		t.Pending = nil
 		_ = a.save(t)
+		if why == "" && expired {
+			why = "input_draft_or_unknown"
+		}
+		if why == "" {
+			return 2 // 中断：interrupted() 已报告
+		}
 		a.errf(L("%s 暂不能接收初始化输入（%s），未发送；稍后重跑 init。"), rn, why)
 		if h := a.selfDeliveryHint(t, r); h != "" {
 			a.errf("%s", h)

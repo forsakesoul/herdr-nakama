@@ -94,7 +94,7 @@ func pluginRoot() string {
 	return os.Getenv("HERDR_PLUGIN_ROOT")
 }
 
-const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Advisor）
+const usageText = `nakama — 角色化多智能体编排（Owner / Worker / Advisor），运行于 Herdr、Rex 与 Orca（预览）
 
 用法：
   ` + projectUsage + `

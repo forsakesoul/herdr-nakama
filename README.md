@@ -6,7 +6,7 @@ Nakama is role-based multi-agent orchestration for AI coding teams: one Owner de
 
 https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736
 
-▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa) · [Project page](https://forsakesoul.github.io/nakama/)
+▶ 121-second usage video · [中文版](https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa) · [Project page](https://forsakesoul.github.io/nakama/)
 
 ## Nakama at a glance
 
@@ -154,7 +154,7 @@ Details and refusal conditions: [Running on Orca in the reference](docs/referenc
 
 ## Task records
 
-Each team has a `.nakama/<team id>/` directory inside the project that holds handoffs, reports and review conclusions; it is kept out of Git by default. Nothing is deleted when a task finishes: the Owner cleans up only after you say so, or you can do it yourself with `c` in the management menu or `nakama clean`. Members exchange messages through `nakama send`, which numbers each message, stores its body here and records delivery in a ledger; `nakama status` lists requests still waiting for an answer and messages that were not delivered.
+Each team has a `.nakama/<team id>/` directory inside the project that holds handoffs, reports and review conclusions; it is kept out of Git by default. Nothing is deleted when a task finishes: the Owner cleans up only after you say so, or you can do it yourself with `c` in the management menu or `nakama clean`. Before delivery the Owner must pass `nakama accept --team <id> --task <task_id> --strict`, which checks the acceptance checklist in the handoff against each report's evidence. Evidence covers only the code snapshot it was taken from, so a code change within that scope or a missing required review is listed as a gap with a remedy. `clean` repeats the same check before deleting and keeps a task with gaps; the one exception is a legacy team without an index that meets the conditions in the reference, which is deleted with a warning and no `--force`. `--force` deletes any task with gaps, and that does not mean acceptance passed. See [Task directory and cleanup](docs/reference.md#task-directory-and-cleanup). Members exchange messages through `nakama send`, which numbers each message, stores its body here and records delivery in a ledger; `nakama status` lists requests still waiting for an answer and messages that were not delivered.
 
 ## Configuration
 
@@ -182,6 +182,7 @@ nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <
 nakama add --team <id> [--role worker|advisor] [--engine E]
 nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
+nakama accept --team <id> --task <task_id> [--strict]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [...]
 nakama rules --team <id> [--from <member key>] [--section <key>[,<key>] | --initial]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections

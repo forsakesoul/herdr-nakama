@@ -6,7 +6,7 @@ Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负
 
 https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa
 
-▶ 109 秒使用演示 · [English version](https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736) · [项目主页](https://forsakesoul.github.io/nakama/)
+▶ 121 秒使用演示 · [English version](https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736) · [项目主页](https://forsakesoul.github.io/nakama/)
 
 ## 一张图看懂 Nakama
 
@@ -154,7 +154,7 @@ Orca 接入演示 · 55 秒，普通话旁白，中文字幕
 
 ## 任务记录
 
-每个编组在项目目录下有一个 `.nakama/<编组ID>/` 目录，保存交接包、回报和审查结论，默认不进入 Git。任务完成后不会自动删除：你说可以删，Owner 才清理；也可以用管理菜单的 `c` 或 `nakama clean` 自己清理。 成员之间通过 `nakama send` 互发消息：它为每条消息编号、把正文存到这里，并在台账里记录是否送达；`nakama status` 会列出还没等到答复的请求和没送达的消息。
+每个编组在项目目录下有一个 `.nakama/<编组ID>/` 目录，保存交接包、回报和审查结论，默认不进入 Git。任务完成后不会自动删除：你说可以删，Owner 才清理；也可以用管理菜单的 `c` 或 `nakama clean` 自己清理。交付前 Owner 须通过 `nakama accept --team <id> --task <task_id> --strict`，核对交接里的验收清单与各回报证据；证据只覆盖取证时的代码快照，证据覆盖范围内的代码变化或缺少必需的审查都会列为缺口并给出补救办法。`clean` 删除前会重跑同一核对，有缺口的任务保留；唯一例外是符合条件的旧编组无索引任务，会在警告后照常删除，无需 `--force`。`--force` 才会强删任何有缺口的任务，且不代表验收通过。详见[任务目录与清理](docs/reference.zh-CN.md#任务目录与清理)。成员之间通过 `nakama send` 互发消息：它为每条消息编号、把正文存到这里，并在台账里记录是否送达；`nakama status` 会列出还没等到答复的请求和没送达的消息。
 
 ## 配置
 
@@ -182,6 +182,7 @@ nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <
 nakama add --team <id> [--role worker|advisor] [--engine E]
 nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
+nakama accept --team <id> --task <task_id> [--strict]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]
 nakama rules --team <id> [--from <成员键>] [--section <章节>[,<章节>] | --initial]   # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列按需章节
