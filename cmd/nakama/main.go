@@ -111,7 +111,7 @@ const usageText = `nakama — 角色化多智能体编排（Owner / Worker / Adv
   nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]  # 替换角色实例（旧 pane 保留）
   nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录（删除前严格验收；--force 先报缺口再删并跳过空闲检查，仍确认、加锁、查真实目录、复核台账；强制删除不代表验收通过）
   nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)        # 只读：输出代码快照指纹（JSON 一行）
-  nakama accept --team <id> --task <task_id>                                 # 只读：按交接包索引与回报证据逐项报告有效性（最终裁决由 Owner 作出）
+  nakama accept --team <id> --task <task_id> [--strict]                       # 只读：按交接包索引与回报证据逐项报告有效性（最终裁决由 Owner 作出）；--strict 有缺口时退出 1
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）
   nakama rules --team <id> [--from <成员键>] [--section <章节> | --initial]  # 只读重读本角色规则（压缩或会话恢复后）；--section 只取所列章节，--initial 为 Qoder 首次初始化的完整规则
   ` + restoreRulesUsage + `

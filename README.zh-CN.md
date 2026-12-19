@@ -4,9 +4,9 @@
 
 Nakama 是面向 AI 编码团队的角色化多智能体编排：1 个 Owner 负责设计与验收，1–4 个 Worker 负责实现，0–4 个可选 Advisor 负责独立审查。Nakama 不是终端，也不是运行时，而是把这些团队运行在受支持的运行时里。[Herdr](https://herdr.dev) 是已支持的原生运行时：Nakama 在其中建组、初始化、中途增减成员，并在电脑或 Herdr 重启后把同一支队伍找回来。[Rex](https://www.superlogical.com/rex) 同样支持完整流程，见[在 Rex 中运行](#在-rex-中运行)。[Orca](https://orca.dev) 支持处于预览阶段，仅支持 Codex 与 Claude Code 成员，见[在 Orca 中运行（预览）](#在-orca-中运行预览)。
 
-https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa
+https://github.com/user-attachments/assets/544a21dd-4909-4f8d-86e6-9d06c26cc2ed
 
-▶ 121 秒使用演示 · [English version](https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736) · [项目主页](https://forsakesoul.github.io/nakama/)
+▶ 121 秒使用演示 · [English version](https://github.com/user-attachments/assets/bc844c03-a698-421f-832f-380a46a49d62) · [项目主页](https://forsakesoul.github.io/nakama/)
 
 ## 一张图看懂 Nakama
 
