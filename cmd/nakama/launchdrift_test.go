@@ -103,3 +103,39 @@ func TestRexRebindKeepsResumedNativeCompact(t *testing.T) {
 		eq(t, got, want, rn+" 保留接回时注入的比例")
 	}
 }
+
+// #146：codex/agy 首条 prompt 前启动观测 session 为空是正常的，只允许补全为观测到的 session；
+// terminal 变化、或其他引擎、或启动 session 已非空，仍拒绝，且报错列出漂移字段。
+func TestLaunchSessionFillOnlyForSessionAfterPrompt(t *testing.T) {
+	tm := &Team{Roles: map[string]*Role{
+		"W1": {Engine: "agy/gemini-4-neon-medium"},
+		"A1": {Engine: "cc/haiku"},
+	}}
+	launch := Ident{TerminalID: "pid:1", PaneID: "w0:p2", Kind: "agy"}
+	seen := Ident{TerminalID: "pid:1", PaneID: "w0:p2", Kind: "agy", Session: "uuid-1"}
+	got, ok := launchSessionFill(tm, "W1", launch, seen)
+	eq(t, ok, true, "agy 启动 session 为空时接受补全")
+	eq(t, got.Session, "uuid-1", "补全为观测到的 session")
+	_, ok = launchSessionFill(tm, "A1", Ident{TerminalID: "pid:1", PaneID: "w0:p2", Kind: "claude"}, Ident{TerminalID: "pid:1", PaneID: "w0:p2", Kind: "claude", Session: "uuid-2"})
+	eq(t, ok, false, "cc 等非 sessionAfterPrompt 引擎仍严格比较")
+	_, ok = launchSessionFill(tm, "W1", Ident{TerminalID: "pid:1", PaneID: "w0:p2", Kind: "agy", Session: "old"}, seen)
+	eq(t, ok, false, "启动 session 已非空：严格比较")
+	moved := seen
+	moved.TerminalID = "pid:2"
+	_, ok = launchSessionFill(tm, "W1", launch, moved)
+	eq(t, ok, false, "terminal 变化仍拒绝")
+	eq(t, identDiff(launch, moved), `terminal pid:1→pid:2, session ""→uuid-1`, "报错列出漂移字段")
+}
+
+// #146 端到端：agy 启动观测 session 为空，init 前已观测到 session，首次冻结补全为观测值并 init 成功。
+func TestAgyFirstFreezeFillsObservedSession(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--worker", "agy/gemini-4-neon-medium")
+	id := e.teamID()
+	eq(t, e.str("roles", "W1", "launch_identity", "session"), "", "启动观测 session 为空")
+	e.rowSet(e.str("roles", "W1", "name"), e.str("roles", "W1", "pane"), e.str("roles", "W1", "launch_identity", "terminal_id"), "agy", "sess-agy")
+	e.mustRun("init", "--team", id)
+	eq(t, e.str("roles", "W1", "identity", "session"), "sess-agy", "冻结为观测到的 session")
+	eq(t, e.str("phase"), "initialized", "init 成功")
+}

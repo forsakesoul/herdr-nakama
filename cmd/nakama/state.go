@@ -222,10 +222,25 @@ func (t *Team) membersStable() bool {
 	return true
 }
 
-// changeAllowed：add/swap 的 phase 门槛。initialized，或 launched 且成员全部稳定
-// （init 因 TEAM_UPDATE 待投返回非零时 phase 仍为 initialized；旧版本遗留的 launched 稳定组也放行）。
+// changeAllowed：add/swap 的 phase 门槛。initialized；或 launched 且成员全部稳定；
+// 或 launched 且从未有成员 init（建组后、init 前可直接增删，不算部分初始化）。
+// 部分初始化（有人已 init、有人未 init）仍拒绝。
 func (t *Team) changeAllowed() bool {
-	return t.Phase == "initialized" || (t.Phase == "launched" && t.membersStable())
+	if t.Phase == "initialized" {
+		return true
+	}
+	if t.Phase != "launched" {
+		return false
+	}
+	if t.membersStable() {
+		return true
+	}
+	for _, rn := range t.members() {
+		if t.role(rn).Inited {
+			return false
+		}
+	}
+	return true
 }
 
 // deliverable 是投递前对成员的共同前置条件：已初始化、未 stale、身份已记录。投递与补投提示共用，避免条件分叉。

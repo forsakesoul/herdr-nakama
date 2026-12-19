@@ -150,14 +150,14 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 
 编组初始化之后，可以增减或替换 Worker / Advisor，包括卡住的成员。Owner 不可替换。一个编组包含 1 个 Owner、1–4 个 Worker 与 0–4 个 Advisor（默认 1 个 Worker；Advisor 引擎不为 `none` 时默认 1 个 Advisor，否则没有）；人数上限针对同时在册的成员，不限制实例号。同类有多个成员时，`swap` 与 `drop` 须指定 `--instance N`。新 pane 一律在锚点所在的 tab 内 split；无法核验时停止操作，不新开 tab 或窗口。
 
-- **入口**：在锚点或任一角色 pane 按 `prefix+u`，已有编组时显示管理菜单（`a` 添加 Advisor、`n` 添加 Worker、`x` 移除 Advisor、`r` 移除 Worker（不可移除最后一个）、`v` 替换 Advisor、`w` 替换 Worker、`c` 清理任务目录；同类有多个成员时菜单输入成员键如 `W2`，命令行 `--instance` 则用数字如 `2`），选引擎并确认后执行。管理菜单有自己的标题（`nakama：管理编组 <id>`）与操作提示，不会看起来像在新建编组。overlay 内的所有错误（含 Herdr 自身的）都和其余输出一起显示，按回车前原因一直留在屏幕上。命令行等价为 `nakama add / drop / swap --team <id>`。
+- **入口**：在锚点或任一角色 pane 按 `prefix+u`，已有编组时显示管理菜单（`i` 续建或初始化未完成的编组、补投待投的 `[TEAM_UPDATE]`，`a` 添加 Advisor、`n` 添加 Worker、`x` 移除 Advisor、`r` 移除 Worker（不可移除最后一个）、`v` 替换 Advisor、`w` 替换 Worker、`c` 清理任务目录；同类有多个成员时菜单输入成员键如 `W2`，命令行 `--instance` 则用数字如 `2`），选引擎并确认后执行。管理菜单有自己的标题（`nakama：管理编组 <id>`）与操作提示，不会看起来像在新建编组。overlay 内的所有错误（含 Herdr 自身的）都和其余输出一起显示，按回车前原因一直留在屏幕上。命令行等价为 `nakama add / drop / swap --team <id>`。
 - **重绑与解散**：同一个菜单里，`b`（重绑）只在锚点或某个成员看起来是重绑候选（重启后，或运行期 session 变化后）、或有未完成的重绑计划时显示；`d`（解散）始终显示。见“电脑或 Herdr 重启后恢复编组”和“解散编组”。
 - **锚点 pane 已关闭**：建组后锚点只是查组入口与 split 起点。锚点 pane 被关闭后（`pane get` 报 `pane_not_found`），只要至少一名、且每名已初始化成员的身份仍与记录一致，`add` / `swap` / `drop` / `init` 照常执行，并提示一次锚点已关闭；Worker 没有前序同类成员时改从 Owner 向下 split。`status` 的锚点 `binding=closed`，管理菜单一进入就提示。有成员身份变化（例如 Herdr 重启后）时拒绝并提示先 `rebind --preflight`；锚点 pane 存在但 terminal 或身份不一致时仍按原样拒绝。
 - **两步完成**：`add` / `swap` 只创建 pane 并启动新实例；核对新实例的模型与授权后按 `prefix+i`，`init` 初始化新角色，再向其余在册角色各投递一次 `[TEAM_UPDATE]`（最新映射加该角色的新分工规则）。`drop` 没有新实例，直接投递。
-- **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。待投的 `[TEAM_UPDATE]` 不拖住 phase：成员全部初始化即为 `initialized`，`init` 仍非零退出并提示重跑。
+- **只通知空闲角色**：`[TEAM_UPDATE]` 只投给身份核验通过且 idle/done 的角色；忙碌或被对话框阻塞的角色保留待通知标记（`status` 显示 `team_update=pending`），空闲后重按 `prefix+i`。这类延后只是警告：`drop` 与 `init` 仍以 0 退出，并提示重跑 `init`；真失败（身份漂移、投递结果不明）才非零退出。待投的 `[TEAM_UPDATE]` 不拖住 phase：成员全部初始化即为 `initialized`，但交接要等待待投的更新投出后再投递。
 - **旧实例**：被替换或移除的实例记入状态的 `retired`，其 pane 不关闭、不改名、不再收到插件输入。替换 Worker 前请确认旧 Worker 已停止写入，之后自行处理该 pane。
 - **实例号不复用**：新实例为 `W2`、`A2`…，任务名为 `<prefix>_execute2`、`<prefix>_advisor2`…；首个实例沿用原名。
-- **前置条件**：编组处于 `initialized`（或 `launched` 且全部成员已初始化、冻结了身份、未 stale；`drop` 另接受成员未稳定的 `launched` 组，用于移除初始化失败的新成员）、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
+- **前置条件**：编组处于 `initialized`；或 `launched` 且全部成员已初始化、冻结了身份、未 stale，或尚无成员初始化（建组后、从未 init 的组可直接 `add` / `swap`；部分初始化的组不行）。`drop` 另接受成员未稳定的 `launched` 组，用于移除初始化失败的新成员、没有未确认副作用和未完成的 rebind，且 `protocol.md` 与上下文文件的 hash 未变。
 - **中断恢复**：变更中途失败时编组停在 `phase=changing`，`init` 会拒绝；核对后重跑同一命令或 `up` 补齐。
 
 ## 任务目录与清理
@@ -303,7 +303,7 @@ Rex 是完整运行时：本参考的全部内容都适用，差异如下（规�
 - **发送：** 正文以一次粘贴输入后回车；观察到本轮开始（`working`，或更新的 `done`/`blocked`）才算送达。回车被吞时最多补按两次，否则结果不明，按不明投递处理。`blocked` 的成员不输入。
 - **重绑：** Rex server 重启后 block 保留 ID 与标签，但里面是 shell。`rebind` 先为每个已 init、block 为空闲 shell、且未被本次 `--retire` 停用的成员，用引擎的恢复命令和冻结的会话重新启动，等 agent 与启动对话框就绪后照常重绑（同一 pane、同一会话、新终端）。已在运行程序的 block 不动。锚点仍需 `--confirm-anchor`。
 - **自动压缩：** 与 Herdr 相同的闸门，另要求 long-task 的 `contract` 在 `hosts` 中列出 `rex`（否则 `long_task_no_host`）。锁键为 D0，long-task 的 Rex 宿主按同样的身份算出。
-- **入口：** `rex/nakama.lua` 定义 `nakama_pick`、`nakama_up`、`nakama_init`、`nakama_status`、`nakama_rebind` 五个 action，由 `~/.config/rex/init.lua` 用 `dofile` 引入；Nakama 不改写该文件。每个 action 在焦点 block 的目录打开浮层终端，以该 block 为锚点，nakama 退出后终端保留。在 `dofile` 前设置 `NAKAMA_BIN` 可指定二进制（默认为 `rex/` 同级的 `bin/nakama`）。
+- **入口：** `rex/nakama.lua` 定义 `nakama_pick`、`nakama_up`、`nakama_init`、`nakama_status`、`nakama_rebind` 五个 action，由 `~/.config/rex/init.lua` 用 `dofile` 引入；Nakama 不改写该文件。每个 action 在焦点 block 的目录打开浮层终端，以该 block 为锚点。只有 `nakama_pick` 在命令结束后关闭浮层（它的退出路径都先等待回车，结果已可读）；其余 action 在 nakama 退出后保留终端，便于读取输出。在 `dofile` 前设置 `NAKAMA_BIN` 可指定二进制（默认为 `rex/` 同级的 `bin/nakama`）。
 - **存放位置：** 状态在 `<状态根>/runtimes/rex/`（schema 7，`runtime = "rex"`），任务目录在 `<cwd>/.nakama-rex/<team_id>/`。`status` 与 `clean --all` 列出 Rex 编组，行带 `runtime=rex`。
 
 ## 在 Orca 上运行（首版）

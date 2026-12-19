@@ -951,10 +951,12 @@ func (a *app) cmdInit(args []string) error {
 	}
 
 	// 新角色就绪后才通知其余角色；未能投递的保留标记，下次 init 再投。
-	updatesOK := a.deliverTeamUpdates(t)
-	if !updatesOK {
+	// 仅因对端忙而延后（deferred）不影响退出码，但保留交接待投，待标记投完再交接。
+	updatesDeferred, updatesFailed := a.deliverTeamUpdates(t)
+	if updatesFailed {
 		overall = false
 	}
+	updatesPending := updatesDeferred || updatesFailed
 
 	// TEAM_UPDATE 通知待投不影响 phase：成员均稳定即 initialized，待投项由标记保留、下次 init 再投。
 	ready := membersOK && t.membersStable()
@@ -970,16 +972,16 @@ func (a *app) cmdInit(args []string) error {
 		} else {
 			a.outf("%s", L("\nREADY: 编组初始化完成。点击 Owner pane 开始任务。\n"))
 		}
-		if !updatesOK && !a.interrupted() {
+		if updatesPending && !a.interrupted() {
 			a.teamUpdateHint(t)
 		}
-		// 交接只在 READY 且无待确认副作用时投递；未投递则标记保留，由下次 init 重试。
-		if overall && t.Pending == nil && !a.interrupted() {
+		// 交接只在 READY、无待确认副作用且 TEAM_UPDATE 已全部投出时投递；未投递则标记保留，由下次 init 重试。
+		if overall && !updatesPending && t.Pending == nil && !a.interrupted() {
 			if !a.deliverHandoff(t) {
 				overall = false
 			}
 		} else if waiting {
-			a.errf(L("交接保留待投，修复上述问题后重跑 nakama init --team %s。"), id)
+			a.warnf(L("交接保留待投，修复上述问题后重跑 nakama init --team %s。"), id)
 		}
 	} else {
 		a.outf("%s", L("\nPARTIAL: 仍有角色未确认初始化或身份不一致；见上方提示或 nakama status。\n"))

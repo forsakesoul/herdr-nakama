@@ -15,6 +15,7 @@
 | 复核点 | 补全值的去向 |
 |---|---|
 | 首次 init 的 prompt 提交成功后（codex/agy 收到首条输入才上报 session） | 持编组锁写入编组状态（`team.go`） |
+| 手动启动（如 Rex）的首次冻结：启动观测 `launch_identity` 的 session 为空，核对时观测已非空（codex/agy，`identity.go` `launchSessionFill`） | 首次冻结的 identity 取观测值写入编组状态（`team.go`）；启动取证重试时 `launch_identity` 同样更新为观测值。其他引擎或启动 session 已非空时仍严格比较 |
 | 已 init 成员重跑 init 时的身份复核 | 写入编组状态（`team.go`） |
 | 人工核销 init prompt：`resolve --delivered` | 补全后写入编组状态并记为已 init（`manage.go` `cmdResolve`） |
 | 人工核销 init prompt：`resolve --not-delivered` | 不补全；若观测到“冻结为空、观测非空”的补全证据，说明输入已送达，拒绝该核销 |

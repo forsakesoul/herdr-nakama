@@ -556,3 +556,47 @@ func TestPickErrorsGoToStdout(t *testing.T) {
 		})
 	}
 }
+
+// #147：未建完的组从锚点再打开只有管理菜单时，菜单提供“继续建组 / 初始化”入口，选中即 init。
+func TestTeamMenuContinuesUnfinishedTeam(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	e.anchorEnv(t)
+	withTTY(t, true)
+	t.Setenv("NAKAMA_ANCHOR_PANE", e.str("roles", "O1", "pane"))
+	ok, out := e.pick("i\ny\n")
+	eq(t, ok, true, "菜单续建应成功")
+	has(t, out, "继续建组 / 初始化", "未完成组的管理菜单显示续建入口")
+	has(t, out, "初始化编组", "确认摘要说明将初始化")
+	eq(t, e.str("phase"), "initialized", "选中后完成 init")
+	eq(t, e.str("roles", "W1", "inited"), "true", "成员已初始化")
+}
+
+// h2：菜单续建 changing 组走 upExisting，用编组记录的锚点，不经 cmdUp 的宿主选择与锚点核对。
+func TestTeamMenuResumesChangingTeamFromMemberPane(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	e.mustRun("add", "--team", id, "--engine", "cc")
+	pane := e.str("roles", "A1", "pane")
+	// 与 TestChangeResumeAfterInterruptedLaunch 相同：split 之后、启动之前中断。
+	e.stateSet(func(m map[string]any) {
+		m["phase"] = "changing"
+		adv := dig(m, "roles", "A1").(map[string]any)
+		adv["launched"], adv["launch_identity"] = false, nil
+	})
+	e.rowDel("@" + pane)
+	// 从成员 pane 打开菜单：a.anchor 不是锚点，续建必须用编组记录的锚点。
+	e.anchorEnv(t)
+	withTTY(t, true)
+	t.Setenv("NAKAMA_ANCHOR_PANE", e.str("roles", "O1", "pane"))
+	runs := e.count("pane", "run")
+	ok, out := e.pick("i\ny\n")
+	eq(t, ok, true, "菜单续建应成功：\n"+out)
+	hasNot(t, out, "无法读取锚点", "不按成员 pane 做锚点核对")
+	eq(t, e.count("pane", "run"), runs+1, "续建补齐 A1 的启动")
+	eq(t, e.str("phase"), "launched", "续建后回到 launched")
+}
