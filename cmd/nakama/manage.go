@@ -311,7 +311,8 @@ func (a *app) cmdDrop(args []string) error {
 		return err
 	}
 	a.outf(L("编组 %s 已变更（team_rev=%d）。\n"), t.TeamID, t.TeamRev)
-	if !a.deliverTeamUpdates(t) {
+	// deferred 仅表示对端忙，WARN 已给出补投命令，退出码保持成功。
+	if _, failed := a.deliverTeamUpdates(t); failed {
 		return errExit
 	}
 	return nil
@@ -467,18 +468,25 @@ func (a *app) cmdDown(args []string) error {
 	return nil
 }
 
-// 向待通知的在册角色各投递一次 [TEAM_UPDATE]。只投给身份核验通过且 idle/done 的角色；
-// 其余保留标记，由下一次 init 再投。返回 false 表示仍有未投递项。
-func (a *app) deliverTeamUpdates(t *Team) bool {
-	all := true
+// 向待通知的在册角色各投递一次 [TEAM_UPDATE]。只投给身份核验通过且 idle/done 的角色。
+// deferred：仅因对端忙（非 idle/done、输入门拒绝、正在处理上一轮、对话框阻塞）而延后，标记保留，下次 init 再投。
+// failed：真失败（身份不可核验、结果 UNKNOWN、存盘失败、中断），调用方应以非零结束。
+func (a *app) deliverTeamUpdates(t *Team) (deferred, failed bool) {
 	for _, rn := range t.initOrder() {
 		r := t.role(rn)
 		if !r.TeamUpdate {
 			continue
 		}
 		if !r.Inited || r.Stale || r.Identity == nil {
-			all = false
+			failed = true
 			continue
+		}
+		busy := func(note string) {
+			deferred = true
+			a.warnf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), note, a.cliPrefix(), t.TeamID)
+			if h := a.selfDeliveryHint(t, r); h != "" {
+				a.warnf("%s", h)
+			}
 		}
 		obj, msg := a.verifyIdentity(t, rn, r.Identity, false)
 		if msg != "" {
@@ -486,37 +494,31 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 				r.Identity, msg = &filled, ""
 			}
 		}
-		if msg == "" && obj.Status != "idle" && obj.Status != "done" {
-			msg = fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, obj.Status)
-		}
 		if msg != "" {
-			all = false
+			failed = true
 			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), msg, a.cliPrefix(), t.TeamID)
-			if h := a.selfDeliveryHint(t, r); h != "" {
-				a.errf("%s", h)
-			}
+			continue
+		}
+		if obj.Status != "idle" && obj.Status != "done" {
+			busy(fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, obj.Status))
 			continue
 		}
 		prompt, err := a.teamUpdatePrompt(t, rn)
 		if err != nil || a.interrupted() {
-			return false
+			return deferred, true
 		}
 		t.setPending(rn, "team_update", "NOT_SENT")
 		if a.save(t) != nil {
-			return false
+			return deferred, true
 		}
 		var res runtime.SubmitOutcome
 		if why := a.withComposerGate(*r.Identity, func() { res = a.rt.Submit(a.addr(r), prompt, runtime.SubmitOpts{Passthrough: true}) }); why != "" {
 			// 门内未提交：清 pending、保留标记，下次 init 补发。
 			t.Pending = nil
 			if a.save(t) != nil {
-				return false
+				return deferred, true
 			}
-			all = false
-			a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why), a.cliPrefix(), t.TeamID)
-			if h := a.selfDeliveryHint(t, r); h != "" {
-				a.errf("%s", h)
-			}
+			busy(fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, why))
 			continue
 		}
 		if res.Kind != runtime.SubmitSent {
@@ -524,27 +526,27 @@ func (a *app) deliverTeamUpdates(t *Team) bool {
 				// 对话框前被拒，输入未发出：清 pending，保留标记。
 				t.Pending = nil
 				if a.save(t) != nil {
-					return false
+					return deferred, true
 				}
-				all = false
 				note := fmt.Sprintf(L("%s 当前状态为 %s"), r.Name, "blocked")
 				if res.Code == "agent_working" {
 					note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
 				}
-				a.errf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), note, a.cliPrefix(), t.TeamID)
+				deferred = true
+				a.warnf(L("%s；[TEAM_UPDATE] 未投递，待其空闲后重跑 %s init --team %s。"), note, a.cliPrefix(), t.TeamID)
 				continue
 			}
 			t.Pending.Delivery = "UNKNOWN"
 			_ = a.save(t)
-			return false
+			return deferred, true
 		}
 		r.TeamUpdate, t.Pending = false, nil
 		if a.save(t) != nil {
-			return false
+			return deferred, true
 		}
 		a.outf(L("已向 %s 投递 [TEAM_UPDATE]（team_rev=%d）。\n"), r.Name, t.TeamRev)
 	}
-	return all
+	return deferred, failed
 }
 
 // ---- 任务目录 ----

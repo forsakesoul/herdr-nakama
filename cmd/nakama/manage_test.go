@@ -124,7 +124,6 @@ func TestChangeGuards(t *testing.T) {
 	e.mustRun("up")
 	id := e.teamID()
 	splits := e.count("pane", "split")
-	has(t, e.mustFail("add", "--team", id, "--engine", "cc"), "尚未完成初始化", "init 前不可变更")
 	e.mustRun("init", "--team", id)
 	has(t, e.mustFail("swap", "--team", id, "--role", "owner"), "Owner 不可替换", "owner 不可替换")
 	has(t, e.mustFail("swap", "--team", id, "--role", "advisor"), "没有独立 Advisor", "无 advisor 不可 swap")
@@ -176,8 +175,8 @@ func TestTeamUpdateDeferredWhileBusy(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	n := e.count("agent", "prompt")
 	t.Setenv("FAKE_STATUS", "working")
-	out := e.mustFail("drop", "--team", id)
-	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	out := e.mustRun("drop", "--team", id)
+	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递（延后，退出码为 0）")
 	has(t, out, "init --team "+id, "提示带 --team，编组外 pane 也能照抄（#104）")
 	eq(t, e.count("agent", "prompt"), n, "不向 working 角色发 prompt")
 	eq(t, e.str("roles", "A1"), "<nil>", "变更本身已落盘")
@@ -401,7 +400,7 @@ func TestPhaseIndependentOfTeamUpdate(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	t.Setenv("FAKE_WORKING_SUFFIX", "_design")
 	e.mustRun("add", "--team", id, "--engine", "cc")
-	out := e.mustFail("init", "--team", id)
+	out := e.mustRun("init", "--team", id)
 	eq(t, e.str("phase"), "initialized", "Owner 忙碌：成员稳定即 initialized")
 	eq(t, e.str("roles", "O1", "team_update_pending"), "true", "待投标记保留")
 	has(t, out, "仍有 [TEAM_UPDATE] 待投递", "READY 后提示待投")
@@ -428,6 +427,18 @@ func TestChangeGateLaunchedStability(t *testing.T) {
 	has(t, e.mustFail("swap", "--team", id, "--role", "advisor"), "尚未完成初始化", "swap 拒绝")
 	e.mustRun("drop", "--team", id)
 	eq(t, e.str("roles", "A1"), "<nil>", "drop 仍可移除未稳定成员")
+}
+
+// #144：建组后、从未 init 的组可以增删成员。
+func TestChangeAllowedBeforeFirstInit(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	eq(t, e.str("phase"), "launched", "建组后未 init")
+	e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
+	eq(t, e.str("phase"), "launched", "从未 init 的组仍是 launched")
+	has(t, e.mustRun("status", "--team", id), "W2", "新成员已加入")
 }
 
 // #70①：任务目录被误删。
@@ -463,6 +474,19 @@ func TestTaskDirLostRecovery(t *testing.T) {
 		t.Fatal("符号链接被改动")
 	}
 	eq(t, e.str("task_dir"), dir, "不改 TaskDir")
+}
+
+// #145：忙碌延后不报错，但身份核验失败是真失败，仍须非零退出。
+func TestTeamUpdateIdentityDriftStillFails(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	e.stateSet(func(m map[string]any) {
+		dig(m, "roles", "W1", "identity").(map[string]any)["terminal_id"] = "term-drifted"
+	})
+	has(t, e.mustFail("drop", "--team", id, "--role", "advisor"), "实例身份漂移", "身份漂移仍报错并非零退出")
 }
 
 func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {

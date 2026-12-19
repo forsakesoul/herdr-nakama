@@ -160,7 +160,7 @@ func TestInitAndTeamUpdateUseInputGate(t *testing.T) {
 	n := e.count("agent", "prompt")
 	lock := e.compactionLock(e.ident("W1"))
 	os.MkdirAll(lock, 0o700)
-	has(t, e.mustFail("drop", "--team", id), "[TEAM_UPDATE] 未投递", "压缩中不投递 TEAM_UPDATE")
+	has(t, e.mustRun("drop", "--team", id), "[TEAM_UPDATE] 未投递", "压缩中不投递 TEAM_UPDATE（延后，不报错）")
 	eq(t, e.str("roles", "W1", "team_update_pending"), "true", "标记保留")
 	eq(t, e.str("pending"), "<nil>", "未提交时不留 pending")
 	sent := e.count("agent", "prompt") - n // Owner 不在压缩窗口，照常收到
@@ -198,12 +198,12 @@ func TestSelfPaneDeliveryHint(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	t.Setenv("FAKE_COMPOSER", draft)
 	t.Setenv("HERDR_PANE_ID", w1)
-	out = e.mustFail("drop", "--team", id)
+	out = e.mustRun("drop", "--team", id)
 	has(t, out, "[TEAM_UPDATE] 未投递", "原提示保留")
 	has(t, out, "herdr agent wait "+id+"_execute", "TEAM_UPDATE 也给出路")
 	eq(t, strings.Count(out, "init --team "+id), 4, "未投递提示、自 pane 两条出路与末尾待投提示都带 --team（#104）")
 	t.Setenv("HERDR_PANE_ID", "")
-	hasNot(t, e.mustFail("init", "--team", id), "herdr agent wait", "非自 pane 不加出路")
+	hasNot(t, e.mustRun("init", "--team", id), "herdr agent wait", "非自 pane 不加出路（TEAM_UPDATE 仅延后，退出码为 0）")
 }
 
 // 自动补投：首次 send 仍在等待时启动的补投不会双投；已送达即退出；结果不明停下；提交前超时保留 NOT_SENT。

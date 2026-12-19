@@ -153,6 +153,38 @@ func fillSession(frozen, observed Ident) (Ident, bool) {
 	return filled, sameIdent(filled, observed)
 }
 
+// codex/agy 的启动观测 session 为空是正常的（首条 prompt 才开始会话），首次冻结与启动取证的重试只对这两类引擎补全。
+// 其余引擎、或启动 session 已非空，仍严格比较。
+func launchSessionFill(t *Team, rn string, launch, observed Ident) (Ident, bool) {
+	eng, ok := parseEngine(t.role(rn).Engine)
+	if !ok || !eng.sessionAfterPrompt() {
+		return launch, false
+	}
+	return fillSession(launch, observed)
+}
+
+// identDiff 列出两份指纹不一致的字段，报错时用来定位漂移点。
+func identDiff(want, got Ident) string {
+	var parts []string
+	add := func(name, a, b string) {
+		if a != b {
+			parts = append(parts, fmt.Sprintf("%s %s→%s", name, quoteEmpty(a), quoteEmpty(b)))
+		}
+	}
+	add("terminal", want.TerminalID, got.TerminalID)
+	add("pane", want.PaneID, got.PaneID)
+	add("kind", want.Kind, got.Kind)
+	add("session", want.Session, got.Session)
+	return strings.Join(parts, ", ")
+}
+
+func quoteEmpty(s string) string {
+	if s == "" {
+		return `""`
+	}
+	return s
+}
+
 // 核验角色身份：观测字段齐备、pane 一致，且完整指纹等于 expected（nil 时只核 pane）。
 // firstFreeze 只影响报错措辞：此时 expected 是启动观测（launch_identity），而非已冻结 identity。
 // 返回非空错误信息表示失败，由调用方决定是否输出。
@@ -170,10 +202,12 @@ func (a *app) verifyIdentity(t *Team, rn string, expected *Ident, firstFreeze bo
 		return obj, fmt.Sprintf(L("角色 %s pane 漂移：记录 %s，观测 %s"), rn, r.Pane, id.PaneID)
 	}
 	if expected != nil && !sameIdent(id, *expected) {
-		if firstFreeze {
-			return obj, fmt.Sprintf(L("角色 %s 实例指纹与启动观测不一致（rename 后 session/terminal 变化）；拒绝 prompt，不冻结。"), rn)
+		if !firstFreeze {
+			return obj, fmt.Sprintf(L("角色 %s 实例身份漂移：记录 %s，观测 %s"), rn, expected, id)
 		}
-		return obj, fmt.Sprintf(L("角色 %s 实例身份漂移：记录 %s，观测 %s"), rn, expected, id)
+		if _, ok := launchSessionFill(t, rn, *expected, id); !ok {
+			return obj, fmt.Sprintf(L("角色 %s 实例指纹与启动观测不一致（rename 后 %s）；拒绝 prompt，不冻结。"), rn, identDiff(*expected, id))
+		}
 	}
 	return obj, ""
 }
@@ -220,7 +254,9 @@ func (a *app) verifyFirstFreeze(t *Team, rn string) string {
 	}
 	// 已记录的完整启动指纹：任一字段（含 session）漂移都不认领。
 	if r.LaunchIdentity != nil && !sameIdent(id, *r.LaunchIdentity) {
-		return fmt.Sprintf(L("角色 %s 实例指纹与启动观测不一致（session/terminal 变化）；拒绝，停止（UNKNOWN）。"), rn)
+		if _, ok := launchSessionFill(t, rn, *r.LaunchIdentity, id); !ok {
+			return fmt.Sprintf(L("角色 %s 实例指纹与启动观测不一致（%s）；拒绝，停止（UNKNOWN）。"), rn, identDiff(*r.LaunchIdentity, id))
+		}
 	}
 	if id.TerminalID != r.PaneTerminal {
 		return fmt.Sprintf(L("角色 %s pane %s terminal 不连续（split=%s 观测=%s）；停止（UNKNOWN）。"), rn, pane, r.PaneTerminal, id.TerminalID)
@@ -279,8 +315,10 @@ func (a *app) captureIdentity(t *Team, rn string) bool {
 	id := identOf(obj)
 	// 重试取证（上次已保存、pending 未清）时不覆盖基准：观测变了就是换了实例。
 	if r.LaunchIdentity != nil && !sameIdent(id, *r.LaunchIdentity) {
-		a.errf(L("角色 %s 实例指纹与启动观测不一致（session/terminal 变化）；拒绝，停止（UNKNOWN）。"), rn)
-		return false
+		if _, ok := launchSessionFill(t, rn, *r.LaunchIdentity, id); !ok {
+			a.errf(L("角色 %s 实例指纹与启动观测不一致（%s）；拒绝，停止（UNKNOWN）。"), rn, identDiff(*r.LaunchIdentity, id))
+			return false
+		}
 	}
 	r.LaunchIdentity = &id
 	if !a.manualLaunch(eng) {

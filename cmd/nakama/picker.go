@@ -440,6 +440,14 @@ func (a *app) menuRebindArgs(t *Team) ([]string, error) {
 	return args, nil
 }
 
+// 管理菜单续建未完成的组：直接 upExisting，锚点取编组记录（从成员 pane 打开时 a.anchor 不是锚点）。
+// 不经 cmdUp：cmdUp 会在 Herdr overlay 里重新选择宿主，并按当前 --pane/--cwd 核对锚点，锚点关闭或已 cd 时会误拒绝。
+func (a *app) menuContinue(cfg *config, t *Team, id string) error {
+	a.piProvider, a.ccEnvFile, a.ccEnvFiles = cfg.piProvider(), cfg.ccEnvFile(), cfg.ccEnvFiles()
+	a.anchor = Anchor{PaneID: t.Anchor.PaneID, WorkspaceID: t.Anchor.WorkspaceID, TabID: t.Anchor.TabID, CWD: t.CWD}
+	return a.upExisting(id)
+}
+
 // 已有编组的管理菜单：增减与替换 Worker / Advisor、清理任务目录、重绑与解散。引擎仍在创建时冻结，换模型即替换实例。
 func (a *app) teamMenu(cfg *config, id string) error {
 	t, err := a.st.load(id)
@@ -463,10 +471,23 @@ func (a *app) teamMenu(cfg *config, id string) error {
 	a.outf("\n")
 	// 添加 / 替换 / 移除按显式选项区分；数量上限与最少人数在这里即判定可用性。
 	nW, nA := len(t.membersOf("worker")), len(t.membersOf("advisor"))
+	// 未建完的组（starting/panes_ready/changing/launched）只能续建或 init；已初始化但有 TEAM_UPDATE 待投时可补投。
+	pendingUpdate := false
+	for _, key := range t.members() {
+		pendingUpdate = pendingUpdate || t.role(key).TeamUpdate
+	}
+	initText, initOK := "", false
+	switch {
+	case t.Phase != "initialized":
+		initText, initOK = L("  i  继续建组 / 初始化\n"), true
+	case pendingUpdate:
+		initText, initOK = L("  i  补投 [TEAM_UPDATE]（init）\n"), true
+	}
 	menu := []struct {
 		key, text string
 		ok        bool
 	}{
+		{"i", initText, initOK},
 		{"a", L("  a  添加 Advisor\n"), nA < maxPerRole},
 		{"n", L("  n  添加 Worker\n"), nW < maxPerRole},
 		{"x", L("  x  移除 Advisor\n"), nA >= 1},
@@ -507,6 +528,14 @@ func (a *app) teamMenu(cfg *config, id string) error {
 	var run func() error
 	var summary string
 	switch choice {
+	case "i":
+		if t.Phase == "starting" || t.Phase == "panes_ready" || t.Phase == "changing" {
+			summary = L("继续建组")
+			run = func() error { return a.menuContinue(cfg, t, id) }
+		} else {
+			summary = L("初始化编组")
+			run = func() error { return a.cmdInit([]string{"--team", id}) }
+		}
 	case "b":
 		args, err := a.menuRebindArgs(t)
 		if err != nil {

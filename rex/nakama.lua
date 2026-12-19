@@ -4,8 +4,9 @@
 --
 -- It uses bin/nakama next to this directory; set NAKAMA_BIN before dofile to use another binary.
 -- Each action opens a floating terminal in the focused block's directory and runs nakama there with
--- the focused block as the anchor (for up and pick it becomes the Owner's block). The terminal stays
--- open after nakama exits so the output can be read; close it like any other block.
+-- the focused block as the anchor (for up and pick it becomes the Owner's block). Only nakama_pick closes
+-- its overlay when the command completes (its exit paths already wait for Enter, so the result is read
+-- first); the other actions keep the overlay open after nakama exits so the output can be read.
 
 local here = debug.getinfo(1, "S").source:match("^@?(.*)/rex/[^/]*$")
 local bin = NAKAMA_BIN or (here and here .. "/bin/nakama") or "nakama"
@@ -22,7 +23,7 @@ local function cwd_of(block)
   return p and p.foreground and p.foreground.cwd
 end
 
-local function open(ctx, argv)
+local function open(ctx, argv, close_on_completion)
   if not ctx.block_id then error("Nakama: no focused block", 0) end
   local cwd = cwd_of(ctx.block_id)
   if not cwd or cwd == "" then error("Nakama: cannot read the focused block's working directory", 0) end
@@ -34,23 +35,23 @@ local function open(ctx, argv)
     focus = true,
     layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell",
-      options = { command = command, cwd = cwd, exit = { on_completion = false } },
+      options = { command = command, cwd = cwd, exit = { on_completion = close_on_completion } },
     },
   }
   if err ~= nil then error(err, 0) end
 end
 
 for _, a in ipairs{
-  { "nakama_pick", "Nakama: pick engines and create a team", function() return { "pick" } end },
+  { "nakama_pick", "Nakama: pick engines and create a team", function() return { "pick" } end, true },
   { "nakama_up", "Nakama: up", function(b, c) return { "up", "--pane", b, "--cwd", c } end },
   { "nakama_init", "Nakama: init", function(b, c) return { "init", "--pane", b, "--cwd", c } end },
   { "nakama_status", "Nakama: status", function() return { "status" } end },
   -- Like the Herdr action: without --team it only prints usage. Run the full command in a shell.
   { "nakama_rebind", "Nakama: rebind (explicit rebind after restart, needs --team)", function() return { "rebind" } end },
 } do
-  local argv = a[3]
+  local argv, close = a[3], a[4] or false
   rex.action{
     name = a[1], title = a[2], category = "Nakama", keywords = "nakama team",
-    run = function(ctx) open(ctx, argv) end,
+    run = function(ctx) open(ctx, argv, close) end,
   }
 end
