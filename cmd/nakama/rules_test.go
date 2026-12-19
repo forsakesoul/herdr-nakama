@@ -379,3 +379,35 @@ func TestInitialPromptInlinesMultiOnlyWithMultipleMembers(t *testing.T) {
 		})
 	}
 }
+
+// #135/#136：冻结规范条款三角色可见；「代码审查方法」仅 Owner 与 Advisor 可见（有无 Advisor 的 Owner 均可见，Worker 不可见）。
+func TestRulesReviewMethodAndFrozenStandardsVisibility(t *testing.T) {
+	cases := []struct{ lang, method, frozen string }{
+		{"zh", "### 代码审查方法", "- 冻结规范："},
+		{"en", "### Code review method", "- Frozen standards:"},
+	}
+	for _, c := range cases {
+		t.Run(c.lang, func(t *testing.T) {
+			t.Setenv("NAKAMA_LANG", c.lang)
+			e, id, _ := sendSetup(t, true)
+			for kind, key := range rulesKeys {
+				init := e.prompts(id + rulesSuffix[kind])[0]
+				out := e.mustRun("rules", "--team", id, "--from", key)
+				has(t, out, c.frozen, "冻结规范对三角色可见（rules）: "+kind)
+				has(t, init, c.frozen, "冻结规范对三角色可见（初始化）: "+kind)
+				if kind == "worker" {
+					hasNot(t, out, c.method, "Worker 不见代码审查方法（rules）")
+					hasNot(t, init, c.method, "Worker 不见代码审查方法（初始化）")
+					continue
+				}
+				has(t, out, c.method, "代码审查方法对 "+kind+" 可见（rules）")
+				has(t, init, c.method, "代码审查方法对 "+kind+" 可见（初始化）")
+			}
+			// 无 Advisor 编组：Owner（team-rule:none）同样收到审查方法。
+			e2, id2, _ := sendSetup(t, false)
+			out := e2.mustRun("rules", "--team", id2, "--from", "O1")
+			has(t, out, c.method, "无 Advisor 的 Owner 可见代码审查方法（rules）")
+			has(t, e2.prompts(id2 + rulesSuffix["owner"])[0], c.method, "无 Advisor 的 Owner 可见代码审查方法（初始化）")
+		})
+	}
+}

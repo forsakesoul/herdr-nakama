@@ -348,3 +348,40 @@ func TestLookupDistinguishesGitFailure(t *testing.T) {
 		t.Fatalf("missing git: %v", err)
 	}
 }
+
+// 新建的项目上下文模板含「长期约定」「已否决方案」两个空节；重复登记保留用户已编辑的原文件。
+func TestProjectTemplateHasDecisionSections(t *testing.T) {
+	heads := map[string][2]string{
+		"zh": {"## 长期约定", "## 已否决方案"},
+		"en": {"## Long-term conventions", "## Rejected options"},
+	}
+	for lang, h := range heads {
+		t.Run(lang, func(t *testing.T) {
+			t.Setenv("NAKAMA_LANG", lang)
+			e := newEnv(t)
+			e.config("normal")
+			peer := filepath.Join(e.root, "peer")
+			if out, err := exec.Command("git", "init", "-q", peer).CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			e.mustRun("project", "init", e.proj, peer)
+			key, _, err := gitProject(e.proj)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := projectFile(key)
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			has(t, string(b), h[0], "模板含长期约定空节")
+			has(t, string(b), h[1], "模板含已否决方案空节")
+			if err := os.WriteFile(file, []byte("custom gateway constraint"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			e.mustRun("project", "init", e.proj, peer)
+			b, _ = os.ReadFile(file)
+			eq(t, string(b), "custom gateway constraint", "重复登记保留原文件")
+		})
+	}
+}

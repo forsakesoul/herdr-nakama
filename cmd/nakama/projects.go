@@ -195,7 +195,7 @@ func (index projectIndex) register(dirs []string) ([]string, error) {
 			return nil, err
 		}
 		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
-			body := L("在目标工作树读取适用的 AGENTS.md。在此补充该项目的协作约束。仓库关联本身不授予写入或部署权限。\n")
+			body := L("在目标工作树读取适用的 AGENTS.md。在此补充该项目的协作约束。仓库关联本身不授予写入或部署权限。\n\n## 长期约定\n\n## 已否决方案\n")
 			if err := writeAtomic(file, []byte(body)); err != nil {
 				return nil, err
 			}

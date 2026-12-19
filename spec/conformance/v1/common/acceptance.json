@@ -1,5 +1,5 @@
 {
-  "_doc": "nakama accept 的块解析与少量判定反例（spec/v1/08-acceptance.md）。index_lines 与 evidence_lines 每行一个对象：ok=false 表示该行必须被记为错误，ok=true 表示必须解析通过且不产生错误。judge 为 via 与结果的判定反例，只使用不依赖快照的路径。 scenarios 经实际归属与选取路径运行（{INDEX:id:via} 生成一行索引块；{EVID:id:via:result} 生成证据块，带当前快照（仅 local 与 review）；bodies 的键为请求号；expect 为输出中必须出现的子串）。",
+  "_doc": "nakama accept 的块解析与少量判定反例（spec/v1/08-acceptance.md）。index_lines 与 evidence_lines 每行一个对象：ok=false 表示该行必须被记为错误，ok=true 表示必须解析通过且不产生错误。judge 为 via 与结果的判定反例，只使用不依赖快照的路径。 scenarios 经实际归属与选取路径运行（{INDEX:id:via} 生成一行索引块；{EVID:id:via:result} 生成证据块，带当前快照（仅 local 与 review）；bodies 的键为请求号；expect 为输出中必须出现的子串）。 gap_scenarios 经 evalAccept 与 requirementGaps 运行（#137 §3）：{REPO}、{BASE} 替换为快照仓库与基线；rows 的 delivery 缺省 SENT；expect 为必须出现的 code 或 code@请求号，forbid 为不得出现的，expect_empty 为不得有任何缺口。",
   "index_lines": [
     {
       "name": "local_repo_all",
@@ -210,6 +210,943 @@
         "结果 缺证据",
         "历史 gate 证据 t/W1-000：有效性 stale",
         "必需项缺证据 1"
+      ]
+    }
+  ],
+  "gap_scenarios": [
+    {
+      "name": "gap_no_index_and_missing_block",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "no block"
+      },
+      "expect": [
+        "no_index",
+        "handoff_without_block@t/O1-001"
+      ]
+    },
+    {
+      "name": "gap_second_worker_missing_index",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W2",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-002": "no block"
+      },
+      "expect": [
+        "handoff_without_block@t/O1-002"
+      ],
+      "forbid": [
+        "no_index"
+      ]
+    },
+    {
+      "name": "gap_added_then_removed_needs_declaration",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-004",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n{\"id\":\"ui\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-004": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-003"
+      ],
+      "forbid": [
+        "undeclared_change@t/O1-004"
+      ]
+    },
+    {
+      "name": "gap_change_declaration_binds_exact_transition",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-004",
+          "from": "O1",
+          "to": "W1",
+          "fields": {},
+          "delivery": "SENT"
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n{\"id\":\"ui\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-004": "```nakama-declaration\n{\"kind\":\"change\",\"handoff\":\"t/O1-001\",\"id\":\"ui\",\"target\":\"t/O1-002\",\"reason\":\"收窄\",\"auth\":\"owner\"}\n```\n"
+      },
+      "forbid": [
+        "undeclared_change@t/O1-002",
+        "undeclared_change@t/O1-003"
+      ]
+    },
+    {
+      "name": "gap_downgrade_resent_stays_open",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-002"
+      ],
+      "forbid": [
+        "undeclared_change@t/O1-003"
+      ]
+    },
+    {
+      "name": "gap_inline_change_does_not_reuse",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n```nakama-declaration\n{\"kind\":\"change\",\"handoff\":\"t/O1-001\",\"id\":\"gate\",\"reason\":\"收窄\",\"auth\":\"owner\"}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"c\"]}}\n```\n"
+      },
+      "forbid": [
+        "undeclared_change@t/O1-002"
+      ],
+      "expect": [
+        "undeclared_change@t/O1-003"
+      ]
+    },
+    {
+      "name": "gap_forged_and_unsent_declarations_do_not_approve",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-001",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        },
+        {
+          "req": "t/O1-004",
+          "from": "O1",
+          "to": "W1",
+          "fields": {},
+          "delivery": "NOT_SENT"
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/W1-001": "```nakama-declaration\n{\"kind\":\"change\",\"handoff\":\"t/O1-001\",\"id\":\"gate\",\"target\":\"t/O1-002\",\"reason\":\"伪造\",\"auth\":\"owner\"}\n```\n",
+        "t/O1-004": "```nakama-declaration\n{\"kind\":\"change\",\"handoff\":\"t/O1-001\",\"id\":\"gate\",\"target\":\"t/O1-002\",\"reason\":\"未送达\",\"auth\":\"owner\"}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-002"
+      ]
+    },
+    {
+      "name": "gap_backfill_wrong_group_invalid",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async",
+            "backfills": "t/O1-001"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W2",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async",
+            "backfills": "t/O1-001"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "no block",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n"
+      },
+      "forbid": [
+        "handoff_without_block@t/O1-001"
+      ],
+      "expect": [
+        "backfill_invalid@t/O1-003"
+      ]
+    },
+    {
+      "name": "gap_control_message_needs_no_block",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async",
+            "resumes": "t/O1-001"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n",
+        "t/O1-002": "control"
+      },
+      "expect_empty": true
+    },
+    {
+      "name": "gap_merged_review_scope_mismatch",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W2",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n"
+      },
+      "expect": [
+        "merged_review_scope"
+      ]
+    },
+    {
+      "name": "gap_advisor_to_owner_needs_declaration",
+      "had_advisor": true,
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"},\"reviewer\":\"advisor\"}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"},\"reviewer\":\"owner\"}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-002"
+      ]
+    },
+    {
+      "name": "gap_advisor_to_owner_is_change_without_advisor",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"},\"reviewer\":\"advisor\"}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"},\"reviewer\":\"owner\"}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-002"
+      ]
+    },
+    {
+      "name": "gap_empty_block",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n```\n"
+      },
+      "expect": [
+        "empty_block@t/O1-001"
+      ]
+    },
+    {
+      "name": "gap_first_owner_without_advisor_is_legal",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"},\"reviewer\":\"owner\"}\n```\n"
+      },
+      "forbid": [
+        "reviewer_owner_unauthorized"
+      ]
+    },
+    {
+      "name": "gap_control_block_does_not_mask_no_index",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async",
+            "resumes": "t/O1-001"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "no block",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":\"*\"}}\n```\n"
+      },
+      "expect": [
+        "no_index",
+        "control_block@t/O1-002"
+      ]
+    },
+    {
+      "name": "gap_pending_restored_by_equal_requirement",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n"
+      },
+      "expect_empty": true
+    },
+    {
+      "name": "gap_old_source_authorization_does_not_apply",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-004",
+          "from": "O1",
+          "to": "W1",
+          "fields": {}
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\",\"b\",\"c\"]}}\n```\n",
+        "t/O1-003": "```nakama-acceptance\n{\"id\":\"gate\",\"required\":true,\"via\":\"local\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/O1-004": "```nakama-declaration\n{\"kind\":\"change\",\"handoff\":\"t/O1-001\",\"id\":\"gate\",\"target\":\"t/O1-003\",\"reason\":\"旧来源授权\",\"auth\":\"owner\"}\n```\n"
+      },
+      "expect": [
+        "undeclared_change@t/O1-003"
+      ]
+    },
+    {
+      "name": "gap_merged_review_scope_consistent_passes",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W2",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n",
+        "t/O1-002": "```nakama-acceptance\n{\"id\":\"rev\",\"required\":true,\"via\":\"review\",\"scope\":{\"repo\":\"{REPO}\",\"base\":\"{BASE}\",\"paths\":[\"a\"]}}\n```\n"
+      },
+      "expect_empty": true
+    }
+  ],
+  "strict_scenarios": [
+    {
+      "name": "strict_local_pass",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:gate:local}",
+        "t/W1-000": "{EVID:gate:local:pass}"
+      },
+      "strict_pass": true,
+      "expect": [
+        "严格检查：满足"
+      ]
+    },
+    {
+      "name": "strict_later_pass_keeps_failure",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        },
+        {
+          "req": "t/W1-001",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:gate:local}",
+        "t/W1-000": "{EVID:gate:local:fail}",
+        "t/W1-001": "{EVID:gate:local:pass}"
+      },
+      "strict_pass": false,
+      "strict_codes": [
+        "effective_failure"
+      ],
+      "expect": [
+        "严格检查：未满足"
+      ]
+    },
+    {
+      "name": "strict_two_advisors_fail_wins",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "A1",
+          "fields": {
+            "reviews": "t/O1-001",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "A2",
+          "fields": {
+            "reviews": "t/O1-001",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/A1-000",
+          "from": "A1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-002",
+            "handoff": ""
+          }
+        },
+        {
+          "req": "t/A2-000",
+          "from": "A2",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-003",
+            "handoff": ""
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:rev:review}",
+        "t/O1-002": "审查\n",
+        "t/O1-003": "审查\n",
+        "t/A1-000": "{EVID:rev:review:pass}",
+        "t/A2-000": "{EVID:rev:review:fail}",
+        "t/W1-000": "完成\n"
+      },
+      "strict_pass": false,
+      "strict_codes": [
+        "effective_failure"
+      ],
+      "expect": [
+        "严格检查：未满足"
+      ]
+    },
+    {
+      "name": "strict_external_confirmed_pass",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W1",
+          "fields": {}
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:ci:ci}",
+        "t/W1-000": "{EVID:ci:ci:gate:pass}",
+        "t/O1-002": "```nakama-declaration\n{\"kind\":\"external\",\"handoff\":\"t/O1-001\",\"id\":\"ci\",\"result\":\"pass\",\"evidence\":\"t/W1-000\",\"reason\":\"外部确认\"}\n```\n"
+      },
+      "strict_pass": true,
+      "expect": [
+        "严格检查：满足"
+      ]
+    },
+    {
+      "name": "strict_merged_review_partial",
+      "rows": [
+        {
+          "req": "t/O1-001",
+          "from": "O1",
+          "to": "W1",
+          "fields": {
+            "handoff": "h1",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-002",
+          "from": "O1",
+          "to": "W2",
+          "fields": {
+            "handoff": "h2",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/W1-000",
+          "from": "W1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-001",
+            "handoff": "h1"
+          }
+        },
+        {
+          "req": "t/W2-000",
+          "from": "W2",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-002",
+            "handoff": "h2"
+          }
+        },
+        {
+          "req": "t/O1-003",
+          "from": "O1",
+          "to": "A1",
+          "fields": {
+            "reviews": "t/O1-001",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/O1-004",
+          "from": "O1",
+          "to": "A1",
+          "fields": {
+            "reviews": "t/O1-002",
+            "reply": "async"
+          }
+        },
+        {
+          "req": "t/A1-000",
+          "from": "A1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-003",
+            "handoff": ""
+          }
+        },
+        {
+          "req": "t/A1-001",
+          "from": "A1",
+          "to": "O1",
+          "fields": {
+            "status": "DONE",
+            "responds_to": "t/O1-004",
+            "handoff": ""
+          }
+        }
+      ],
+      "bodies": {
+        "t/O1-001": "{INDEX:rev:review}",
+        "t/O1-002": "{INDEX:rev:review}",
+        "t/W1-000": "完成\n",
+        "t/W2-000": "完成\n",
+        "t/O1-003": "审查\n",
+        "t/O1-004": "审查\n",
+        "t/A1-000": "{EVID:rev:review:pass}",
+        "t/A1-001": "{EVID:rev:review:pass}"
+      },
+      "strict_pass": false,
+      "strict_codes": [
+        "merged_review_partial"
+      ],
+      "expect": [
+        "严格检查：未满足"
       ]
     }
   ]
