@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -41,6 +42,8 @@ type message struct {
 	Sender *Ident `json:"sender,omitempty"`
 	// 本次投递是否已在收件箱写入在途行（不持久化）：只有它存在时，发件终态落账后才需要补写收件箱终态行。
 	inflight bool
+	// 本次 NOT_SENT 是否因收件人忙（可后台等待）；失败类原因不置位，不持久化。
+	waitable bool
 }
 
 const ledgerName = "ledger.jsonl"
@@ -297,6 +300,7 @@ func (a *app) allocMessage(sub string, m *message, task string, body []byte) err
 func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, string) {
 	// 重投时 m 来自台账，旧值不得带出；耗时只计收件人状态等待，不含 agent prompt 本身。
 	m.WaitMs = nil
+	m.waitable = false
 	start := time.Now()
 	mark := func() { ms := time.Since(start).Milliseconds(); m.WaitMs = &ms }
 	// 收件人可能在另一个同仓编组：tt 为收件编组，key 为其中的本地成员键；发件台账与收件箱路径仍归 t、各自编组。
@@ -319,6 +323,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		}
 	}
 	check := func() (string, string) {
+		m.waitable = false
 		obj, msg := a.verifyIdentity(tt, key, &base, false)
 		if filled, ok := fillSession(base, identOf(obj)); ok {
 			base, msg = filled, ""
@@ -330,7 +335,9 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			m.Target.Session = base.Session
 		}
 		if msg == "" {
-			msg = a.nativeInputVeto(obj, base)
+			if msg = a.nativeInputVeto(obj, base); msg != "" {
+				m.waitable = waitableVeto(msg)
+			}
 		}
 		return obj.Status, msg
 	}
@@ -354,6 +361,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		return "NOT_SENT", msg
 	case st != "idle" && st != "done":
 		mark()
+		m.waitable = true
 		if st == "blocked" && a.awaitingUserScreen(base) {
 			return "NOT_SENT", "awaiting_user"
 		}
@@ -372,6 +380,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	}
 	if a.contextFull(r, m) {
 		mark()
+		m.waitable = true
 		return "NOT_SENT", "context_full"
 	}
 	// 规则原文不在上下文时可据此重读；只进投递 prompt，不写入消息文件与台账。
@@ -390,6 +399,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 	// 锁键随身份而定：门内 check() 若首次补全 session，持有的旧门就不是压缩控制器会用的那把锁。
 	held, rekey := base, false
 	gated := func() { // 在 withInputGate(held, …) 内执行
+		m.waitable = false
 		// 跨编组：门内重新加载收件编组并核验准入、在册身份与冻结目标；此后的收件箱写入与 Submit 都用这一次的结果。
 		ct, cr := tt, r
 		if cross {
@@ -404,6 +414,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			note = msg
 			return
 		} else if st != "idle" && st != "done" {
+			m.waitable = true
 			if st == "blocked" && a.awaitingUserScreen(base) {
 				note = "awaiting_user"
 				return
@@ -427,6 +438,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			return
 		}
 		if note = a.composerVeto(base); note != "" {
+			m.waitable = waitableVeto(note)
 			return
 		}
 		m.Delivery, m.Note = "UNKNOWN", "in-flight"
@@ -452,6 +464,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 			delivery = "SENT"
 		case res.Kind == runtime.SubmitBlocked:
 			// 宿主在对话框前拒绝且未发送任何输入：确证未送达。
+			m.waitable = true
 			if res.Code == "agent_working" {
 				note = fmt.Sprintf(L("%s 仍在处理上一轮，输入未发出"), r.Name)
 			} else {
@@ -477,6 +490,7 @@ func (a *app) deliver(t *Team, sub string, m *message, sync bool) (string, strin
 		}
 	}
 	if gateReason != "" {
+		m.waitable = slices.Contains([]string{"input_busy", "compacting", "input_lock_unavailable"}, gateReason)
 		return "NOT_SENT", gateReason
 	}
 	return delivery, note
@@ -554,12 +568,18 @@ func (a *app) settleSend(t *Team, sub string, m *message) error {
 	return nil
 }
 
-func (a *app) finishSend(t *Team, sub string, m *message, sync bool) error {
+// release 非 nil 时（新消息路径）可在忙态 NOT_SENT 后派生后台补投，派生前释放尝试锁。
+func (a *app) finishSend(t *Team, sub string, m *message, sync bool, from string, release func()) error {
 	m.Delivery, m.Note = a.deliver(t, sub, m, sync)
 	if err := a.settleSend(t, sub, m); err != nil {
 		return err
 	}
-	return a.reportSend(t, m, sync)
+	spawned := release != nil && a.spawnResend(t, from, m, sync, release)
+	err := a.reportSend(t, m, sync)
+	if spawned {
+		a.warnf("%s", L("已在后台等待收件人空闲后补投（最长 30m，结果见 status 或台账）。"))
+	}
+	return err
 }
 
 func (a *app) reportSend(t *Team, m *message, sync bool) error {
@@ -584,7 +604,7 @@ func (a *app) reportSend(t *Team, m *message, sync bool) error {
 func (a *app) cmdSend(args []string) error {
 	v, help, err := a.parseArgs(args,
 		L("用法：nakama send --team <id> --task <task_id> --to <成员键> --title <动作：对象> --file <正文文件>\n            [--status DONE|BLOCKED|CONTEXT_READY] [--responds-to <req>] [--reply sync|async] [--set key=value]... [--no-deliver] [--from <成员键>]\n       nakama send --team <id> --task <task_id> --to-team <编组> --title <动作：对象> --file <正文文件> [--reply async]\n       nakama send --team <id> --task <task_id> --to-team <编组> --responds-to <req> --status DONE|BLOCKED --title <动作：对象> --file <正文文件>\n       nakama send --team <id> --resend <req> [--to <成员键>] [--from <成员键>]\n       nakama send --team <id> --resend <req> --wait-idle <时长> [--from <成员键>]\n"),
-		[]string{"--team", "--from", "--to", "--to-team", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend", "--wait-idle"}, []string{"--no-deliver"})
+		[]string{"--team", "--from", "--to", "--to-team", "--task", "--title", "--file", "--status", "--responds-to", "--reply", "--set", "--resend", "--wait-idle"}, []string{"--no-deliver", "--background"})
 	if help || err != nil {
 		return err
 	}
@@ -612,6 +632,14 @@ func (a *app) cmdSend(args []string) error {
 		d, err := time.ParseDuration(w)
 		if err != nil || d <= 0 || d > maxWaitIdle || first(v["--resend"]) == "" || first(v["--to"]) != "" {
 			return a.fail(L("--wait-idle 只能与 --resend 同用（不能改收件人），时长为 1s–60m，如 30m：%s"), w)
+		}
+		if _, bg := v["--background"]; bg {
+			// 自动派生的后台补投持有请求锁直到退出；已有等待者则静默退出，不重复等待。
+			rel, ok := a.tryWaiter("resend-" + first(v["--resend"]))
+			if !ok {
+				return nil
+			}
+			defer rel()
 		}
 		return a.autoResend(t, from, first(v["--resend"]), d, first(v["--from"]) != "")
 	}
@@ -702,6 +730,10 @@ func (a *app) cmdSend(args []string) error {
 			return a.fail(L("恢复控制 %s 尚未送达；请结束本轮，收到实际恢复通知后再回报。"), control)
 		}
 	}
+	// 恢复后的回报漏带恢复字段会被台账丢弃（整条链卡死），所以在 resume_req 守卫之后由 send 补齐；显式填错则拒绝。
+	if err := a.fillResumeFields(sub, fields, from, to); err != nil {
+		return err
+	}
 	// 恢复所指的暂停/阻塞事件若还没送达，Owner 此时发恢复会先于事件到达；必须在 allocMessage 之前拒绝，不留文件与台账行。
 	if ev := fields["resumes"]; ev != "" && fields["status"] == "" {
 		// UNKNOWN 只警告，与 resume_req 守卫一致：结果不明不等于未送达，核实后放行。
@@ -731,10 +763,11 @@ func (a *app) cmdSend(args []string) error {
 		return err
 	}
 	// 首条台账行之前就持有尝试锁：后台补投读到这条 NOT_SENT 时，会等本次发送结束再判断。
-	release, ok := a.lockAttempt(t, m.Req, inputLockWait)
+	lock, ok := a.lockAttempt(t, m.Req, inputLockWait)
 	if !ok {
 		return a.fail(L("无法取得请求 %s 的投递锁。"), m.Req)
 	}
+	release := sync.OnceFunc(lock)
 	defer release()
 	if err := a.appendLedger(sub, m); err != nil {
 		return err
@@ -749,7 +782,7 @@ func (a *app) cmdSend(args []string) error {
 		return a.fail(L("发件人会话 ID 已漂移；消息已登记为 NOT_SENT（req=%s）；先运行 %s rebind --team %s --preflight 核对，重绑后在本 pane 运行 %s send --team %s --resend %s"),
 			m.Req, a.cliPrefix(), t.TeamID, a.cliPrefix(), t.TeamID, posixQuote(m.Req))
 	}
-	return a.finishSend(t, sub, &m, fields["reply"] == "sync")
+	return a.finishSend(t, sub, &m, fields["reply"] == "sync", from, release)
 }
 
 // 漂移登记的消息在作者重绑确认新会话之前不得被任何人转交或补投：按消息本身判断，不看调用者。
@@ -818,7 +851,7 @@ func (a *app) resend(t *Team, from, req, cliTo string, explicitFrom bool) error 
 	if err := a.checkHeader(*m); err != nil {
 		return err
 	}
-	return a.finishSend(t, sub, m, m.Via == "" && m.Fields["reply"] == "sync")
+	return a.finishSend(t, sub, m, m.Via == "" && m.Fields["reply"] == "sync", "", nil)
 }
 
 // Rows in one ledger can share a timestamp. Use append order to distinguish a
@@ -880,6 +913,12 @@ func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool 
 // replyState 推导单个请求的答复状态：从给定初态出发，按已送达的回报、替代、取消与停点逐行推进。
 // 纯函数，只读台账行；rows 为本台账已送达行，跨编组请求由调用方给出 state 并传 nil。
 func replyState(req string, last map[string]ledgerMessage, rows []ledgerMessage, state string) string {
+	state, _ = replyStateResume(req, last, rows, state)
+	return state
+}
+
+// replyStateResume 同 replyState，并返回等待中的停点所对应的已消费恢复控制（无则为零值）。
+func replyStateResume(req string, last map[string]ledgerMessage, rows []ledgerMessage, state string) (string, ledgerMessage) {
 	m := last[req].message
 	cancel, event := "", ""
 	var resume ledgerMessage
@@ -914,7 +953,7 @@ func replyState(req string, last map[string]ledgerMessage, rows []ledgerMessage,
 			state, event, resume = "WAITING", "", row
 		}
 	}
-	return state
+	return state, resume
 }
 
 // taskReport 是一个任务的只读视图：statusTasks 打印，同仓编组汇总只读其计数。
@@ -1005,6 +1044,36 @@ func (a *app) bindingHint(t *Team, to string, cache map[string]string) string {
 
 // 未送达消息的补投提示。补投者取台账末行的 Via（转交者），否则取原发件人：resend 以当前 pane 解析发件人，
 // 非原作者即记为转交；沿用末行 Via，以保留上一次转交的身份。只提示，不自动补投。
+// fillResumeFields 补齐恢复后回报漏带的 resume_req / resumes。仅当原请求按已送达台账正等待一次已消费、带 execution_request 的恢复控制，
+// 且本消息方向（原收件人回给原发件人）与交接版本相符时生效；空缺字段取该控制的值，显式给出不同值则报错、不写消息。
+func (a *app) fillResumeFields(sub string, fields map[string]string, from, to string) error {
+	req := fields["responds_to"]
+	if req == "" || fields["status"] == "" || isCross(to) {
+		return nil
+	}
+	last, _, delivered := indexLedger(readLedger(sub))
+	orig, ok := last[req]
+	if !ok || orig.To != from || orig.From != to || (orig.Fields["handoff"] != "" && fields["handoff"] != orig.Fields["handoff"]) {
+		return nil
+	}
+	state, resume := replyStateResume(req, last, delivered, "WAITING")
+	if state != "WAITING" || resume.Req == "" || resume.Fields["execution_request"] == "" {
+		return nil
+	}
+	want := map[string]string{"resume_req": resume.Req, "resumes": resume.Fields["resumes"]}
+	for _, key := range []string{"resume_req", "resumes"} {
+		switch got := fields[key]; {
+		case got == "":
+			if want[key] != "" {
+				fields[key] = want[key]
+			}
+		case got != want[key]:
+			return a.fail(L("恢复字段不一致：%s 应为 %s，收到 %s；未发送。"), key, want[key], got)
+		}
+	}
+	return nil
+}
+
 func lastRow(sub, req string) *message {
 	var m *message
 	for _, e := range readLedger(sub) {

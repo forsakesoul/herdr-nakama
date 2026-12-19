@@ -841,10 +841,10 @@ func (a *app) checkVersionsFor(t *Team, rules bool) error {
 
 // ---- init ----
 func (a *app) cmdInit(args []string) error {
-	var cliTeam, cliPane, cliCwd string
+	var cliTeam, cliPane, cliCwd, cliWaitIdle string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		dst := map[string]*string{"--team": &cliTeam, "--pane": &cliPane, "--cwd": &cliCwd}[arg]
+		dst := map[string]*string{"--team": &cliTeam, "--pane": &cliPane, "--cwd": &cliCwd, "--wait-idle": &cliWaitIdle}[arg]
 		switch {
 		case arg == "-h" || arg == "--help":
 			a.outf("%s", L("用法：nakama init --team <id> [--pane P] [--cwd C]\n"))
@@ -861,6 +861,23 @@ func (a *app) cmdInit(args []string) error {
 	id, err := a.resolveTeam(cliTeam, cliPane, cliCwd)
 	if err != nil {
 		return err
+	}
+	// 后台补投的子进程：锁外等待待投成员空闲，再走正常 init（取锁、重读、身份与门禁不变）。
+	if cliWaitIdle != "" {
+		d, perr := time.ParseDuration(cliWaitIdle)
+		if perr != nil || d <= 0 || d > maxWaitIdle {
+			return a.fail(L("--wait-idle 时长须为 1s–60m，如 30m：%s"), cliWaitIdle)
+		}
+		rel, ok := a.tryWaiter("team-update-" + id)
+		if !ok {
+			// 已有等待者持有该编组的锁，本进程静默退出。
+			a.outf("%s\n", fmt.Sprintf(L("编组 %s 已有后台补投等待者，不重复等待。"), id))
+			return nil
+		}
+		defer rel()
+		if why := a.waitTeamUpdates(id, d); why != "" {
+			return a.fail(L("[TEAM_UPDATE] 后台等待未完成（%s）：未投递，待人工核对后重跑 init。"), why)
+		}
 	}
 	if err := a.lock("team-"+id, "init"); err != nil {
 		return err
@@ -957,6 +974,8 @@ func (a *app) cmdInit(args []string) error {
 		overall = false
 	}
 	updatesPending := updatesDeferred || updatesFailed
+	// 只因对端忙而延后时才后台等待重跑；子进程自身不再派生，避免循环。派生放在函数末尾，编组锁仍由本进程持有直到全部完成。
+	retryDeferred := updatesDeferred && !updatesFailed && cliWaitIdle == ""
 
 	// TEAM_UPDATE 通知待投不影响 phase：成员均稳定即 initialized，待投项由标记保留、下次 init 再投。
 	ready := membersOK && t.membersStable()
@@ -988,6 +1007,9 @@ func (a *app) cmdInit(args []string) error {
 		if waiting {
 			a.errf(L("交接保留待投，修复上述问题后重跑 nakama init --team %s。"), id)
 		}
+	}
+	if retryDeferred && a.spawnTeamUpdateRetry(t) {
+		a.warnf("%s", L("[TEAM_UPDATE] 已在后台等待成员空闲后补投（最长 30m），结果见 status。"))
 	}
 	if !overall {
 		return errExit

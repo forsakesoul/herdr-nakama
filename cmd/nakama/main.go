@@ -23,11 +23,12 @@ type app struct {
 	root           string       // 插件根：prompts/ 所在目录
 	st             store
 	locks          lockSet
-	stop           atomic.Bool   // 收到信号后置位
-	poll           time.Duration // 轮询间隔；测试置 0
-	in             *bufio.Reader // pick 的交互输入
-	beforeUnlock   func()        // 测试钩子：pick 在释放锁前调用
-	driftChecked   bool          // 二进制过期告警每进程最多一次
+	stop           atomic.Bool               // 收到信号后置位
+	poll           time.Duration             // 轮询间隔；测试置 0
+	in             *bufio.Reader             // pick 的交互输入
+	beforeUnlock   func()                    // 测试钩子：pick 在释放锁前调用
+	driftChecked   bool                      // 二进制过期告警每进程最多一次
+	spawn          func(args []string) error // 后台派生本程序的子命令（独立会话）；nil 不派生
 
 	authNow func() time.Time // 测试中按授权观测进度推进时间
 
@@ -189,6 +190,9 @@ func (a *app) dispatch(args []string) error {
 // 遗留锁按「不自动接管」fail-closed。
 func run(args []string) int {
 	a := &app{stdout: os.Stdout, stderr: os.Stderr, root: pluginRoot(), st: newStore(), poll: time.Second, in: bufio.NewReader(os.Stdin)}
+	if os.Getenv("NAKAMA_NO_AUTO_RESEND") != "1" {
+		a.spawn = spawnDetached
+	}
 	// pick 在 overlay 里运行，没有程序读它的 stderr：错误（含 herdr 子进程的）一律写到用户看得到的 stdout（#89）。
 	out := os.Stderr
 	if len(args) > 0 && args[0] == "pick" {

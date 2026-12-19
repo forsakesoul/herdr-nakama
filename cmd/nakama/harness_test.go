@@ -496,6 +496,7 @@ func (e *tenv) config(kind string) {
   "engine_map": { "sol": "codex/gpt-6.2-sol:high", "ds": { "owner": "pi/model-x:low", "worker": "pi/model-x:low", "advisor": "pi/model-x:high" }, "cc": "cc" } },
   "projects": ` + proj + ` }`,
 		"codex":     `{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "codex/gpt-6.1-luna:medium", "advisor": "none" }, "projects": {} }`,
+		"ccworker":  `{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "cc/haiku:low", "advisor": "none" }, "projects": ` + proj + ` }`,
 		"noproj":    `{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "codex/gpt-6.2-sol:medium", "advisor": "none" }, "projects": {} }`,
 		"badctx":    fmt.Sprintf(`{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "codex/gpt-6.2-sol:medium", "advisor": "none" }, "projects": { "demo-repo": { "prefix": "dm", "context_file": %q, "trigger": ";dm.ctx" } } }`, filepath.Join(e.root, "missing.md")),
 		"badprefix": fmt.Sprintf(`{ "default_profile": { "owner": "codex/gpt-6.2-sol:high", "worker": "codex/gpt-6.2-sol:medium", "advisor": "none" }, "projects": { "demo-repo": { "prefix": "Bad_Name", "context_file": %q, "trigger": ";dm.ctx" } } }`, e.ctx),

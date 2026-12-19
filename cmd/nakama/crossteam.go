@@ -435,5 +435,5 @@ func (a *app) sendCross(t *Team, v map[string][]string, toTeam string) error {
 		return a.fail(L("发件人会话 ID 已漂移；消息已登记为 NOT_SENT（req=%s）；先运行 %s rebind --team %s --preflight 核对，重绑后在本 pane 运行 %s send --team %s --resend %s"),
 			m.Req, a.cliPrefix(), t.TeamID, a.cliPrefix(), t.TeamID, posixQuote(m.Req))
 	}
-	return a.finishSend(t, sub, &m, false)
+	return a.finishSend(t, sub, &m, false, "", nil)
 }

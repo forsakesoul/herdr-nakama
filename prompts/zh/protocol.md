@@ -139,7 +139,7 @@
 ### 发送前置与投递等待
 
 - 发送命令在投递前核对收件人身份与状态：仅 idle/done 才投递；working 时最多等待 60 秒一次，仍不可用、blocked/unknown 或身份漂移则不投递，输出 delivery=NOT_SENT 并以非零退出。
-- NOT_SENT 时正文与 req 已落盘：标 RELAY_PENDING 并停止受影响推进，不代答审批、不循环等待。用宿主的后台任务运行发送命令的 --resend <req> --wait-idle 30m 补投，以后台任务的完成通知为结果；不用定时唤醒或循环轮询补投。原因为 compacting（收件人处于压缩窗口）、context_full（收件人上下文将满）或 awaiting_user（收件人在等用户答复对话框，不是草稿，不要请用户清理输入框）时同样后台补投，不改投他人；命令拒绝后台补投（收件人引擎的空闲状态不可靠、缺少冻结身份、请求已取消或替代）时，按其提示人工核对后再 --resend <req>。
+- NOT_SENT 时正文与 req 已落盘：标 RELAY_PENDING 并停止受影响推进，不代答审批、不循环等待。忙态且收件人引擎空闲可靠时，发送命令已自动派生后台补投（--resend <req> --wait-idle 30m），以其完成通知为结果；只有提示未派生时，才用宿主的后台任务手动运行 --resend <req> --wait-idle 30m；不用定时唤醒或循环轮询补投。原因为 compacting（收件人处于压缩窗口）、context_full（收件人上下文将满）或 awaiting_user（收件人在等用户答复对话框，不是草稿，不要请用户清理输入框）时同样后台补投，不改投他人；命令拒绝后台补投（收件人引擎的空闲状态不可靠、缺少冻结身份、请求已取消或替代）时，按其提示人工核对后再 --resend <req>。
 - 读到对方 delivery 仍为 NOT_SENT 的回报文件只算补读：可据此准备下一步，但发出依赖它的恢复前，先结束本轮；暂停/阻塞事件仍为 NOT_SENT 时，收到该通知后再发恢复。不轮询任务目录等待消息文件出现，收到与否以投递的 prompt 或台账 delivery=SENT 为准。
 - delivery=UNKNOWN 表示投递结果不明：先 get/read 核对是否已送达，确认未送达才 --resend；接收方对同 req 只推进一次。
 
@@ -171,7 +171,7 @@
 
 - PAUSED 和 BLOCKED 的同范围续执行统一使用 CONTEXT_RESUME，带新控制 req、resumes=当前暂停/阻塞通知 req、原 execution_request、版本、裁决内容和通信授权，不新建业务完成项；发送前保留完整控制消息及授权记录，不等命令返回才登记。
 - 范围改变改发新版业务交接。
-- 接收方消费有效恢复后，后续回报均携带 resume_req=实际消费的恢复控制 req 及 resumes=该控制关联的暂停/阻塞通知 req，原 responds_to 始终关联 execution_request；拒绝恢复不能声称已消费。
+- 接收方消费有效恢复后，后续回报均携带 resume_req=实际消费的恢复控制 req 及 resumes=该控制关联的暂停/阻塞通知 req，原 responds_to 始终关联 execution_request；拒绝恢复不能声称已消费；发送命令会自动补齐漏带的 resume_req 与 resumes，显式填成其他值则被拒绝。
 
 <!-- /role -->
 <!-- section:reconcile -->

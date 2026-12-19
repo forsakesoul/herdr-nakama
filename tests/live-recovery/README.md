@@ -12,12 +12,16 @@
 
 核对当前账号可用模型与价格。Qoder 使用的是在 Qoder 中自行配置的自定义 provider 模型，`--model` 传模型 ID；内置的 Qwen3.8-Flash 会受 Qoder 账号额度限制，额度用完时 W1 会直接回 credit usage limit、不处理请求。模型别名变动时记下实际型号、档位与选择依据。每组使用 Haiku Owner、一个 Worker，单组限时 12 分钟。
 
-## 启动与派单
+## 启动与派单（Rex 为主流程）
+
+主流程在私有 Rex server 中运行，启动命令带 `rex` 参数；Herdr 会话的做法见下文「Herdr 变体」。
+
+Rex 主流程的启动命令为 `start.sh <engine> <gain|tight> rex`。脚本为本次运行启动一个私有 Rex server（socket 在运行目录内），它创建的每个 block 都继承本次的隔离环境（状态目录、CODEX_HOME、PATH 与指回自身的 `REX_SERVER`），不碰本机正在使用的 Rex。随后用 `drive.sh <run>` 驱动：它按 Nakama 设置的 O1/W1 标签找成员，并在每轮给无人连接的 block 设定 160×48 的尺寸。Rex 下 Codex 不安装 Herdr 集成，不会出现钩子审查框。`audit.py` 自动识别 Rex 运行（状态在 `state/runtimes/rex/`，台账在 `.nakama-rex/`）。结束后对脚本打印的 server 执行 `rex server stop`，再按上文清理认证材料。
 
 在本机 macOS 普通终端，从已提交的 PR checkout 执行。每次调用准备一个私有临时 Git 仓库，从指定 HEAD 的归档构建候选二进制，并在独立具名 Herdr 会话中打开锚点。机器需安装并登录相应 CLI。Pi 从环境变量 `NAKAMA_TEST_PI_PROVIDER` 读取本机已配置的 provider 名。Codex 使用独立的模型目录并安装 Herdr 的 codex 集成，首次按 CLI 提示登录；设置 `NAKAMA_TEST_CODEX_AUTH=copy` 时改为复制本机 `~/.codex/auth.json`。不同组使用不同会话，可在多个终端并行。
 
 ```sh
-tests/live-recovery/start.sh codex/gpt-6-luna:low gain
+tests/live-recovery/start.sh codex/gpt-6-luna:low gain rex
 ```
 
 1. 在新会话的锚点执行脚本打印的 `cd` 和 `./nk up`，只确认本次临时目录的信任；若 Codex Worker 弹出 Herdr 集成的钩子审查框，只在 W1 的 pane 上确认本次隔离 CODEX_HOME 中唯一的那个 Herdr 集成钩子，钩子数或选项不符即停下。用 `./nk init --team <id>` 初始化。检查两个 pane 的真实模型、session、终端及对应的临时路径。Qoder 通过单行命令读取完整初始化规则。若 Herdr 报 agent_prompt_stalled，核对同一实例已实际回复初始化完成后，用 resolve --delivered 确认并继续 init。缺少回复时保留 UNKNOWN。
@@ -29,9 +33,9 @@ tests/live-recovery/start.sh codex/gpt-6-luna:low gain
 
 3. 记录 `./nk status --team <id>`、独立测试和下表证据，可用 `python3 tests/live-recovery/audit.py <run>` 一次列出：SENT 链、工作区改动、`check.py`、status，以及 Codex rollout 中的每次 compacted 与前后 input tokens。12 分钟到时仍缺最终回报，记为超时。在另一终端对脚本打印的会话名执行 `herdr session stop <session>` 和 `herdr session delete <session>`。核实会话关闭后移除该次临时目录中的认证材料。按其余引擎和场景重复执行。
 
-## Rex 变体
+## Herdr 变体
 
-涉及 Rex 的 PR 另在 Rex 下跑同一张表：`start.sh <engine> <gain|tight> rex`。脚本为本次运行启动一个私有 Rex server（socket 在运行目录内），它创建的每个 block 都继承本次的隔离环境（状态目录、CODEX_HOME、PATH 与指回自身的 `REX_SERVER`），不碰本机正在使用的 Rex。随后用 `drive.sh <run>` 驱动：它按 Nakama 设置的 O1/W1 标签找成员，并在每轮给无人连接的 block 设定 160×48 的尺寸。Rex 下 Codex 不安装 Herdr 集成，不会出现钩子审查框。`audit.py` 自动识别 Rex 运行（状态在 `state/runtimes/rex/`，台账在 `.nakama-rex/`）。结束后对脚本打印的 server 执行 `rex server stop`，再按上文清理认证材料。
+与 Rex 主流程跑同一张表，启动命令不带 `rex`：`start.sh <engine> <gain|tight>`，在独立 Herdr 会话中执行；步骤与通过标准相同。
 
 ## 通过标准
 

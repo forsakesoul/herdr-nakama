@@ -15,7 +15,8 @@ import (
 //   - codex（--no-daemon 启动）、qodercli、agy：进程打开着的 rollout / 会话分段 / brain 目录；
 //   - pi：Pi 自己经 OSC 7577 向 Rex 上报的恢复命令 `pi --session <id>`。
 //
-// codex 与 agy 在首条 prompt 后才有会话，此前返回空串，与 Herdr 一致。
+// codex 在首条 prompt 后才有会话，此前返回空串。agy 在 Rex 下启动后不久即打开 brain 目录，可能早于首条 prompt，
+// 所以启动观测的 session 可能为空，也可能已有值；首次冻结时由 launchSessionFill 补全。
 func (r Runtime) session(b block, kind string, pid int) string {
 	if pid <= 0 {
 		return ""
