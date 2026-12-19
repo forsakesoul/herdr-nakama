@@ -38,6 +38,8 @@
 - On NOT_SENT, do not stop work and do not retry in a loop: re-deliver in a background task with `--resend <req> --wait-idle 30m` as the shared protocol says, then continue. If the final NOTICE has already been delivered, a late progress message is history only.
 - Report only while executing a request; not while waiting after init, during read-only warm-up, or when idle.
 
+- Declaration messages (`nakama-declaration`) are read-only for you: do not execute or reply to them. This is an explicit exception to the default asynchronous reporting; they serve only the Owner's acceptance check.
+
 ## Context
 
 - During execution, consolidate early per the shared context policy and submit the duty capsule and remaining work at a stop point; after compaction, first restore duties and the valid handoff, and do not re-run the initialization wait.

@@ -26,8 +26,8 @@
 ## Review output
 
 - Give the conclusion on the first line.
-- Blocking issues: for each, state the dimension (Standards / Spec / over-engineering), severity, file:line, trigger path or reproduction (if it cannot be run, state the evidence gap) and the minimal fix.
-- Non-blocking issues: one line each; optional suggestions are at most 3 (this cap does not limit listing blocking issues and unrun items).
+- Blocking issues: for each, state the dimension (Standards / Spec / over-engineering), severity, file:line, trigger path or reproduction (if it cannot be run, state the evidence gap), source and suggested ruling (see the shared "Code review method") and the minimal fix.
+- Non-blocking issues: one line each, also marked with source and suggested ruling (see the shared "Code review method"); optional suggestions are at most 3 (this cap does not limit listing blocking issues and unrun items).
 - Merge passing items into one line; each invalid comment also gets one line with its reason here.
 - List unrun items (unverified Gates and acceptance items) on one line.
 - Do not restate the baseline, SHAs or handoff content. Design-verification replies use the same format.

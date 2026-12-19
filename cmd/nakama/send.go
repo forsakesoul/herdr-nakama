@@ -877,6 +877,46 @@ func (report ledgerMessage) answers(request message, allowLegacyDone bool) bool 
 		(report.Delivery == "SENT" || (report.Delivery == "SYNC" && request.Fields["reply"] == "sync"))
 }
 
+// replyState 推导单个请求的答复状态：从给定初态出发，按已送达的回报、替代、取消与停点逐行推进。
+// 纯函数，只读台账行；rows 为本台账已送达行，跨编组请求由调用方给出 state 并传 nil。
+func replyState(req string, last map[string]ledgerMessage, rows []ledgerMessage, state string) string {
+	m := last[req].message
+	cancel, event := "", ""
+	var resume ledgerMessage
+	for _, row := range rows {
+		other, x := row.Req, row.Fields
+		if x["responds_to"] == req && x["status"] != "" {
+			// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
+			linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
+			if !row.answers(m, resume.Req == "") || state != "WAITING" ||
+				row.registered < max(last[req].deliveredFrom, resume.deliveredFrom) ||
+				(linked && (resume.Req == "" || x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
+				continue
+			}
+		}
+		switch {
+		case state == "REPLIED" || state == "SUPERSEDED" || state == "CANCELLED":
+		case x["replaces"] == req:
+			state = "SUPERSEDED"
+		case x["cancels"] == req:
+			cancel = other
+		case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE" && row.answers(last[cancel].message, true):
+			state = "CANCELLED"
+		case x["responds_to"] == req && x["status"] == "DONE":
+			state = "REPLIED"
+		case x["responds_to"] == req && x["status"] == "BLOCKED":
+			state, event = "BLOCKED", other
+		case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
+			state, event = "PAUSED", other
+		case event != "" && x["status"] == "" && x["resumes"] == event &&
+			row.registered >= last[event].deliveredFrom && row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
+			x["handoff"] == m.Fields["handoff"] && (x["execution_request"] == "" || x["execution_request"] == req):
+			state, event, resume = "WAITING", "", row
+		}
+	}
+	return state
+}
+
 // taskReport 是一个任务的只读视图：statusTasks 打印，同仓编组汇总只读其计数。
 type taskReport struct {
 	name     string
@@ -908,45 +948,14 @@ func (a *app) taskReports(t *Team) []taskReport {
 			if m.Fields["reply"] == "" || m.Delivery == "NOT_SENT" || (m.Fields["status"] == "" && m.Fields["resumes"] != "") {
 				continue
 			}
-			state, event, cancel := "WAITING", "", ""
-			var resume ledgerMessage
+			state := "WAITING"
 			rows := delivered
 			if isCross(m.To) {
 				// 跨编组回复不在本台账：只认收件箱里已送达的 DONE / BLOCKED。
 				state = crossReplyState(t, req, m.To)
 				rows = nil
 			}
-			for _, row := range rows {
-				other, x := row.Req, row.Fields
-				if x["responds_to"] == req && x["status"] != "" {
-					// 无消费字段的旧式恢复仍可回报。带消费字段的回报必须命中已送达的本轮控制。
-					linked := x["resume_req"] != "" || x["resumes"] != "" || resume.Fields["execution_request"] != ""
-					if !row.answers(m, resume.Req == "") || state != "WAITING" ||
-						row.registered < max(last[req].deliveredFrom, resume.deliveredFrom) ||
-						(linked && (resume.Req == "" || x["resume_req"] != resume.Req || x["resumes"] != resume.Fields["resumes"])) {
-						continue
-					}
-				}
-				switch {
-				case state == "REPLIED" || state == "SUPERSEDED" || state == "CANCELLED":
-				case x["replaces"] == req:
-					state = "SUPERSEDED"
-				case x["cancels"] == req:
-					cancel = other
-				case cancel != "" && x["responds_to"] == cancel && x["status"] == "DONE" && row.answers(last[cancel].message, true):
-					state = "CANCELLED"
-				case x["responds_to"] == req && x["status"] == "DONE":
-					state = "REPLIED"
-				case x["responds_to"] == req && x["status"] == "BLOCKED":
-					state, event = "BLOCKED", other
-				case x["responds_to"] == req && x["status"] == "CONTEXT_READY":
-					state, event = "PAUSED", other
-				case event != "" && x["status"] == "" && x["resumes"] == event &&
-					row.registered >= last[event].deliveredFrom && row.Delivery == "SENT" && kindOf(row.From) == "owner" && row.To == m.To &&
-					x["handoff"] == m.Fields["handoff"] && (x["execution_request"] == "" || x["execution_request"] == req):
-					state, event, resume = "WAITING", "", row
-				}
-			}
+			state = replyState(req, last, rows, state)
 			if state == "WAITING" || state == "BLOCKED" || state == "PAUSED" {
 				lines = append(lines, fmt.Sprintf("    %-8s %s %s→%s %s", state, req, m.From, m.To, m.Title))
 				// 收件人绑定失配时其回报会被发送端拒绝，WAITING 因此永远不会结清；提示不计入 open。

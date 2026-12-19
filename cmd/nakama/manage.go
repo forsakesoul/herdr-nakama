@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/forsakesoul/nakama/internal/runtime"
@@ -620,12 +622,18 @@ func realDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// 只认状态里记录、且等于 taskDirFor(t) 的目录；路径上任何一级是符号链接都不列出。
+// listTasks 只列出状态里记录、且等于 taskDirFor(t) 的目录；路径上任何一级是符号链接都不列出。
 func (a *app) listTasks(t *Team) []taskInfo {
+	out, _ := a.listTasksChecked(t)
+	return out
+}
+
+// listTasksChecked 返回已读到的任务目录，并连同实际的枚举错误一起返回；任务目录不可用于记录外的路径时只报错。
+func (a *app) listTasksChecked(t *Team) ([]taskInfo, error) {
 	if !taskDirUsable(t) {
-		return nil
+		return nil, taskDirStatErr(t)
 	}
-	ents, _ := os.ReadDir(t.TaskDir)
+	ents, err := readDir(t.TaskDir)
 	var out []taskInfo
 	for _, e := range ents {
 		if !e.IsDir() || !taskNameRe.MatchString(e.Name()) {
@@ -649,7 +657,21 @@ func (a *app) listTasks(t *Team) []taskInfo {
 		})
 		out = append(out, k)
 	}
-	return out
+	return out, err
+}
+
+// taskDirStatErr：任务目录不可用时，只有父目录或目录本身无法检查（非不存在）才是错误。
+func taskDirStatErr(t *Team) error {
+	if t.TaskDir == "" || t.TaskDir != taskDirFor(t) {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Dir(t.TaskDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Lstat(t.TaskDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func humanSize(n int64) string {
@@ -664,7 +686,7 @@ func humanSize(n int64) string {
 
 // clean：列出任务目录并按选择删除。只删 listTasks 列出的条目；不按时间自动清理。
 func (a *app) cmdClean(args []string) error {
-	v, help, err := a.parseArgs(args, L("用法：nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]\n"),
+	v, help, err := a.parseArgs(args, L("用法：nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]\n  删除前对每个任务执行 accept --strict 的同一严格判定；有缺口则保留并返回非零。\n  --force 先输出缺口再删除，同时跳过成员空闲检查；仍需确认、加锁、查真实目录并复核台账。\n  强制删除不代表验收通过。\n"),
 		[]string{"--team", "--task"}, []string{"--all", "--yes", "--force"})
 	if help || err != nil {
 		return err
@@ -691,14 +713,28 @@ func (a *app) cmdClean(args []string) error {
 		team, task, rt string
 	}
 	var rows []row
+	collectFailed := false // 收集阶段读取失败：不得因零行或其余成功而退出 0
+	// 未删除即返回的路径（取消、未选择）同样不得掩盖收集失败。
+	exitNoDelete := func() error {
+		if collectFailed {
+			return errExit
+		}
+		return nil
+	}
 	collect := func(ids []string) {
 		for _, id := range ids {
 			t, err := a.st.load(id)
 			if err != nil {
-				a.errf("%v", err)
+				collectFailed = true
+				a.errf(L("无法读取编组 %s（运行时 %s）：%v"), id, a.runtimeName(), err)
 				continue
 			}
-			for _, k := range a.listTasks(t) {
+			tasks, err := a.listTasksChecked(t)
+			if err != nil {
+				collectFailed = true
+				a.errf(L("无法读取编组 %s 的任务目录（运行时 %s）：%v"), id, a.runtimeName(), err)
+			}
+			for _, k := range tasks {
 				rows = append(rows, row{id, k.name, a.runtimeName()})
 				tag := ""
 				if !a.named() {
@@ -710,10 +746,24 @@ func (a *app) cmdClean(args []string) error {
 	}
 	if teamArg != "" {
 		collect([]string{teamArg})
-	} else if err := a.forEachRuntime(func() error { collect(a.st.list()); return nil }); err != nil {
+	} else if err := a.forEachRuntimeStrict(func() error {
+		ids, err := a.st.listChecked()
+		if err != nil {
+			collectFailed = true
+			a.errf(L("无法读取编组目录（运行时 %s）：%v"), a.runtimeName(), err)
+		}
+		collect(ids)
+		return nil
+	}); err != nil {
 		return err
 	}
 	if len(rows) == 0 {
+		if collectFailed {
+			return errExit
+		}
+		if len(v["--task"]) > 0 {
+			return a.fail(L("任务目录不存在：%s"), v["--task"][0])
+		}
 		a.outf("%s", L("（没有可清理的任务目录）\n"))
 		return nil
 	}
@@ -736,13 +786,13 @@ func (a *app) cmdClean(args []string) error {
 		picked = rows
 	case !stdinIsTTY():
 		a.outf("%s", L("未删除任何内容：用 --team <id> --task <task_id> 或 --all 选择，并加 --yes 确认。\n"))
-		return nil
+		return exitNoDelete()
 	default:
 		a.outf("%s", L("输入要清理的编号（空格分隔，all 为全部，回车取消）: "))
 		in, err := a.readLine()
 		if err != nil || in == "" {
 			a.outf("%s", L("已取消。\n"))
-			return nil
+			return exitNoDelete()
 		}
 		if in == "all" {
 			picked = rows
@@ -768,11 +818,11 @@ func (a *app) cmdClean(args []string) error {
 		ans, err := a.readLine()
 		if l := strings.ToLower(ans); err != nil || (l != "y" && l != "yes") {
 			a.outf("%s", L("已取消。\n"))
-			return nil
+			return exitNoDelete()
 		}
 	}
 
-	failed := false
+	failed := collectFailed
 	origSt, origRt := a.st, a.rt
 	locked := map[row]*Team{}
 	done := map[row]bool{}
@@ -805,24 +855,59 @@ func (a *app) cmdClean(args []string) error {
 		}
 		if t == nil {
 			failed = true
+			a.outf(L("未清理 %s/%s：编组未能锁定、读取或成员忙碌，见上方诊断\n"), r.team, r.task)
+			continue
+		}
+		tasks, err := a.listTasksChecked(t)
+		if err != nil {
+			failed = true
+			a.outf(L("未清理 %s/%s：无法读取任务目录：%v\n"), r.team, r.task, err)
 			continue
 		}
 		ok := false
-		for _, k := range a.listTasks(t) {
+		for _, k := range tasks {
 			ok = ok || k.name == r.task
 		}
 		p := filepath.Join(t.TaskDir, r.task)
 		if !ok || !realDir(p) {
-			a.errf(L("任务目录不存在：%s"), r.task)
+			a.outf(L("未清理 %s/%s：任务目录不存在或不是真实目录\n"), r.team, r.task)
+			failed = true
+			continue
+		}
+		// 删除前逐任务核对：台账指纹在判定前记录，判定后、删除前比对（tasksIdle 之后、RemoveAll 之前）。
+		sum := cleanLedgerSum(p)
+		gaps := a.cleanGaps(t, r.task)
+		if len(gaps) > 0 && !force {
+			for _, g := range gaps {
+				a.errf("[%s] %s %s %s: %s", g.Code, g.Group, g.Req, g.ID, g.Detail)
+			}
+			a.outf(L("保留 %s/%s：验收缺口 %d 项；先补录或修复后重跑 accept --strict，确需删除加 --force。\n"), r.team, r.task, len(gaps))
+			failed = true
+			continue
+		}
+		for _, g := range gaps {
+			a.warnf("[%s] %s %s %s: %s", g.Code, g.Group, g.Req, g.ID, g.Detail)
+		}
+		if !force && !a.tasksIdle(t) {
+			a.outf(L("保留 %s/%s：成员仍在执行或状态未知\n"), r.team, r.task)
+			failed = true
+			continue
+		}
+		if cleanLedgerSum(p) != sum {
+			a.outf(L("保留 %s/%s：检查期间台账变化，请重新核对后再清理\n"), r.team, r.task)
 			failed = true
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
-			a.errf("%v", err)
+			a.outf(L("未清理 %s/%s：删除失败：%v\n"), r.team, r.task, err)
 			failed = true
 			continue
 		}
-		a.outf(L("已删除 %s\n"), p)
+		if len(gaps) > 0 {
+			a.outf(L("已强制删除 %s（验收缺口 %d 项，强制删除不代表验收通过）\n"), p, len(gaps))
+		} else {
+			a.outf(L("已删除 %s\n"), p)
+		}
 	}
 	if failed {
 		return errExit
@@ -875,4 +960,56 @@ func (a *app) rexRetiredStopped(addr string) bool {
 	}
 	state, _ := a.rt.Occupancy(addr)
 	return state == "idle"
+}
+
+// cleanSnap 只为测试注入快照函数；生产为 takeSnapshot。
+var cleanSnap snapFunc = takeSnapshot
+
+// cleanLedgerSum 返回任务台账字节的 sha256；缺失记为 missing，读取失败记为 unreadable。
+func cleanLedgerSum(taskDir string) string {
+	b, err := os.ReadFile(filepath.Join(taskDir, ledgerName))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case err != nil:
+		return "unreadable"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// cleanGaps 对任务重新执行严格判定（不复用先前结果）；只有旧编组的无索引任务可按例外视为无缺口。
+func (a *app) cleanGaps(t *Team, task string) []acceptGap {
+	v := evalAccept(filepath.Join(t.TaskDir, task), task, cleanSnap, true)
+	gaps, _ := v.strictGaps(strictContext(t))
+	if len(gaps) > 0 && a.legacyNoIndex(t, v, gaps) {
+		a.warnf(L("旧编组无索引任务，按原行为清理：%s/%s"), t.TeamID, task)
+		return nil
+	}
+	return gaps
+}
+
+// legacyNoIndex：台账可读、无错误，缺口只来自无索引，且所有真实执行交接都无索引块，
+// 编组规则快照可读且不含 --strict（旧编组）时才豁免。新编组漏索引、快照不可读一律不豁免。
+func (a *app) legacyNoIndex(t *Team, v *acceptView, gaps []acceptGap) bool {
+	if v.ledgerErr != "" || len(v.errs) > 0 {
+		return false
+	}
+	for _, g := range gaps {
+		if g.Code != "no_index" && g.Code != "handoff_without_block" {
+			return false
+		}
+	}
+	for _, g := range v.groups {
+		for _, h := range g.executions() {
+			if h.hasBlock {
+				return false
+			}
+		}
+	}
+	files, err := a.st.readRules(t)
+	if err != nil {
+		return false
+	}
+	return files == nil || !strings.Contains(files["owner"], "--strict")
 }

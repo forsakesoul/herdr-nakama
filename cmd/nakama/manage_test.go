@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"github.com/forsakesoul/nakama/internal/runtime/herdr"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -571,4 +573,442 @@ func TestCliPrefixUsesAbsoluteStateDir(t *testing.T) {
 	a := &app{st: newStore()}
 	want, _ := filepath.Abs("state")
 	has(t, a.cliPrefix(), "HERDR_PLUGIN_STATE_DIR="+posixQuote(want)+" ", "相对路径转为绝对路径")
+}
+
+// cleanExecTask 在编组任务目录写入一个带索引的执行交接，W1 回报并给出 local 证据（结果 result）。
+func cleanExecTask(t *testing.T, e *tenv, task, result string) string {
+	t.Helper()
+	return execTaskAt(t, filepath.Join(e.str("task_dir"), task), task, result)
+}
+
+// execTaskAt 在任务目录 dir 写入同样的执行交接与 local 证据。
+func execTaskAt(t *testing.T, dir, task, result string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo, base := snapRepo(t)
+	indexBody(t, dir, task+"/O1-001", indexLine("gate", "local", repo, base))
+	evBody(t, dir, task+"/W1-000", evLine(t, "gate", result, "local", gateSnapJSON(t, repo, base, nil), nil))
+	acceptRowsFile(t, dir, handoffRow(task+"/O1-001", "W1", "h1"), replyRow(task+"/W1-000", "W1", task+"/O1-001", "h1"))
+	return dir
+}
+
+func cleanEnv(t *testing.T) (*tenv, string) {
+	t.Helper()
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	withTTY(t, false)
+	return e, id
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// 清理前严格核对：通过则删除；失败则保留并列缺口；--force 先 WARN 再删除；批量逐项报告；重复调用再次判定。
+func TestCleanStrictGate(t *testing.T) {
+	e, id := cleanEnv(t)
+	cleanExecTask(t, e, "op_pass", "pass")
+	failDir := cleanExecTask(t, e, "op_fail", "fail")
+
+	out := e.mustRun("clean", "--team", id, "--task", "op_pass", "--yes")
+	has(t, out, "已删除", "通过任务正常删除")
+	if exists(filepath.Join(e.str("task_dir"), "op_pass")) {
+		t.Fatal("通过任务应被删除")
+	}
+
+	out = e.mustFail("clean", "--team", id, "--task", "op_fail", "--yes")
+	has(t, out, "[effective_failure]", "复审失败列出缺口")
+	has(t, out, "保留", "失败任务保留")
+	if !exists(failDir) {
+		t.Fatal("失败任务不得删除")
+	}
+
+	out = e.mustRun("clean", "--team", id, "--task", "op_fail", "--yes", "--force")
+	iw, id2 := strings.Index(out, "WARN"), strings.Index(out, "已强制删除")
+	if iw < 0 || id2 < 0 || iw > id2 {
+		t.Fatalf("--force 必须先输出缺口再删除：\n%s", out)
+	}
+	has(t, out, "强制删除不代表验收通过", "强制删除不等于通过")
+	if exists(failDir) {
+		t.Fatal("--force 应删除")
+	}
+
+	cleanExecTask(t, e, "op_ok", "pass")
+	cleanExecTask(t, e, "op_bad", "fail")
+	out = e.mustFail("clean", "--team", id, "--task", "op_ok", "--task", "op_bad", "--yes")
+	has(t, out, "已删除", "批量中通过项删除")
+	has(t, out, "保留", "批量中失败项保留")
+	if exists(filepath.Join(e.str("task_dir"), "op_ok")) || !exists(filepath.Join(e.str("task_dir"), "op_bad")) {
+		t.Fatal("批量应一删一留")
+	}
+
+	// 重复调用：已删任务报不存在；保留任务再次判定（仍保留）。
+	has(t, e.mustFail("clean", "--team", id, "--task", "op_ok", "--yes"), "任务目录不存在", "已删任务重复调用")
+	has(t, e.mustFail("clean", "--team", id, "--task", "op_bad", "--yes"), "[effective_failure]", "保留任务再次判定")
+}
+
+// 检查期间变化：快照第二次起不同 → moved 缺口保留；评估后改写台账 → 保留。
+func TestCleanDetectsChangesDuringCheck(t *testing.T) {
+	prev := cleanSnap
+	t.Cleanup(func() { cleanSnap = prev })
+
+	e, id := cleanEnv(t)
+	dir := cleanExecTask(t, e, "op_mv", "pass")
+	calls := 0
+	cleanSnap = func(repo, base string, paths []string) (snapshot, error) {
+		calls++
+		s, err := takeSnapshot(repo, base, paths)
+		if err == nil && calls > 1 {
+			s.PatchSha += "x"
+		}
+		return s, err
+	}
+	has(t, e.mustFail("clean", "--team", id, "--task", "op_mv", "--yes"), "[moved_during_check]", "核对期间代码变化")
+	if !exists(dir) {
+		t.Fatal("核对期间变化不得删除")
+	}
+
+	cleanSnap = func(repo, base string, paths []string) (snapshot, error) {
+		f, err := os.OpenFile(filepath.Join(dir, ledgerName), os.O_APPEND|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.WriteString("\n")
+			f.Close()
+		}
+		return takeSnapshot(repo, base, paths)
+	}
+	has(t, e.mustFail("clean", "--team", id, "--task", "op_mv", "--yes"), "检查期间台账变化", "评估后台账改写")
+	if !exists(dir) {
+		t.Fatal("台账变化不得删除")
+	}
+}
+
+// 旧任务例外只豁免无索引；新编组、快照损坏、台账坏行一律保留。
+func TestCleanLegacyNoIndexException(t *testing.T) {
+	noIndex := func(t *testing.T, e *tenv, task string) string {
+		dir := filepath.Join(e.str("task_dir"), task)
+		os.MkdirAll(dir, 0o700)
+		acceptBody(t, dir, task+"/O1-001", "无索引的旧交接正文\n")
+		acceptRowsFile(t, dir, handoffRow(task+"/O1-001", "W1", "h1"))
+		return dir
+	}
+	makeLegacy := func(t *testing.T, e *tenv, id string) {
+		os.Remove(newStore().ruleFile(id))
+		e.stateSet(func(m map[string]any) { delete(m, "rules_sha256") })
+	}
+
+	t.Run("new team keeps", func(t *testing.T) {
+		e, id := cleanEnv(t)
+		dir := noIndex(t, e, "op_new")
+		has(t, e.mustFail("clean", "--team", id, "--task", "op_new", "--yes"), "[no_index]", "新编组漏索引")
+		if !exists(dir) {
+			t.Fatal("新编组漏索引不得删除")
+		}
+	})
+	t.Run("legacy team warns and deletes", func(t *testing.T) {
+		e, id := cleanEnv(t)
+		makeLegacy(t, e, id)
+		dir := noIndex(t, e, "op_old")
+		out := e.mustRun("clean", "--team", id, "--task", "op_old", "--yes")
+		has(t, out, "旧编组无索引任务", "旧任务提示")
+		if exists(dir) {
+			t.Fatal("旧编组无索引任务应按原行为清理")
+		}
+	})
+	t.Run("corrupt rule snapshot keeps", func(t *testing.T) {
+		e, id := cleanEnv(t)
+		makeLegacy(t, e, id)
+		os.MkdirAll(filepath.Dir(newStore().ruleFile(id)), 0o700)
+		os.WriteFile(newStore().ruleFile(id), []byte("{garbage"), 0o600)
+		dir := noIndex(t, e, "op_corrupt")
+		e.mustFail("clean", "--team", id, "--task", "op_corrupt", "--yes")
+		if !exists(dir) {
+			t.Fatal("快照不可读不得豁免")
+		}
+	})
+	t.Run("legacy team with bad ledger line keeps", func(t *testing.T) {
+		e, id := cleanEnv(t)
+		makeLegacy(t, e, id)
+		dir := noIndex(t, e, "op_badline")
+		f, _ := os.OpenFile(filepath.Join(dir, ledgerName), os.O_APPEND|os.O_WRONLY, 0o600)
+		f.WriteString("{bad json\n")
+		f.Close()
+		e.mustFail("clean", "--team", id, "--task", "op_badline", "--yes")
+		if !exists(dir) {
+			t.Fatal("坏台账行不得被旧任务例外吞掉")
+		}
+	})
+}
+
+// 活动成员与状态未知：保留；--force 才删。
+func TestCleanBusyMembersKeepTask(t *testing.T) {
+	e, id := cleanEnv(t)
+	dir := cleanExecTask(t, e, "op_busy", "pass")
+	t.Setenv("FAKE_STATUS", "working")
+	e.mustFail("clean", "--team", id, "--task", "op_busy", "--yes")
+	if !exists(dir) {
+		t.Fatal("执行中不得删除")
+	}
+	t.Setenv("FAKE_STATUS", "idle")
+	t.Setenv("NAKAMA_FAKE_GET_FAIL", "1")
+	e.mustFail("clean", "--team", id, "--task", "op_busy", "--yes")
+	if !exists(dir) {
+		t.Fatal("状态未知不得删除")
+	}
+	t.Setenv("NAKAMA_FAKE_GET_FAIL", "")
+	e.mustRun("clean", "--team", id, "--task", "op_busy", "--yes", "--force")
+	if exists(dir) {
+		t.Fatal("--force 应删除")
+	}
+}
+
+// 锁失败：逐任务点名“未清理”，退出非零，目录保留。
+func TestCleanLockFailureReportsPerTask(t *testing.T) {
+	e, id := cleanEnv(t)
+	dir := cleanExecTask(t, e, "op_lock", "pass")
+	lock := filepath.Join(newStore().locksDir(), safeName("team-"+id)+".lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(lock)
+	out := e.mustFail("clean", "--team", id, "--task", "op_lock", "--yes")
+	has(t, out, "未清理 "+id+"/op_lock", "逐任务点名")
+	if !exists(dir) {
+		t.Fatal("锁失败不得删除")
+	}
+}
+
+// 旧编组例外依赖新编组规则快照含 --strict；锁定中英文 Owner 规则的该标记。
+func TestOwnerRulesCarryStrictMarker(t *testing.T) {
+	for _, f := range []string{"../../prompts/zh/owner.md", "../../prompts/en/owner.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "--strict") {
+			t.Fatalf("%s must mention accept --strict", f)
+		}
+	}
+}
+
+// cleanReviewTask 写入带 Advisor 复审的执行交接：A1 回报 review 结果（pass|fail），W1 回报交接。
+func cleanReviewTask(t *testing.T, e *tenv, task, result string) string {
+	t.Helper()
+	dir := filepath.Join(e.str("task_dir"), task)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo, base := snapRepo(t)
+	indexBody(t, dir, task+"/O1-001", scopeLine("rev", "review", true, repo, base, `"*"`))
+	acceptBody(t, dir, task+"/W1-000", "完成\n")
+	acceptBody(t, dir, task+"/O1-002", "审查\n")
+	evBody(t, dir, task+"/A1-000", evLine(t, "rev", result, "review", gateSnapJSON(t, repo, base, nil), nil))
+	acceptRowsFile(t, dir, handoffRow(task+"/O1-001", "W1", "h1"), replyRow(task+"/W1-000", "W1", task+"/O1-001", "h1"),
+		reviewReq(task+"/O1-002", "A1", task+"/O1-001", ""), replyRow(task+"/A1-000", "A1", task+"/O1-002", ""))
+	return dir
+}
+
+// 复审失败（Advisor review fail）：普通 clean 保留；busy + 缺口 + --force 先输出 effective_failure 再删除。
+func TestCleanReviewFailureAndForceWhileBusy(t *testing.T) {
+	e, id := cleanEnv(t)
+	failDir := cleanReviewTask(t, e, "op_rfail", "fail")
+	out := e.mustFail("clean", "--team", id, "--task", "op_rfail", "--yes")
+	has(t, out, "[effective_failure]", "Advisor 复审失败列出缺口")
+	if !exists(failDir) {
+		t.Fatal("复审失败不得删除")
+	}
+
+	t.Setenv("FAKE_STATUS", "working")
+	out = e.mustRun("clean", "--team", id, "--task", "op_rfail", "--yes", "--force")
+	iw, ifc := strings.Index(out, "[effective_failure]"), strings.Index(out, "已强制删除")
+	if iw < 0 || ifc < 0 || iw > ifc {
+		t.Fatalf("--force 必须先输出 effective_failure 再删除：\n%s", out)
+	}
+	if exists(failDir) {
+		t.Fatal("--force 应删除")
+	}
+	t.Setenv("FAKE_STATUS", "idle")
+}
+
+// 删除唯一任务后再次点名 --task：不存在 → 退出非零，不得以“没有可清理”退出 0。
+func TestCleanExplicitTaskMissingFails(t *testing.T) {
+	e, id := cleanEnv(t)
+	cleanExecTask(t, e, "op_only", "pass")
+	e.mustRun("clean", "--team", id, "--task", "op_only", "--yes")
+	has(t, e.mustFail("clean", "--team", id, "--task", "op_only", "--yes"), "任务目录不存在", "唯一任务已删后再次点名")
+}
+
+// 任务目录读取失败（非不存在）：计入失败、退出非零，不得报告为空。
+// unreadableOrSkip 把目录改为不可读；若权限不生效（如 root），跳过该用例。
+func unreadableOrSkip(t *testing.T, dir string) {
+	t.Helper()
+	os.Chmod(dir, 0o000)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("chmod 000 不生效（如 root），跳过权限用例")
+	}
+}
+
+func TestCleanUnreadableTaskDirFails(t *testing.T) {
+	e, id := cleanEnv(t)
+	dir := e.str("task_dir")
+	os.MkdirAll(dir, 0o700)
+	unreadableOrSkip(t, dir)
+	out := e.mustFail("clean", "--team", id, "--all", "--yes")
+	has(t, out, "无法读取编组 "+id+" 的任务目录", "读取失败须定位编组")
+	hasNot(t, out, "没有可清理的任务目录", "读取失败不得报告为空")
+}
+
+// 任务父目录不可遍历：枚举错误计入失败，不得按空处理。
+func TestCleanUntraversableParentFails(t *testing.T) {
+	e, id := cleanEnv(t)
+	task := e.str("task_dir")
+	parent := filepath.Dir(task)
+	os.MkdirAll(task, 0o700)
+	unreadableOrSkip(t, parent)
+	out := e.mustFail("clean", "--team", id, "--all", "--yes")
+	has(t, out, "无法读取编组 "+id+" 的任务目录", "父目录不可遍历须报错")
+	hasNot(t, out, "没有可清理的任务目录", "不得报告为空")
+}
+
+// 非 Herdr 运行时的枚举错误（teams 为普通文件，ENOTDIR）不被跳过：报该运行时失败、退出非零，另一运行时的可删任务照常删除。
+func TestCleanRuntimeEnumerationErrorFails(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_rt"), "op_rt", "pass")
+	base := newStore().dir
+	os.MkdirAll(filepath.Join(base, "runtimes", "orca"), 0o700)
+	os.WriteFile(filepath.Join(base, "runtimes", "orca", "teams"), []byte("x"), 0o600)
+	out := e.mustFail("clean", "--all", "--yes")
+	has(t, out, "无法读取编组目录（运行时 orca）", "非 Herdr 运行时枚举错误须报告")
+	has(t, out, "已删除", "另一运行时的可删任务照常删除")
+	if exists(filepath.Join(taskDir, "op_rt")) {
+		t.Fatal("可删任务应删除")
+	}
+}
+
+// 跨编组：同一运行时第二组（crossSetup），两组同名任务 op 一删一留，逐项报告，复审失败保留。
+func TestCrossTeamCleanAllKeepsFailingTeam(t *testing.T) {
+	e, a, b, _ := crossSetup(t)
+	ta, tb := mustLoad(t, a).TaskDir, mustLoad(t, b).TaskDir
+	execTaskAt(t, filepath.Join(ta, "op"), "op", "pass")
+	execTaskAt(t, filepath.Join(tb, "op"), "op", "fail")
+	out := e.mustFail("clean", "--all", "--yes")
+	has(t, out, "已删除", "通过组的任务删除")
+	has(t, out, "[effective_failure]", "失败组列出缺口")
+	has(t, out, "保留 "+b+"/op", "失败组逐项报告保留")
+	if exists(filepath.Join(ta, "op")) || !exists(filepath.Join(tb, "op")) {
+		t.Fatal("跨编组应一删一留")
+	}
+}
+
+// 坏状态编组不进入删除循环：它只报错定位，另一编组的可删任务照常删除，退出非零（不能代替跨编组的一删一留用例）。
+func TestCleanBrokenTeamBesideDeletableTask(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_c"), "op_c", "pass")
+	os.WriteFile(newStore().file("dm_broken"), []byte("{not json"), 0o600)
+	out := e.mustFail("clean", "--all", "--yes")
+	has(t, out, "无法读取编组", "坏状态编组报错")
+	has(t, out, "dm_broken", "定位到坏编组")
+	has(t, out, "已删除", "可删任务照常删除")
+	if exists(filepath.Join(taskDir, "op_c")) {
+		t.Fatal("可删任务应照常删除")
+	}
+}
+
+// injectReadDir 让对 match 目录的枚举返回真实条目与注入的错误（os.ReadDir 的部分读取语义）。
+func injectReadDir(t *testing.T, match string, injected error) {
+	t.Helper()
+	prev := readDir
+	t.Cleanup(func() { readDir = prev })
+	readDir = func(name string) ([]fs.DirEntry, error) {
+		ents, err := prev(name)
+		if name == match {
+			return ents, injected
+		}
+		return ents, err
+	}
+}
+
+// 任务目录部分读取：已读条目仍列出，删除前复核再次读取失败则保留，退出非零。
+func TestCleanPartialReadTaskDirKeepsListedEntries(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_part"), "op_part", "pass")
+	injectReadDir(t, taskDir, errors.New("injected partial read"))
+	out := e.mustFail("clean", "--all", "--yes")
+	has(t, out, "无法读取编组", "任务目录部分读取错误须报告")
+	has(t, out, "op_part", "已读条目仍须列出")
+	has(t, out, "无法读取任务目录", "删除前复核读取失败须保留")
+	if !exists(filepath.Join(taskDir, "op_part")) {
+		t.Fatal("复核读取失败时不得删除")
+	}
+}
+
+// 编组目录部分读取：已读编组仍被收集并处理，报告收集失败，退出非零。
+func TestCleanPartialReadTeamsDirKeepsListedTeams(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_team"), "op_team", "pass")
+	injectReadDir(t, newStore().teamsDir(), errors.New("injected partial read"))
+	out := e.mustFail("clean", "--all", "--yes")
+	has(t, out, "无法读取编组目录", "编组目录部分读取错误须报告")
+	has(t, out, "op_team", "已读编组仍须被收集")
+}
+
+// 旧包装 list() 忽略错误但保留已读条目，checked 版本同时返回二者。
+func TestCleanPartialReadLegacyListKeepsEntries(t *testing.T) {
+	cleanEnv(t)
+	injectReadDir(t, newStore().teamsDir(), errors.New("injected partial read"))
+	if got := newStore().list(); len(got) == 0 {
+		t.Fatal("旧包装 list() 不得因读取错误丢弃已读条目")
+	}
+	ids, err := newStore().listChecked()
+	if err == nil || len(ids) == 0 {
+		t.Fatalf("listChecked 应同时返回已读条目与错误: ids=%v err=%v", ids, err)
+	}
+}
+
+// 收集失败后任何未删除的返回（非 TTY 未选择、TTY 回车取消、确认答 n）都须退出非零；无收集失败时仍退出 0。
+func TestCleanPartialReadNoDeleteExitsNonZero(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_nd"), "op_nd", "pass")
+	injectReadDir(t, taskDir, errors.New("injected partial read"))
+
+	withTTY(t, false)
+	out := e.mustFail("clean")
+	has(t, out, "未删除任何内容", "非 TTY 未选择须报告未删除")
+	withTTY(t, true)
+	if ok, out := e.runIn("\n", "clean"); ok {
+		t.Fatalf("TTY 回车取消在收集失败时须非零：\n%s", out)
+	}
+	if ok, out := e.runIn("1\nn\n", "clean"); ok {
+		t.Fatalf("TTY 答 n 在收集失败时须非零：\n%s", out)
+	}
+	withTTY(t, false)
+	if !exists(filepath.Join(taskDir, "op_nd")) {
+		t.Fatal("未确认或未选择时不得删除")
+	}
+}
+
+// 无收集失败时，同样的取消仍退出 0（对照用例）。
+func TestCleanCancelWithoutFailureExitsZero(t *testing.T) {
+	e, _ := cleanEnv(t)
+	taskDir := e.str("task_dir")
+	execTaskAt(t, filepath.Join(taskDir, "op_ok"), "op_ok", "pass")
+	withTTY(t, true)
+	if ok, out := e.runIn("\n", "clean"); !ok {
+		t.Fatalf("无收集失败的取消应退出 0：\n%s", out)
+	}
+	withTTY(t, false)
+	if !exists(filepath.Join(taskDir, "op_ok")) {
+		t.Fatal("取消不得删除")
+	}
 }

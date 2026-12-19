@@ -788,3 +788,136 @@ func TestConformanceAcceptanceScenarios(t *testing.T) {
 		})
 	}
 }
+
+// 要求缺口场景（#137 §3）：经 evalAccept 与台账路径运行 requirementGaps。
+func TestConformanceRequirementGaps(t *testing.T) {
+	var f struct {
+		GapScenarios []struct {
+			Name       string `json:"name"`
+			HadAdvisor bool   `json:"had_advisor"`
+			Rows       []struct {
+				Req      string            `json:"req"`
+				From     string            `json:"from"`
+				To       string            `json:"to"`
+				Delivery string            `json:"delivery"`
+				Fields   map[string]string `json:"fields"`
+			} `json:"rows"`
+			Bodies      map[string]string `json:"bodies"`
+			Expect      []string          `json:"expect"`
+			Forbid      []string          `json:"forbid"`
+			ExpectEmpty bool              `json:"expect_empty"`
+		} `json:"gap_scenarios"`
+	}
+	loadFixture(t, "common/acceptance.json", &f)
+	for _, sc := range f.GapScenarios {
+		t.Run(sc.Name, func(t *testing.T) {
+			sub, repo, base := acceptFixture(t)
+			fill := strings.NewReplacer("{REPO}", repo, "{BASE}", base)
+			var rows []message
+			for _, r := range sc.Rows {
+				delivery := r.Delivery
+				if delivery == "" {
+					delivery = "SENT"
+				}
+				rows = append(rows, message{Req: r.Req, From: r.From, To: r.To, Title: "t", Delivery: delivery, Fields: r.Fields})
+			}
+			for req, text := range sc.Bodies {
+				acceptBody(t, sub, req, fill.Replace(text))
+			}
+			acceptRowsFile(t, sub, rows...)
+			gaps := evalAccept(sub, "t", takeSnapshot, false).requirementGaps(strictCtx{hadAdvisor: sc.HadAdvisor})
+			has := func(want string) bool {
+				code, req, _ := strings.Cut(want, "@")
+				for _, g := range gaps {
+					if g.Code == code && (req == "" || g.Req == req) {
+						return true
+					}
+				}
+				return false
+			}
+			if sc.ExpectEmpty && len(gaps) > 0 {
+				t.Errorf("want no gaps, got %+v", gaps)
+			}
+			for _, w := range sc.Expect {
+				if !has(w) {
+					t.Errorf("missing gap %s in %+v", w, gaps)
+				}
+			}
+			for _, w := range sc.Forbid {
+				if has(w) {
+					t.Errorf("unexpected gap %s in %+v", w, gaps)
+				}
+			}
+		})
+	}
+}
+
+// 严格判定场景（#138 accept --strict）：同一样例同时断言普通报告子串、严格段子串、退出码与缺口代码。
+func TestConformanceAcceptanceStrict(t *testing.T) {
+	var f struct {
+		StrictScenarios []struct {
+			Name string `json:"name"`
+			Rows []struct {
+				Req    string            `json:"req"`
+				From   string            `json:"from"`
+				To     string            `json:"to"`
+				Fields map[string]string `json:"fields"`
+			} `json:"rows"`
+			Bodies      map[string]string `json:"bodies"`
+			StrictPass  bool              `json:"strict_pass"`
+			StrictCodes []string          `json:"strict_codes"`
+			Expect      []string          `json:"expect"`
+		} `json:"strict_scenarios"`
+	}
+	loadFixture(t, "common/acceptance.json", &f)
+	indexRe := regexp.MustCompile(`\{INDEX:(\w+):(\w+)\}`)
+	evidRe := regexp.MustCompile(`\{EVID:(\w+):([\w:]+):(\w+)\}`)
+	for _, sc := range f.StrictScenarios {
+		t.Run(sc.Name, func(t *testing.T) {
+			sub, repo, base := acceptFixture(t)
+			fill := func(s string) string {
+				s = indexRe.ReplaceAllStringFunc(s, func(m string) string {
+					g := indexRe.FindStringSubmatch(m)
+					return "```nakama-acceptance\n" + indexLine(g[1], g[2], repo, base) + "\n```\n"
+				})
+				return evidRe.ReplaceAllStringFunc(s, func(m string) string {
+					g := evidRe.FindStringSubmatch(m)
+					var snap any
+					if g[2] == "local" || g[2] == "review" {
+						snap = gateSnapJSON(t, repo, base, nil)
+					}
+					return "```nakama-evidence\n" + evidenceLineResult(t, g[1], g[2], g[3], snap) + "\n```\n"
+				})
+			}
+			var rows []message
+			for _, r := range sc.Rows {
+				rows = append(rows, message{Req: r.Req, From: r.From, To: r.To, Title: "t", Delivery: "SENT", Fields: r.Fields})
+			}
+			for req, text := range sc.Bodies {
+				acceptBody(t, sub, req, fill(text))
+			}
+			acceptRowsFile(t, sub, rows...)
+			ordinary := runAcceptOut(t, sub, takeSnapshot)
+			var buf bytes.Buffer
+			a := &app{stdout: &buf, stderr: &buf}
+			exitErr := a.runAcceptStrict(sub, "t", takeSnapshot, strictCtx{})
+			out := buf.String()
+			if !strings.HasPrefix(out, ordinary) {
+				t.Errorf("strict output must begin with the ordinary report:\n%s", out)
+			}
+			if (exitErr == nil) != sc.StrictPass {
+				t.Errorf("strict exit: got err=%v, want pass=%v\n%s", exitErr, sc.StrictPass, out)
+			}
+			for _, code := range sc.StrictCodes {
+				if !strings.Contains(out, "["+code+"]") {
+					t.Errorf("missing gap code %s in:\n%s", code, out)
+				}
+			}
+			for _, want := range sc.Expect {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
+			}
+		})
+	}
+}

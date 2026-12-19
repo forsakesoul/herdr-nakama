@@ -159,7 +159,12 @@ func (a *app) selectHost() error {
 
 // forEachRuntime 对每个在场运行时的状态目录各执行一次 fn，期间 a.st / a.rt 指向该运行时，结束后恢复。
 // NAKAMA_RUNTIME 已设置时只遍历所选运行时；非法取值直接报错。不带 --team 的 status 与 clean 用它列出各运行时的编组。
-func (a *app) forEachRuntime(fn func() error) error {
+func (a *app) forEachRuntime(fn func() error) error { return a.eachRuntime(false, fn) }
+
+// forEachRuntimeStrict 与 forEachRuntime 相同，但非 Herdr 运行时的枚举错误不被跳过（交给回调报告）。
+func (a *app) forEachRuntimeStrict(fn func() error) error { return a.eachRuntime(true, fn) }
+
+func (a *app) eachRuntime(strict bool, fn func() error) error {
 	st, rt, done, h := a.st, a.rt, a.callerDone, a.callerH
 	defer func() { a.st, a.rt, a.callerDone, a.callerH = st, rt, done, h }()
 	order := runtimeNames
@@ -173,7 +178,8 @@ func (a *app) forEachRuntime(fn func() error) error {
 	for _, name := range order {
 		a.st = st
 		// 空的非 Herdr store 不必构造宿主，也不应影响 Herdr-only 用户的输出。
-		if name != "herdr" && len(st.sub(name).list()) == 0 {
+		// 非严格遍历：空的非 Herdr store 不构造宿主；严格路径不预枚举，直接交给回调做一次 checked 枚举。
+		if name != "herdr" && !strict && len(st.sub(name).list()) == 0 {
 			continue
 		}
 		a.useRuntime(name)

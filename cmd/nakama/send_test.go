@@ -1191,3 +1191,22 @@ func TestResumeControlRefusedWhileEventUndelivered(t *testing.T) {
 	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", req, "--set", "resumes="+stop, "--set", "resume_req="+resume)...)
 	has(t, e.mustRun("status", "--team", id), "open=0", "W1 的 DONE 之后结清")
 }
+
+// 声明消息（无 reply、无 status）不进入 open 计数（#137 §2：声明不产生 WAITING）。
+func TestDeclarationMessageIsNotOpen(t *testing.T) {
+	e, id, _ := sendSetup(t, false)
+	send := func(title, body string, extra ...string) {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "body.md")
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.mustRun(append([]string{"send", "--team", id, "--from", "O1", "--task", "op", "--to", "W1", "--title", title, "--file", file}, extra...)...)
+	}
+	open := func() string {
+		out := e.mustRun("status", "--team", id)
+		return out[strings.Index(out, "  task op:"):]
+	}
+	send("声明：a", "```nakama-declaration\n{\"kind\":\"ruling\",\"handoff\":\"op/O1-000\",\"id\":\"gate\",\"reason\":\"裁决\"}\n```\n")
+	has(t, open(), "open=0", "声明消息不计入未答复请求")
+}

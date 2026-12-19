@@ -71,6 +71,8 @@ nakama project init . ../portal
 
 命令输出各仓可编辑的 `projects/<标识>/context.md` 的绝对路径和双向关联表 `projects/relations.json`。标识来自本地 Git 公共目录，同一仓库的 worktree 共享约束，独立克隆分别登记。再次登记保留人工补充的正文和已有关系，并更新所传仓库的工作树路径。既有的 `projects.<仓名>.context_file` 也会加载。
 
+新建的 `context.md` 含「长期约定」「已否决方案」两个空节，供确认后的跨任务约定与已否决方案使用；已有文件不会被改写。确认后的条目由用户，或另获写权限的执行者，在编组外编辑该绝对路径应用；新建编组生效。
+
 首次在尚未登记的 Git 仓库建组时，选择界面和 `up` 会显示生成命令，可以先退出登记，也可直接建组。默认只加载入口仓。跨仓任务在选择界面确认列出的关联仓，或用 `nakama up --related` 加载直接关联的仓库。入口仓使用当前 worktree，关联仓使用登记的 worktree。
 
 在角色 pane 运行 `nakama rules --team <id>` 可核对工作树、规则来源和正文。已登记的项目在建组时将选定的上下文写入状态目录 `project-contexts/` 下的组专属文件（0600），随编组记录保留。修改或删除全局上下文、重新登记仓库，只影响之后新建的组。各目标工作树内另外引用的 `AGENTS.md` 仍按项目规则读取。
@@ -165,7 +167,7 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 - **用途**：成员之间的每条消息在这里各是一个文件。`nakama send` 首次使用时创建 `<task_id>/` 子目录，把每条消息写成 `<成员键>-<序号>.md`（如 `O1-000.md`、`W1-003.md`），开头是消息头和关联字段，其后是完整正文；另有 `ledger.jsonl` 记录每一次投递尝试；新版本写入的投递行带 `wait_ms`（投递前等待收件人状态的毫秒数，不含 prompt 本身）；升级前的历史行没有该字段。消息文件写入后不再修改。中途加入或替换的角色从这里读取最新交接。见“成员间消息”和[共享协议](../prompts/zh/protocol.md)。
 - **目录丢失**：记录的任务目录被删除后，`status` 显示 `task_dir=<路径> missing`（路径存在但不是真实目录则为 `not_dir`）并 WARN，`send` 报错说明台账与正文无法恢复。路径缺失时 `init` 会重建空目录（含 `.gitignore`），之后用新的 `task_id` 继续，旧 req 不可补读；被符号链接或文件占位时只报告、不动它。任何活跃编组的任务目录都不要直接 `rm`，只用 `clean`。
 - **不自动清理**：任务完成不等于删除授权。Owner 交付时报告一次目录路径；只有你明确说可以删除，它才执行提示词里给出的清理命令。
-- **自己清理**：管理菜单的 `c`，或 `nakama clean`。不带选择参数时列出所有任务目录（文件数、大小、最后修改时间），在终端里输入编号选择并确认；`--team <id> --task <task_id>` 或 `--all` 直接选择，非交互环境需加 `--yes`。
+- **自己清理**：管理菜单的 `c`，或 `nakama clean`。不带选择参数时列出所有任务目录（文件数、大小、最后修改时间），在终端里输入编号选择并确认；`--team <id> --task <task_id>` 或 `--all` 直接选择，非交互环境需加 `--yes`。删除前，每个任务都会按 `accept --strict` 的同一严格规则重新核对（ACC-38）：有缺口的任务保留、列出缺口并退出非零。旧任务例外（ACC-38）：只有同时满足以下条件时，输出 WARN 后按原行为清理，并且会实际删除：编组没有规则快照且 `RulesSHA256` 为空，或已校验快照的 Owner 规则不含 `--strict`；所有真实执行交接都无索引块；台账可读且无坏行；缺口只有 `no_index` 或 `handoff_without_block`。新编组、快照不可读或台账有坏行一律不豁免。核对与删除之间不是原子的：在最后一次台账比较与删除之间写入的内容不会被检出。`--force` 先输出缺口再删除，并同时跳过成员空闲检查；强制删除不代表验收通过，也不替代确认、加锁与目录安全检查。升级说明：默认 `clean` 现在拒删未通过核对的任务，只加 `--yes` 的脚本可能失败。需要清理时，先运行 `accept --strict`，逐项补录交接或补派审查，再重新 `clean`；仅在接受未验证工作被删除风险时使用 `--force`。
 - **防误删**：只删除状态里记录的任务目录下的直接子目录，不跟随符号链接；该编组的 Worker 或 Advisor（含已停用实例）处于 working/blocked，或状态查不到时，默认拒绝，加 `--force` 才删。请求是否结清由 Owner 按协议判断，插件无法得知。
 - **旧组**：本版本之前创建的编组没有任务目录，仍按正文内联的方式通信。
 
@@ -200,15 +202,16 @@ printf '%s\n' '任务正文' | nakama up --roles ow --handoff -
 
 ## 验收视图
 
-`nakama accept --team <id> --task <task_id>` 只读。它把交接包正文中的 `nakama-acceptance` 索引块与各已送达回报中的 `nakama-evidence` 证据块对齐，逐项报告结果（`pass`、`fail`、`not_run`、`blocked` 或缺证据）与有效性（`match`、`stale`、`unknown` 或 `external`）。输出从不包含 ACCEPTED，末行固定为“最终裁决由 Owner 作出”；无索引时只输出“本任务未启用验收索引”一行。只要成功生成视图（包括 fail、blocked、unknown 与索引不完整），退出码都是 0。
+`nakama accept --team <id> --task <task_id>` 只读。未启用索引时，普通报告只输出“本任务未启用验收索引”一行。启用索引时，普通报告逐组列出结果与汇总，以“最终裁决由 Owner 作出”收尾。两种情况下，`--strict` 都会在普通报告后追加严格检查结果：仅当没有剩余缺口时退出 0（缺口代码如 `effective_failure`、`no_valid_pass`、`request_open`、`waiver_unconfirmed` 等，见 `spec/v1/08-acceptance.md` ACC-37），否则退出非 0，并给出每项补救建议。它把交接包正文中的 `nakama-acceptance` 索引块与各已送达回报中的 `nakama-evidence` 证据块对齐，逐项报告结果（`pass`、`fail`、`not_run`、`blocked` 或缺证据）与有效性（`match`、`stale`、`unknown` 或 `external`）。输出从不包含 ACCEPTED。普通模式下，只要成功生成视图（包括 fail、blocked、unknown 与索引不完整），退出码都是 0；只有 `--strict` 在有缺口时非零。
 
 - 索引行（交接包中的 JSON Lines）：`{"id":"gate","required":true,"via":"local|ci|browser|manual|review","scope":{"repo":"<工作树根绝对路径>","base":"<rev>","paths":["cmd/nakama"]|"*"},"ref":"<条款>"}`。行格式错误、`id` 重复或块未闭合会以 `file:line` 报告并使索引标为不完整；其余可读项照常判定。
 - 证据行（回报中的 JSON Lines）：`{"id":"gate","result":"pass","check":"go test ./...","env":"local","artifact":"<路径>","artifact_sha256":"<hex>","snapshot":<nakama snapshot 原样输出>}`。`env` 为 `local`、`ci:<run>`、`browser[:x]`、`manual[:x]` 或 `review[:x]`，`via` 为冒号前的部分。本地证据不能填补 browser 项。
-- 只有针对 Owner→Worker 合格交接（异步、带 `handoff`、已送达）的回报才计入；发给 Advisor 的交接即使带索引块也不生效；预热请求与无 `handoff` 的请求不提供索引，也不能填入。编组中没有 Advisor 时，review 项保持缺证据，由 Owner 裁决。Advisor 证据只填 `via=review` 的项，且审查请求须用 `--set reviews=<req>` 指明所审执行。换块后，旧块下的证据转入历史。
+- 只有针对 Owner→Worker 合格交接（异步、带 `handoff`、已送达）的回报才计入；发给 Advisor 的交接即使带索引块也不生效；预热请求与无 `handoff` 的请求不提供索引，也不能填入。编组中没有 Advisor 时，review 项在普通报告中保持缺证据，由 Owner 裁决。普通报告只列出缺证据，不改变退出码；加 `--strict` 才把这些缺口追加为失败项，并允许合格的 reviewer=owner 自审满足相应项（见 ACC-37）。Advisor 证据只填 `via=review` 的项，且审查请求须用 `--set reviews=<req>` 指明所审执行。换块后，旧块下的证据转入历史。
 - `local` 与 `review` 项只有在当前代码仍与记录快照一致（同一仓库、base、范围、`patch_sha256` 与 untracked 哈希）时才为 `match`；`ci`、`browser`、`manual` 项为 `external`，快照仍一致时附注“代码未变”。视图计算期间代码发生变化，所有快照相关项改为 `unknown`。
 - 正文超过 64 KiB 消息上限的回报无法发出，因此其证据缺失（显示为缺证据），实现不会截断快照。
 
 该命令不写台账与任务目录，不执行 `check` 命令，也不投递消息。同一任务目录重复运行结果一致。规则见 `spec/v1/08-acceptance.md`。
+索引块可选带 `reviewer`（`advisor|owner`，仅 `review` 项，缺省 `advisor`）与 `waiver`（`A|B|no-code`，仅 `review` 项，且须带非空白的 `waiver_reason`）。交接正文可带内联的 `nakama-declaration` 块，只接受 `change`；声明消息是 Owner 发给 Worker、不带 `handoff`/`reply`/`status` 的普通消息。`accept` 的输出与退出码不变；要求谱系缺口（如无索引块、未声明的必需项变更 `undeclared_change`）由 `accept --strict` 报告；规则见 `spec/v1/08-acceptance.md` 的 ACC-26 起条款。对无块的旧执行交接补录，用 `--set backfills=<旧 req>` 发新交接。
 
 ## 解散编组
 

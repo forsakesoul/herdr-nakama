@@ -109,7 +109,7 @@ const usageText = `nakama — Herdr 原生编组插件（Owner / Worker / Adviso
   nakama add --team <id> [--role worker|advisor] [--engine E]          # 中途加入 Worker 或 Advisor
   nakama drop --team <id> [--role worker|advisor] [--instance N]       # 移除 Worker 或 Advisor
   nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]  # 替换角色实例（旧 pane 保留）
-  nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录
+  nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]  # 列出 / 清理任务目录（删除前严格验收；--force 先报缺口再删并跳过空闲检查，仍确认、加锁、查真实目录、复核台账；强制删除不代表验收通过）
   nakama snapshot --repo <路径> --base <rev> (--paths p1,p2 | --all)        # 只读：输出代码快照指纹（JSON 一行）
   nakama accept --team <id> --task <task_id>                                 # 只读：按交接包索引与回报证据逐项报告有效性（最终裁决由 Owner 作出）
   nakama send --team <id> --task <task_id> --to <成员键> --title <标题> --file <正文文件> [...]  # 成员间投递消息（由各角色调用，见 send --help）

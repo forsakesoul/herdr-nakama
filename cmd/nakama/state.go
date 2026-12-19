@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -450,7 +452,19 @@ func mkdirSecure(d string) error {
 }
 
 func (s store) list() []string {
-	ents, _ := os.ReadDir(s.teamsDir())
+	ids, _ := s.listChecked()
+	return ids
+}
+
+// readDir 是目录枚举入口；仅测试用它注入部分读取错误。
+var readDir = os.ReadDir
+
+// listChecked 返回已读到的编组，并连同目录读取的实际错误（不存在除外）一起返回：os.ReadDir 可能同时给出部分条目与错误。
+func (s store) listChecked() ([]string, error) {
+	ents, err := readDir(s.teamsDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
 	var ids []string
 	for _, e := range ents {
 		if n := e.Name(); e.Type().IsRegular() && strings.HasSuffix(n, ".json") && !strings.Contains(n, ".tmp.") {
@@ -458,7 +472,7 @@ func (s store) list() []string {
 		}
 	}
 	sort.Strings(ids)
-	return ids
+	return ids, err
 }
 
 // 按 anchor pane 找已有编组（宽松读取：损坏文件跳过，由后续 load 报错）。

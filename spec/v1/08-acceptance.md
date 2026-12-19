@@ -18,6 +18,7 @@
 - **ACC-4** 索引块（写在交接包正文中，围栏标记 `nakama-acceptance`）。每行：
   `{"id":"<项>","required":true|false,"via":"local|ci|browser|manual|review","scope":{"repo":"<工作树根绝对路径>","base":"<rev>","paths":["<路径>",…]|"*"},"ref":"<交接条款>"}`
   - `id`、`required`、`via`、`scope.repo`、`scope.base`、`scope.paths` 必填；`paths` 为非空字符串数组或字符串 `"*"`。`scope.paths` 按集合比较，重复路径不影响结果。
+  - `reviewer` 与 `waiver`（`waiver_reason` 必须非空）仅 `via=review` 可带：`reviewer` 取 `advisor|owner`，缺省 `advisor`；`waiver` 取 `A|B|no-code`。其他 via 带这些字段、取值非法或带 `waiver` 缺 `waiver_reason` 均为索引行错误。旧任务不带这些字段，解析结果不变。
   - 任一行无法解析、缺必填、取值非法、`id` 重复，或块未闭合（到正文末尾没有结束 ```）：该行或该块记为错误，逐条输出 `<消息文件>:<行号> <原因>`，整个索引标为「不完整」。其余可读项照常判定。
 - **ACC-5** 证据块（写在回报正文中，围栏标记 `nakama-evidence`）。每行：
   `{"id":"<项>","result":"pass|fail|not_run|blocked","check":"<命令或入口>","env":"local|ci:<run>|browser[:x]|manual[:x]|review[:x]","artifact":"<路径>","artifact_sha256":"<hex>","snapshot":<快照 JSON 原样>}`
@@ -75,6 +76,60 @@
 - **ACC-23** 全任务的「未归属证据」段与「错误行」段（台账归属错误、证据块错误、正文无法读取）各输出一次。末行固定为「最终裁决由 Owner 作出」（ACC-20 的例外除外）。任何情况下都不输出 ACCEPTED。
 - **ACC-24** 退出码：成功生成视图（包括 fail、blocked、unknown、不完整）为 0；参数错误或编组、任务寻址失败为非零。
 - **ACC-25** 只读：不写台账与任务目录，不执行索引中的 check，不投递，不改 index。同一任务目录重复运行结果一致。
+
+## 声明与要求谱系 `[impl]`
+
+本节只定义 `requirementGaps`（#137）的判定；它不改变普通 `nakama accept` 的输出与退出码。严格判定（`--strict`）见 ACC-37。
+
+- **ACC-26** 声明块（围栏标记 `nakama-declaration`）每行为 JSON 对象，`kind`、`handoff`、`id`、`reason` 必填，`reason` 与依据类字段按去空白后判空。`kind` 取 `self_review|waiver|external|ruling|change`：`self_review` 的 `result` 为 `pass|fail` 且须带可解码的 `snapshot`；`waiver` 的 `result` 为 `pass` 且须带快照；`external` 的 `result` 为 `pass` 且须带 `evidence`；`ruling` 只记录；`change` 须带 `auth` 与 `target`（交接内联时可省略，缺省为所在交接）。解析失败或字段不合法为声明错误，计入 `declaration_malformed` 缺口。
+- **ACC-27** 两种来源通道：（a）声明消息，同任务台账中已送达（`SENT`）、`From` 为 Owner、`To` 为 Worker、无 `handoff`、无 `reply`、无 `status` 的消息；（b）合格交接（ACC-8）正文内联，仅接受 `change`。其余位置的声明块忽略，并记为「声明位置无效」错误行（不计缺口，普通输出不显示）。声明消息不计入 open，不产生 WAITING。
+- **ACC-28** 每条声明在 view 中标记 `valid`、`history` 或 `invalid`（附原因），只有 `valid` 参与判定：
+  - 收件人必须是有合格交接的 Worker 组；`handoff` 必须是该组的合格交接，且不是控制消息；
+  - 声明消息、`handoff`、`target`、`evidence` 均须存活（`cancels`/`replaces`/`invalidates` 不命中，正文引用的 req 亦查 dead）；
+  - `external` 的 `evidence` 须是已送达回报，且其生效行早于声明；
+  - 非 `change` 的声明，若 `handoff` 不在当前真实执行谱系（不是该组最后一个带块的真实执行交接的生效来源），标记 `history`，原因「旧索引」，不报错、不生效；
+  - `change` 绑定早期来源，不受当前谱系限制。
+  `self_review`、`waiver`、`external`、`ruling` 的有效性只做分类；证据有效性判定属于 #138。
+- **ACC-29** 真实执行交接是 ACC-8 合格交接中不带 `execution_request` 与 `resumes` 字段的消息。每条真实执行交接逐一检查：正文不可读 → `body_unreadable`；无块且未被补录 → `handoff_without_block`；块内无有效项 → `empty_block`；索引有错误行 → `index_incomplete`。
+- **ACC-30** 补录：同组、之后生效、带块的真实执行交接，头字段 `backfills=<req>[,<req>…]` 可补录同组更早的无块真实执行交接。补录目标须是同组更早、无块、可读的执行交接，补录方须带块；否则 `backfill_invalid`。补录只解除 `handoff_without_block`，不追认旧回报的 pass（ACC-10 仍成立）。
+- **ACC-31** 要求谱系只跟踪必需项，按 id 逐项比较 P（当前要求）与 H（本交接的同 id 项）。以下为**变更**：H 中该项缺失或非必需；`via` 不同；`scope.repo` 或 `scope.base` 不同；路径集合未覆盖 P 的路径；新增或改变 `waiver` 档别；`reviewer` 由 `advisor` 改为 `owner`（任何编组）。变更须有绑定 `(handoff=P 的来源交接, id, target=H)` 的 `valid` 的 `change` 声明；一条获准的声明批准该项在 H 上的**整套新要求**，包括 `reviewer` 的改变。每条声明只对其绑定的那一次变更生效。
+  - 获准：要求更新为 H 的要求（被删除则移出谱系）；
+  - 未获准：要求保留 P，并把该项记为**待决**，记录首次未获准的交接；之后仍不同于原要求的交接，待决继续保留，不重复报告；
+  - 之后某交接恢复为与原要求同等或更强，移除待决，并把要求更新为该交接的要求；
+  - 所有真实执行交接处理完后，输出仍在待决中的项，每项报告 `undeclared_change`，`Req` 为首次未获准的交接。
+  不同项的待决互相独立。
+- **ACC-32** `reviewer=owner` 的首次出现：必需 review 项首次以 `owner` 出现（没有既有要求），且编组曾有 Advisor（在册，或已停用实例中有 advisor）时，须有绑定 `(handoff=X, id, target=X)` 的 `valid` 的 `change` 声明，X 为该交接，否则 `reviewer_owner_unauthorized`。编组从未有 Advisor 时首次 `owner` 合法。已有 `advisor` 要求改为 `owner` 不属于首次出现，适用 ACC-31 的变更规则。移除 Advisor 不自动改变任何要求。
+- **ACC-33** 合并审查一致性：取各组的真实执行的索引来源（ACC-29 的最后一个带块的真实执行交接，不受控制消息影响）。同一 `scope.repo` 下，若两个及以上 Worker 组含必需 review 项，则须共享至少一个必需 review id，该 id 在各组的 `repo`、`base`、`paths` 完全一致，且 `paths` 为 `"*"` 或覆盖这些组在该 repo 下全部索引项路径的并集；否则 `merged_review_scope`（`Group` 为 repo）。
+- **ACC-34** 无索引：存在真实执行交接，但所有组的真实执行来源都没有索引块，记 `no_index`。台账存在但读取失败记 `ledger_unreadable`；台账不存在视为空任务，不记缺口。
+- **ACC-35** 控制消息（带 `execution_request` 或 `resumes`）携带索引块记 `control_block`（fail-closed）。普通 ACC-9 输出不变；严格判定（`no_index`、谱系、`merged_review_scope`）只使用真实执行交接的来源，控制块不能抹掉这些缺口。
+- **ACC-36** 缺口代码（稳定英文标识）：`ledger_unreadable`、`no_index`、`control_block`、`handoff_without_block`、`empty_block`、`index_incomplete`、`body_unreadable`、`backfill_invalid`、`undeclared_change`、`reviewer_owner_unauthorized`、`merged_review_scope`、`declaration_malformed`。缺口是只读判定结果，不构成 ACCEPTED，也不替代 Owner 的裁决。
+
+## 严格判定 `--strict` `[impl]`
+
+- **ACC-37** `nakama accept --team <id> --task <task_id> --strict` 只读，ACC-24 不变：先输出完整普通报告（末行不变），再输出严格段。严格段以 `严格检查：满足` 或 `严格检查：未满足（N 项）` 开头，随后逐条 `[<code>] <组> <req> <id>：<说明>；补救：<建议>`，并输出信息行（如 `Owner 自审（非独立审查）`）。满足退出 0，有缺口退出非 0；任何情况不输出 ACCEPTED。判定规则：
+  1. 全部 `requirementGaps`（ACC-26..36）；
+  2. 存在无法核对的记录（`v.errs` 非空）→ `record_errors`（fail-closed）；
+  3. ACC-19 判定期间代码变化 → `moved_during_check`，快照相关项不放行；
+  4. 台账可读且无缺口、无真实执行交接 → 严格通过，信息行注明「无执行交接」；台账不可读或只有坏行时不输出通过断言；
+  5. 对每个 Worker 组当前真实执行交接（execCur）中的必需项：`waiver` 项需 valid 的 `waiver` 声明且快照匹配，否则 `waiver_unconfirmed`；local 与 Advisor 审查项以有效性为 match 的候选判定，任一非 pass 结论 → `effective_failure`（与到达顺序无关，较晚的 pass 不覆盖），否则需至少一条 match 的 pass，否则 `no_valid_pass`；审查项的 pass 还须来自 `reviews` 覆盖全部相关执行请求的审查，不能拼接局部 pass，否则 `merged_review_partial`；Owner 审查项先完整执行 Advisor 判定：得到 `effective_failure` 直接透传（带失败 req），不再尝试自审；否则，编组当前在册有 Advisor 时 → `owner_self_review_with_advisor`；仅有已停用 Advisor（或从未有）时，可用 valid 且快照匹配的 `self_review`（fail → `effective_failure`，pass 计入信息行）；ci/browser/manual 项须当前候选为 external 有效 pass 且有绑定其回报 req 的 valid `external` 声明，否则 `external_unconfirmed` 或 `no_valid_pass`，所有 external 候选中的非 pass 结论 → `effective_failure`；
+  6. 当前谱系中的执行交接，以及引用其 `reviews` 的 Owner→Advisor 审查请求，`replyState` 为 WAITING/PAUSED/BLOCKED → `request_open`；已被替代、取消或失效（cancels/replaces/invalidates）的请求不计；
+  7. 已答复（REPLIED）、未失效的审查请求，若其答复没有为所引用组真实执行中的任一必需 review 项归属候选 → `review_no_valid_answer`。“归属”只看候选是否来自该请求的答复，不看快照是否放行（快照放行由规则 5 的 advisorCheck 负责）；可选项与已失效旧候选不计；
+  8. 每个缺口附补救建议。
+  严格判定只读，不改台账与任务目录，不执行 check，不投递。未跟踪且被忽略的文件不在指纹内；内容一致时 HEAD 变化不单独判失效（沿用 ACC-19 不比较 head）。
+
+## 清理复用严格判定 `[impl]`
+
+- **ACC-38** `nakama clean` 删除任务目录前，对每个选中任务重新执行 ACC-37 的严格判定（`evalAccept(..., true).strictGaps`），不复用先前结果，也不跨任务复用。
+  1. 判定前记录台账字节的 sha256（缺失记为 `missing`）。两种模式都在删除前再比一次台账（普通模式先经成员空闲复核，再比较；`--force` 跳过空闲复核），变化则保留，报「检查期间台账变化」。末次比较到删除之间仍可能有写入，此为非原子限制。
+  2. 有缺口且无 `--force`：逐条输出缺口，保留该任务，退出非零，继续下一任务。
+  3. 有缺口且 `--force`：先逐条 WARN 输出缺口，再删除；输出注明「强制删除不代表验收通过」。`--force` 同时跳过已有的成员空闲检查。
+  4. 无 `--force` 时删除前再调用一次成员空闲检查，不使用编组级缓存结果。
+  5. 旧任务例外（只豁免无索引）：台账可读、无错误行，缺口代码全部属于 `no_index`、`handoff_without_block`，所有真实执行交接都无索引块，且编组规则快照可读且不含 `--strict`（旧编组：无快照且 `rules_sha256` 为空，或 `owner` 规则不含 `--strict`）时，仅输出 WARN 并按原行为清理。快照损坏、台账坏行、新编组漏索引一律保留。
+  6. 编组锁失败、状态读取失败或成员忙碌时，逐任务输出「未清理」，不把 `t == nil` 当作允许删除。
+  7. 结果逐任务输出（已删除 / 已强制删除 / 保留 / 未清理）；任何保留或失败退出非零。收集阶段的编组状态读取失败、任务目录读取失败（非不存在）计入失败：即使其余任务成功或零行，也不得以「没有可清理的任务目录」退出 0；显式 `--task` 指定的任务不存在，报「任务目录不存在」并退出非零（包括唯一任务已删后再次点名）。目录不真实或删除失败时逐项输出「未清理 <编组>/<任务>：<原因>」。
+  8. `down` 不改，仍只尝试删除空目录。
+
+  清理检查不替代授权：程序不拦截聊天或外部 Git 命令，不授予提交、推送、部署或删除权限。
 
 ## 不做的事
 

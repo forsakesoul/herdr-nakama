@@ -938,3 +938,652 @@ func mixedDeadReviewCase(t *testing.T, v1, v2 string) string {
 	}
 	return out
 }
+
+// ---- requirementGaps（#137 §3：要求谱系、声明与缺口）----
+
+type gapEnv struct {
+	t               *testing.T
+	sub, repo, base string
+}
+
+func newGapEnv(t *testing.T) *gapEnv {
+	sub, repo, base := acceptFixture(t)
+	return &gapEnv{t: t, sub: sub, repo: repo, base: base}
+}
+
+// item 生成一行索引；extra 为追加的字段（以逗号开头），paths 为 JSON 值（"*" 或数组）。
+func (e *gapEnv) item(id string, required bool, via, paths, extra string) string {
+	return fmt.Sprintf(`{"id":%q,"required":%t,"via":%q,"scope":{"repo":%q,"base":%q,"paths":%s}%s}`, id, required, via, e.repo, e.base, paths, extra)
+}
+
+func blockOf(lines ...string) string {
+	return "```nakama-acceptance\n" + strings.Join(lines, "\n") + "\n```\n"
+}
+
+func declOf(lines ...string) string {
+	return "```nakama-declaration\n" + strings.Join(lines, "\n") + "\n```\n"
+}
+
+// channelDecl 是声明消息（Owner→Worker、无 handoff/reply/status、已送达）的台账行；正文由调用方写入。
+func channelDecl(req, to string) message {
+	return message{Req: req, From: "O1", To: to, Title: "声明", Delivery: "SENT", File: req}
+}
+
+func (e *gapEnv) run(rows []message, bodies map[string]string, ctx strictCtx) []acceptGap {
+	e.t.Helper()
+	acceptRowsFile(e.t, e.sub, rows...)
+	for req, text := range bodies {
+		acceptBody(e.t, e.sub, req, text)
+	}
+	return evalAccept(e.sub, "t", takeSnapshot, false).requirementGaps(ctx)
+}
+
+func wantGap(t *testing.T, gs []acceptGap, code, req string) {
+	t.Helper()
+	for _, g := range gs {
+		if g.Code == code && (req == "" || g.Req == req) {
+			return
+		}
+	}
+	t.Errorf("want gap %s@%s, got %+v", code, req, gs)
+}
+
+func noGapAt(t *testing.T, gs []acceptGap, code, req string) {
+	t.Helper()
+	for _, g := range gs {
+		if g.Code == code && (req == "" || g.Req == req) {
+			t.Errorf("unexpected gap %s@%s: %+v", code, g.Req, g)
+		}
+	}
+}
+
+func TestGapNoIndexAndMissingBlock(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1")}, map[string]string{"t/O1-001": "no block"}, strictCtx{})
+	wantGap(t, gs, "no_index", "")
+	wantGap(t, gs, "handoff_without_block", "t/O1-001")
+}
+
+func TestGapSecondWorkerMissingIndex(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W2", "h1"),
+	}, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, "")),
+		"t/O1-002": "no block",
+	}, strictCtx{})
+	wantGap(t, gs, "handoff_without_block", "t/O1-002")
+	noGapAt(t, gs, "no_index", "")
+}
+
+func TestGapAddedThenRemovedNeedsDeclaration(t *testing.T) {
+	e := newGapEnv(t)
+	gate := e.item("gate", true, "local", `"*"`, "")
+	ui := e.item("ui", true, "local", `"*"`, "")
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+		handoffRow("t/O1-004", "W1", "h1"),
+	}
+	bodies := map[string]string{
+		"t/O1-001": blockOf(gate),
+		"t/O1-002": blockOf(gate, ui),
+		"t/O1-003": blockOf(gate),
+		"t/O1-004": blockOf(gate),
+	}
+	gs := e.run(rows, bodies, strictCtx{})
+	// 待决项只报首次未获准的交接；之后仍缩小不再重复报。
+	wantGap(t, gs, "undeclared_change", "t/O1-003")
+	noGapAt(t, gs, "undeclared_change", "t/O1-004")
+
+	// 绑定 (t/O1-002, ui, t/O1-003) 的声明获准该次删除，待决项消失。
+	rows = append(rows, channelDecl("t/O1-005", "W1"))
+	bodies["t/O1-005"] = declOf(`{"kind":"change","handoff":"t/O1-002","id":"ui","target":"t/O1-003","reason":"收窄","auth":"owner"}`)
+	gs = e.run(rows, bodies, strictCtx{})
+	noGapAt(t, gs, "undeclared_change", "")
+}
+
+func TestGapDowngradeResentStillGap(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+	}, strictCtx{})
+	wantGap(t, gs, "undeclared_change", "t/O1-002")
+	noGapAt(t, gs, "undeclared_change", "t/O1-003")
+}
+
+// 未获准缩小后，之后恢复为原要求（同等）时待决项移除。
+func TestGapPendingRestoredByEqualRequirement(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+	}, strictCtx{})
+	noGapAt(t, gs, "undeclared_change", "")
+}
+
+// 两项独立：一项恢复，另一项仍待决，待决项各自报首次未获准的交接。
+func TestGapPendingIsPerItem(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, ""), e.item("ui", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, ""), e.item("ui", true, "local", `["a","b"]`, "")),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `["a","b"]`, ""), e.item("ui", true, "local", `["a"]`, "")),
+	}, strictCtx{})
+	wantGapID(t, gs, "undeclared_change", "t/O1-003", "ui")
+	for _, g := range gs {
+		if g.ID == "gate" {
+			t.Errorf("gate restored at O1-003, got gap %+v", g)
+		}
+	}
+}
+
+func wantGapID(t *testing.T, gs []acceptGap, code, req, id string) {
+	t.Helper()
+	for _, g := range gs {
+		if g.Code == code && g.Req == req && g.ID == id {
+			return
+		}
+	}
+	t.Errorf("want gap %s@%s id=%s, got %+v", code, req, id, gs)
+}
+
+func TestGapInlineChangeBindsOnlyItsTransition(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, "")) +
+			declOf(`{"kind":"change","handoff":"t/O1-001","id":"gate","reason":"收窄","auth":"owner"}`),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `["c"]`, "")),
+	}, strictCtx{})
+	noGapAt(t, gs, "undeclared_change", "t/O1-002")
+	// 同一声明不能解除第二次变更。
+	wantGap(t, gs, "undeclared_change", "t/O1-003")
+}
+
+func TestGapBaseChangeAndNewWaiverNeedDeclaration(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, ""), e.item("rev", true, "review", `"*"`, "")),
+		"t/O1-002": blockOf(strings.Replace(e.item("gate", true, "local", `"*"`, ""), e.base, "deadbeef", 1), e.item("rev", true, "review", `"*"`, "")),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `"*"`, ""),
+			e.item("rev", true, "review", `"*"`, `,"waiver":"A","waiver_reason":"临时豁免"`)),
+	}, strictCtx{})
+	// gate 在 O1-003 恢复为原 base，待决移除；rev 新增 waiver 未获准。
+	wantGapID(t, gs, "undeclared_change", "t/O1-003", "rev")
+	for _, g := range gs {
+		if g.ID == "gate" {
+			t.Errorf("gate restored at O1-003, got gap %+v", g)
+		}
+	}
+}
+
+func TestGapAdvisorToOwnerReviewer(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+	}
+	bodies := map[string]string{
+		"t/O1-001": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"advisor"`)),
+		"t/O1-002": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"owner"`)),
+	}
+	// advisor→owner 在任何编组都是变更，无论是否曾有 Advisor。
+	for _, ctx := range []strictCtx{{hadAdvisor: true}, {}} {
+		wantGap(t, e.run(rows, bodies, ctx), "undeclared_change", "t/O1-002")
+	}
+
+	// 绑定 (源交接, id, 目标交接) 的声明获准整套新要求。
+	rows = append(rows, channelDecl("t/O1-003", "W1"))
+	bodies["t/O1-003"] = declOf(`{"kind":"change","handoff":"t/O1-001","id":"rev","target":"t/O1-002","reason":"改为 owner 自审","auth":"owner"}`)
+	for _, ctx := range []strictCtx{{hadAdvisor: true}, {}} {
+		noGapAt(t, e.run(rows, bodies, ctx), "undeclared_change", "")
+	}
+}
+
+// 首次以 owner 出现的必需项：编组曾有 Advisor 时须绑定 (X, id, X)，否则合法。
+func TestGapFirstOwnerReviewerNeedsSelfDeclaration(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{handoffRow("t/O1-001", "W1", "h1")}
+	bodies := map[string]string{"t/O1-001": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"owner"`))}
+	wantGap(t, e.run(rows, bodies, strictCtx{hadAdvisor: true}), "reviewer_owner_unauthorized", "t/O1-001")
+	noGapAt(t, e.run(rows, bodies, strictCtx{}), "reviewer_owner_unauthorized", "")
+
+	rows = append(rows, channelDecl("t/O1-002", "W1"))
+	bodies["t/O1-002"] = declOf(`{"kind":"change","handoff":"t/O1-001","id":"rev","target":"t/O1-001","reason":"无 Advisor 历史的首次 owner","auth":"owner"}`)
+	noGapAt(t, e.run(rows, bodies, strictCtx{hadAdvisor: true}), "reviewer_owner_unauthorized", "")
+}
+
+// 未获准的 advisor→owner 不改变 R：下一轮回到 advisor 要求时缺口消失。
+func TestGapUnapprovedOwnerKeepsAdvisorRequirement(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"advisor"`)),
+		"t/O1-002": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"owner"`)),
+		"t/O1-003": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"advisor"`)),
+	}, strictCtx{})
+	noGapAt(t, gs, "undeclared_change", "")
+}
+
+// 单条声明覆盖同一次变更的整套新要求（base 与 reviewer 同时变化）。
+func TestGapOneDeclarationApprovesWholeRequirement(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+	}
+	bodies := map[string]string{
+		"t/O1-001": blockOf(e.item("rev", true, "review", `"*"`, `,"reviewer":"advisor"`)),
+		"t/O1-002": blockOf(strings.Replace(e.item("rev", true, "review", `"*"`, `,"reviewer":"owner"`), e.base, "deadbeef", 1)),
+	}
+	rows = append(rows, channelDecl("t/O1-003", "W1"))
+	bodies["t/O1-003"] = declOf(`{"kind":"change","handoff":"t/O1-001","id":"rev","target":"t/O1-002","reason":"base 与 owner 同改","auth":"owner"}`)
+	noGapAt(t, e.run(rows, bodies, strictCtx{hadAdvisor: true}), "undeclared_change", "")
+}
+
+func TestGapBackfill(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W2", "h1"),
+		handoffRow("t/O1-004", "W1", "h1"),
+	}
+	bodies := map[string]string{
+		"t/O1-001": "旧交接，无块",
+		"t/O1-002": blockOf(e.item("gate", true, "local", `"*"`, "")),
+		"t/O1-003": blockOf(e.item("gate", true, "local", `"*"`, "")),
+		"t/O1-004": "无块",
+	}
+	rows[1].Fields["backfills"] = "t/O1-001"
+	rows[2].Fields["backfills"] = "t/O1-001" // 错组
+	gs := e.run(rows, bodies, strictCtx{})
+	noGapAt(t, gs, "handoff_without_block", "t/O1-001")
+	wantGap(t, gs, "backfill_invalid", "t/O1-003")
+	wantGap(t, gs, "handoff_without_block", "t/O1-004")
+
+}
+
+// 补录更晚的交接无效：同组真实存在的较晚无块交接 O1-003 不得被 O1-002 补录。
+func TestGapBackfillLaterHandoffIsInvalid(t *testing.T) {
+	e := newGapEnv(t)
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W1", "h1"),
+	}
+	rows[1].Fields["backfills"] = "t/O1-003"
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": "无块",
+		"t/O1-002": blockOf(e.item("gate", true, "local", `"*"`, "")),
+		"t/O1-003": "无块",
+	}, strictCtx{})
+	wantGap(t, gs, "backfill_invalid", "t/O1-002")
+	wantGap(t, gs, "handoff_without_block", "t/O1-003")
+}
+
+// 声明消息自身被取消：其变更不获准，降级仍阻断。
+func TestGapCancelledChangeDeclarationStillBlocks(t *testing.T) {
+	e := newGapEnv(t)
+	cancel := message{Req: "t/O1-004", From: "O1", To: "W1", Title: "取消", Delivery: "SENT", File: "t/O1-004",
+		Fields: map[string]string{"cancels": "t/O1-003"}}
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		channelDecl("t/O1-003", "W1"),
+		cancel,
+	}
+	gs := e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+		"t/O1-003": declOf(`{"kind":"change","handoff":"t/O1-001","id":"gate","target":"t/O1-002","reason":"收窄","auth":"owner"}`),
+	}, strictCtx{})
+	wantGap(t, gs, "undeclared_change", "t/O1-002")
+}
+
+// external 的 evidence：无对应同步请求的 SYNC 行无效；实际同步答复有效。
+func TestDeclExternalEvidenceSyncRules(t *testing.T) {
+	e := newGapEnv(t)
+	snap := gateSnapJSON(t, e.repo, e.base, nil)
+	ev := "```nakama-evidence\n" + evidenceLine(t, "gate", "local", snap) + "\n```\n"
+	ext := declOf(`{"kind":"external","handoff":"t/O1-001","id":"gate","result":"pass","evidence":"t/W1-000","reason":"外部确认"}`)
+	handoff := handoffRow("t/O1-001", "W1", "h1")
+	syncReq := message{Req: "t/O1-002", From: "O1", To: "W1", Title: "同步", Delivery: "SENT", File: "t/O1-002",
+		Fields: map[string]string{"reply": "sync"}}
+	noReq := func(req, status string) message {
+		return message{Req: req, From: "W1", To: "O1", Title: "答复", Delivery: "SYNC", File: req,
+			Fields: map[string]string{"status": status, "responds_to": "t/O1-001"}}
+	}
+	cases := []struct {
+		name  string
+		rows  []message
+		valid bool
+	}{
+		{"sync without matching sync request", []message{handoff, noReq("t/W1-000", "DONE"), channelDecl("t/O1-003", "W1")}, false},
+		{"real sync answer", []message{handoff, syncReq, {Req: "t/W1-000", From: "W1", To: "O1", Title: "答复", Delivery: "SYNC", File: "t/W1-000",
+			Fields: map[string]string{"status": "DONE", "responds_to": "t/O1-002"}}, channelDecl("t/O1-003", "W1")}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sub := t.TempDir()
+			bodies := map[string]string{"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, "")), "t/W1-000": ev, "t/O1-003": ext}
+			acceptRowsFile(t, sub, c.rows...)
+			for req, text := range bodies {
+				acceptBody(t, sub, req, text)
+			}
+			v := evalAccept(sub, "t", takeSnapshot, false)
+			state := ""
+			for _, d := range v.decls {
+				if d.kind == "external" {
+					state = d.state
+				}
+			}
+			if (state == "valid") != c.valid {
+				t.Errorf("external state = %q, want valid=%v (decls=%+v)", state, c.valid, v.decls)
+			}
+		})
+	}
+}
+
+// change 的来源或目标是控制交接时无效（ACC-28）。
+func TestDeclChangeRequiresRealExecutionEndpoints(t *testing.T) {
+	e := newGapEnv(t)
+	control := handoffRow("t/O1-002", "W1", "h1")
+	control.Fields["resumes"] = "t/O1-001"
+	rows := []message{handoffRow("t/O1-001", "W1", "h1"), control, handoffRow("t/O1-003", "W1", "h1"), channelDecl("t/O1-004", "W1"), channelDecl("t/O1-005", "W1")}
+	bodies := map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": "control",
+		"t/O1-003": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+		"t/O1-004": declOf(`{"kind":"change","handoff":"t/O1-002","id":"gate","target":"t/O1-003","reason":"控制来源","auth":"owner"}`),
+		"t/O1-005": declOf(`{"kind":"change","handoff":"t/O1-001","id":"gate","target":"t/O1-002","reason":"控制目标","auth":"owner"}`),
+	}
+	acceptRowsFile(t, e.sub, rows...)
+	for req, text := range bodies {
+		acceptBody(t, e.sub, req, text)
+	}
+	v := evalAccept(e.sub, "t", takeSnapshot, false)
+	for _, d := range v.decls {
+		if d.state != "invalid" {
+			t.Errorf("decl %s with control endpoint: state %q, want invalid", d.msg.Req, d.state)
+		}
+	}
+	wantGap(t, v.requirementGaps(strictCtx{}), "undeclared_change", "t/O1-003")
+}
+
+func TestGapControlMessageNeedsNoBlock(t *testing.T) {
+	e := newGapEnv(t)
+	resume := handoffRow("t/O1-002", "W1", "h1")
+	resume.Fields["resumes"] = "t/O1-001"
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1"), resume},
+		map[string]string{"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, "")), "t/O1-002": "control"}, strictCtx{})
+	noGapAt(t, gs, "handoff_without_block", "t/O1-002")
+	if len(gs) != 0 {
+		t.Errorf("want no gaps, got %+v", gs)
+	}
+}
+
+func TestGapEmptyAndIncompleteBlock(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h1")}, map[string]string{
+		"t/O1-001": "```nakama-acceptance\n```\n",
+		"t/O1-002": blockOf(e.item("gate", true, "local", `"*"`, ""), `{"id":"x"}`),
+	}, strictCtx{})
+	wantGap(t, gs, "empty_block", "t/O1-001")
+	wantGap(t, gs, "index_incomplete", "t/O1-002")
+	noGapAt(t, gs, "empty_block", "t/O1-002")
+}
+
+func TestGapForgedAndUndeliveredDeclarationsDoNotApprove(t *testing.T) {
+	e := newGapEnv(t)
+	forged := message{Req: "t/W1-001", From: "W1", To: "O1", Title: "伪造", Delivery: "SENT", File: "t/W1-001",
+		Fields: map[string]string{"status": "DONE", "responds_to": "t/O1-001", "handoff": "h1"}}
+	unsent := channelDecl("t/O1-004", "W1")
+	unsent.Delivery = "NOT_SENT"
+	claim := `{"kind":"change","handoff":"t/O1-001","id":"gate","target":"t/O1-002","reason":"伪造","auth":"owner"}`
+	gs := e.run([]message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		forged,
+		unsent,
+	}, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `["a","b"]`, "")),
+		"t/O1-002": blockOf(e.item("gate", true, "local", `["a"]`, "")),
+		"t/W1-001": declOf(claim),
+		"t/O1-004": declOf(claim),
+	}, strictCtx{})
+	wantGap(t, gs, "undeclared_change", "t/O1-002")
+}
+
+func TestGapMalformedDeclaration(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1"), channelDecl("t/O1-002", "W1")}, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, "")),
+		"t/O1-002": declOf(`{"kind":"change","handoff":"t/O1-001"`),
+	}, strictCtx{})
+	wantGap(t, gs, "declaration_malformed", "t/O1-002")
+}
+
+func TestGapMergedReviewScope(t *testing.T) {
+	e := newGapEnv(t)
+	build := func(w2paths string) []acceptGap {
+		return e.run([]message{handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h1")}, map[string]string{
+			"t/O1-001": blockOf(e.item("rev", true, "review", `["a"]`, `,"reviewer":"advisor"`)),
+			"t/O1-002": blockOf(e.item("rev", true, "review", w2paths, `,"reviewer":"advisor"`)),
+		}, strictCtx{})
+	}
+	noGapAt(t, build(`["a"]`), "merged_review_scope", "")
+	wantGap(t, build(`["a","b"]`), "merged_review_scope", "")
+}
+
+func TestGapLedgerUnreadableKeepsNormalOutput(t *testing.T) {
+	e := newGapEnv(t)
+	if err := os.Mkdir(filepath.Join(e.sub, ledgerName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantGap(t, evalAccept(e.sub, "t", takeSnapshot, false).requirementGaps(strictCtx{}), "ledger_unreadable", "")
+	if out := runAcceptOut(t, e.sub, takeSnapshot); !strings.Contains(out, "未启用验收索引") {
+		t.Errorf("normal output changed: %s", out)
+	}
+}
+
+func TestGapBodyUnreadable(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1")}, nil, strictCtx{})
+	wantGap(t, gs, "body_unreadable", "t/O1-001")
+}
+
+func TestGapReviewerAndWaiverOnlyOnReviewItems(t *testing.T) {
+	e := newGapEnv(t)
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1")}, map[string]string{
+		"t/O1-001": blockOf(e.item("gate", true, "local", `"*"`, `,"reviewer":"owner"`)),
+	}, strictCtx{})
+	wantGap(t, gs, "index_incomplete", "t/O1-001")
+}
+
+// 控制消息夹带索引块不得改变严格判定的来源：no_index 与 merged_review_scope 仍成立。
+func TestGapControlBlockDoesNotMaskStrictGaps(t *testing.T) {
+	e := newGapEnv(t)
+	resume := func(req, to string) message {
+		m := handoffRow(req, to, "h1")
+		m.Fields["resumes"] = "t/O1-001"
+		return m
+	}
+	gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1"), resume("t/O1-002", "W1")}, map[string]string{
+		"t/O1-001": "no block",
+		"t/O1-002": blockOf(e.item("gate", true, "local", `"*"`, "")),
+	}, strictCtx{})
+	wantGap(t, gs, "no_index", "")
+	wantGap(t, gs, "control_block", "t/O1-002")
+
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W2", "h1"),
+		resume("t/O1-003", "W2"),
+	}
+	gs = e.run(rows, map[string]string{
+		"t/O1-001": blockOf(e.item("rev", true, "review", `["a"]`, "")),
+		"t/O1-002": blockOf(e.item("rev", true, "review", `["a","b"]`, "")),
+		"t/O1-003": blockOf(e.item("rev", true, "review", `["a"]`, "")),
+	}, strictCtx{})
+	wantGap(t, gs, "merged_review_scope", "")
+}
+
+// 显式 null 与空白依据不得被当作缺省或合法依据。
+func TestGapNullAndBlankValuesAreRejected(t *testing.T) {
+	e := newGapEnv(t)
+	cases := map[string]string{
+		"reviewer null":       e.item("rev", true, "review", `"*"`, `,"reviewer":null`),
+		"waiver null":         e.item("rev", true, "review", `"*"`, `,"waiver":null`),
+		"waiver_reason blank": e.item("rev", true, "review", `"*"`, `,"waiver":"A","waiver_reason":"   "`),
+		"waiver_reason null":  e.item("rev", true, "review", `"*"`, `,"waiver":"A","waiver_reason":null`),
+		"reviewer on local":   e.item("gate", true, "local", `"*"`, `,"reviewer":"owner"`),
+	}
+	for _, line := range cases {
+		gs := e.run([]message{handoffRow("t/O1-001", "W1", "h1")}, map[string]string{"t/O1-001": blockOf(line)}, strictCtx{})
+		wantGap(t, gs, "index_incomplete", "t/O1-001")
+		e = newGapEnv(t)
+	}
+
+	e2 := newGapEnv(t)
+	gs := e2.run([]message{handoffRow("t/O1-001", "W1", "h1"), channelDecl("t/O1-002", "W1")}, map[string]string{
+		"t/O1-001": blockOf(e2.item("gate", true, "local", `"*"`, "")),
+		"t/O1-002": declOf(`{"kind":"change","handoff":"t/O1-001","id":"gate","target":"t/O1-001","reason":"  ","auth":"owner"}`),
+	}, strictCtx{})
+	wantGap(t, gs, "declaration_malformed", "t/O1-002")
+}
+
+// 声明分类：旧谱系 history；已取消、错组、external 时序不对 invalid；change 绑定早期来源 valid。
+func TestDeclarationClassification(t *testing.T) {
+	e := newGapEnv(t)
+	gate := blockOf(e.item("gate", true, "local", `"*"`, ""))
+	snap := string(gateSnapJSON(t, e.repo, e.base, nil))
+	cancel := message{Req: "t/O1-009", From: "O1", To: "W1", Title: "取消", Delivery: "SENT", File: "t/O1-009",
+		Fields: map[string]string{"cancels": "t/O1-005"}}
+	report := message{Req: "t/W1-000", From: "W1", To: "O1", Title: "完成", Delivery: "SENT", File: "t/W1-000",
+		Fields: map[string]string{"status": "DONE", "responds_to": "t/O1-004", "handoff": "h1"}}
+	rows := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		handoffRow("t/O1-002", "W1", "h1"),
+		handoffRow("t/O1-003", "W2", "h1"),
+		handoffRow("t/O1-004", "W1", "h1"),
+		handoffRow("t/O1-005", "W1", "h1"),
+		cancel,
+		channelDecl("t/O1-006", "W1"), // 旧谱系
+		channelDecl("t/O1-007", "W2"), // 错组
+		channelDecl("t/O1-008", "W1"), // 指向已取消交接
+		channelDecl("t/O1-010", "W1"), // change 绑定早期来源
+		channelDecl("t/O1-011", "W1"), // external：evidence 在声明之后才送达
+		report,
+	}
+	bodies := map[string]string{
+		"t/O1-001": gate, "t/O1-002": gate, "t/O1-003": gate, "t/O1-004": gate, "t/O1-005": gate,
+		"t/O1-006": declOf(`{"kind":"self_review","handoff":"t/O1-001","id":"gate","result":"pass","reason":"自审","snapshot":` + snap + `}`),
+		"t/O1-007": declOf(`{"kind":"ruling","handoff":"t/O1-001","id":"gate","reason":"裁决"}`),
+		"t/O1-008": declOf(`{"kind":"ruling","handoff":"t/O1-005","id":"gate","reason":"裁决"}`),
+		"t/O1-010": declOf(`{"kind":"change","handoff":"t/O1-001","id":"gate","target":"t/O1-004","reason":"收窄","auth":"owner"}`),
+		"t/O1-011": declOf(`{"kind":"external","handoff":"t/O1-004","id":"gate","result":"pass","evidence":"t/W1-000","reason":"外部确认"}`),
+		"t/W1-000": "report",
+	}
+	acceptRowsFile(t, e.sub, rows...)
+	for req, text := range bodies {
+		acceptBody(t, e.sub, req, text)
+	}
+	v := evalAccept(e.sub, "t", takeSnapshot, false)
+	want := map[string]string{
+		"t/O1-006": "history",
+		"t/O1-007": "invalid",
+		"t/O1-008": "invalid",
+		"t/O1-010": "valid",
+		"t/O1-011": "invalid",
+	}
+	got := map[string]string{}
+	for _, d := range v.decls {
+		got[d.msg.Req] = d.state
+	}
+	for req, state := range want {
+		if got[req] != state {
+			t.Errorf("decl %s: want %s, got %q (all: %v)", req, state, got[req], got)
+		}
+	}
+	if v.decls == nil || len(got) != len(want) {
+		t.Errorf("want %d classified declarations, got %v", len(want), got)
+	}
+}
+
+// 声明不换代：有声明与没有声明时普通输出完全相同（ACC-10 证据不转历史）。
+func TestDeclarationDoesNotChangeEvidenceLineage(t *testing.T) {
+	e := newGapEnv(t)
+	gate := blockOf(e.item("gate", true, "local", `"*"`, ""))
+	ev := "```nakama-evidence\n" + evidenceLine(t, "gate", "local", gateSnapJSON(t, e.repo, e.base, nil)) + "\n```\n"
+	base := []message{
+		handoffRow("t/O1-001", "W1", "h1"),
+		{Req: "t/W1-000", From: "W1", To: "O1", Title: "完成", Delivery: "SENT", File: "t/W1-000",
+			Fields: map[string]string{"status": "DONE", "responds_to": "t/O1-001", "handoff": "h1"}},
+	}
+	bodies := map[string]string{"t/O1-001": gate, "t/W1-000": ev}
+	acceptRowsFile(t, e.sub, base...)
+	for req, text := range bodies {
+		acceptBody(t, e.sub, req, text)
+	}
+	without := runAcceptOut(t, e.sub, takeSnapshot)
+
+	sub2 := t.TempDir()
+	withDecl := append(append([]message{}, base...), channelDecl("t/O1-002", "W1"))
+	acceptRowsFile(t, sub2, withDecl...)
+	for req, text := range bodies {
+		acceptBody(t, sub2, req, text)
+	}
+	acceptBody(t, sub2, "t/O1-002", declOf(`{"kind":"self_review","handoff":"t/O1-001","id":"gate","result":"pass","reason":"自审","snapshot":`+string(gateSnapJSON(t, e.repo, e.base, nil))+`}`))
+	if with := runAcceptOut(t, sub2, takeSnapshot); with != without {
+		t.Errorf("declaration changed accept output:\nwithout:\n%s\nwith:\n%s", without, with)
+	}
+}
+
+// 合并审查：同范围但未覆盖 local 路径并集 → 缺口；路径覆盖并集且一致 → 无缺口。
+func TestGapMergedReviewScopeUnion(t *testing.T) {
+	e := newGapEnv(t)
+	build := func(w1Rev, w2Rev string) []acceptGap {
+		return e.run([]message{handoffRow("t/O1-001", "W1", "h1"), handoffRow("t/O1-002", "W2", "h1")}, map[string]string{
+			"t/O1-001": blockOf(e.item("rev", true, "review", w1Rev, ""), e.item("gate", true, "local", `["p"]`, "")),
+			"t/O1-002": blockOf(e.item("rev", true, "review", w2Rev, "")),
+		}, strictCtx{})
+	}
+	wantGap(t, build(`["a"]`, `["a"]`), "merged_review_scope", "")
+	noGapAt(t, build(`["a","p"]`, `["a","p"]`), "merged_review_scope", "")
+}
