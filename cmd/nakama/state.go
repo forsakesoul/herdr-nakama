@@ -212,7 +212,7 @@ func keyInstance(key string) int {
 
 func (t *Team) role(key string) *Role { return t.Roles[key] }
 
-// membersStable：所有（未停用）成员都 deliverable。只用于 init 的 ready 判定。
+// membersStable：所有（未停用）成员都 deliverable。init 的 ready 判定与 add/swap 的门槛共用。
 func (t *Team) membersStable() bool {
 	for _, rn := range t.members() {
 		if !t.role(rn).deliverable() {
@@ -222,34 +222,25 @@ func (t *Team) membersStable() bool {
 	return true
 }
 
-// changeAllowed：add/swap 的 phase 门槛。initialized；或 launched 且没有 stale 成员、没有“已 init 但身份未冻结”的成员。
-// 未 init 的成员允许：add 后 init 会按序初始化它们（新组或部分 init 组都走这条路）。
+// changeAllowed：add/swap 的 phase 门槛。initialized；或 launched 且成员全部稳定；
+// 或 launched 且从未有成员 init（建组后、init 前可直接增删，不算部分初始化）。
+// 部分初始化（有人已 init、有人未 init）仍拒绝。
 func (t *Team) changeAllowed() bool {
 	if t.Phase == "initialized" {
 		return true
 	}
-	return t.Phase == "launched" && t.changeBlocker() == ""
-}
-
-// droppable：成员能否被 drop。Owner 永不可移除，唯一的 Worker 不可移除（与 cmdDrop 的限制一致）。
-func (t *Team) droppable(key string) bool {
-	switch kindOf(key) {
-	case "owner":
+	if t.Phase != "launched" {
 		return false
-	case "worker":
-		return len(t.membersOf("worker")) > 1
 	}
-	return true
-}
-
-// changeBlocker 返回 launched 组中第一个阻止变更的成员键（stale，或已 init 却缺身份）；没有则返回 ""。
-func (t *Team) changeBlocker() string {
+	if t.membersStable() {
+		return true
+	}
 	for _, rn := range t.members() {
-		if r := t.role(rn); r.Stale || (r.Inited && r.Identity == nil) {
-			return rn
+		if t.role(rn).Inited {
+			return false
 		}
 	}
-	return ""
+	return true
 }
 
 // deliverable 是投递前对成员的共同前置条件：已初始化、未 stale、身份已记录。投递与补投提示共用，避免条件分叉。

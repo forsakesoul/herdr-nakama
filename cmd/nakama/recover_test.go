@@ -142,8 +142,9 @@ func TestIdentityRetryKeepsSavedBaseline(t *testing.T) {
 	e.stateSet(func(m map[string]any) {
 		m["pending"] = map[string]any{"op_id": "1", "role": "W1", "step": "identity", "delivery": "NOT_SENT"}
 	})
-	e.rowSet(e.str("roles", "W1", "name"), e.str("roles", "W1", "pane"), e.str("roles", "W1", "launch_identity", "terminal_id"), "codex", "other-session")
-	has(t, e.mustFail("init", "--team", e.teamID()), "与启动观测不一致", "拒绝")
+	// terminal 变化仍是真漂移；仅 session 从空变为非空属于 codex/agy 的合法补全（#146）。
+	e.rowSet(e.str("roles", "W1", "name"), e.str("roles", "W1", "pane"), "term-other", "codex", "other-session")
+	has(t, e.mustFail("init", "--team", e.teamID()), "与启动观测不一致（terminal", "拒绝并列出漂移字段")
 	eq(t, e.str("roles", "W1", "launch_identity", "session"), "", "基准未被覆盖")
 }
 

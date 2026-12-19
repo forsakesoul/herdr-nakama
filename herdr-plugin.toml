@@ -1,6 +1,6 @@
 id = "forsakesoul.nakama"
 name = "Nakama"
-version = "0.2.1"
+version = "0.2.2"
 min_herdr_version = "0.9.3"
 description = "Role-based multi-agent orchestration (Owner/Worker/Advisor coding-agent teams) running on Herdr, Rex and Orca (preview); installed here as a Herdr plugin."
 platforms = ["macos"]

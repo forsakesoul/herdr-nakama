@@ -175,8 +175,8 @@ func TestTeamUpdateDeferredWhileBusy(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	n := e.count("agent", "prompt")
 	t.Setenv("FAKE_STATUS", "working")
-	out := e.mustFail("drop", "--team", id)
-	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递")
+	out := e.mustRun("drop", "--team", id)
+	has(t, out, "[TEAM_UPDATE] 未投递", "忙碌时不投递（延后，退出码为 0）")
 	has(t, out, "init --team "+id, "提示带 --team，编组外 pane 也能照抄（#104）")
 	eq(t, e.count("agent", "prompt"), n, "不向 working 角色发 prompt")
 	eq(t, e.str("roles", "A1"), "<nil>", "变更本身已落盘")
@@ -400,7 +400,7 @@ func TestPhaseIndependentOfTeamUpdate(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	t.Setenv("FAKE_WORKING_SUFFIX", "_design")
 	e.mustRun("add", "--team", id, "--engine", "cc")
-	out := e.mustFail("init", "--team", id)
+	out := e.mustRun("init", "--team", id)
 	eq(t, e.str("phase"), "initialized", "Owner 忙碌：成员稳定即 initialized")
 	eq(t, e.str("roles", "O1", "team_update_pending"), "true", "待投标记保留")
 	has(t, out, "仍有 [TEAM_UPDATE] 待投递", "READY 后提示待投")
@@ -419,99 +419,26 @@ func TestChangeGateLaunchedStability(t *testing.T) {
 	e.mustRun("init", "--team", id)
 	e.stateSet(func(m map[string]any) { m["phase"] = "launched" })
 	e.mustRun("add", "--team", id, "--engine", "cc") // launched 且全部稳定：放行
-	// stale 成员：init 也拒绝，add / swap 必须零副作用拒绝并点名该成员；drop 仍可移除它。
-	e.stateSet(func(m map[string]any) {
-		m["phase"] = "launched"
-		dig(m, "roles", "A1").(map[string]any)["stale"] = true
-	})
-	rev, splits := e.str("team_rev"), e.count("pane", "split")
-	has(t, e.mustFail("add", "--team", id, "--role", "worker", "--engine", "cc"), "stale 或身份缺失的成员 A1；先用 nakama status 核对，必要时 drop 该成员后再变更", "可 drop 的 stale 成员：add 拒绝并给出 drop 提示")
-	eq(t, e.str("phase"), "launched", "add 拒绝后仍 launched")
-	eq(t, e.str("team_rev"), rev, "add 拒绝不改 team_rev")
-	eq(t, e.count("pane", "split"), splits, "add 拒绝零 split")
-	has(t, e.mustFail("swap", "--team", id, "--role", "advisor"), "stale 或身份缺失的成员 A1；先用 nakama status 核对，必要时 drop 该成员后再变更", "可 drop 的 stale 成员：swap 拒绝并给出 drop 提示")
-	eq(t, e.str("phase"), "launched", "swap 拒绝后仍 launched")
-	eq(t, e.str("team_rev"), rev, "swap 拒绝不改 team_rev")
-	eq(t, e.count("pane", "split"), splits, "swap 拒绝零 split")
-	e.mustRun("drop", "--team", id)
-	eq(t, e.str("roles", "A1"), "<nil>", "drop 仍可移除 stale 成员")
-}
-
-// 唯一 Worker 为 stale：它不能 drop，拒绝文案不得建议 drop。
-func TestChangeRefuseStaleNonDroppable(t *testing.T) {
-	e := newEnv(t)
-	e.config("normal")
-	e.mustRun("up")
-	id := e.teamID()
-	e.mustRun("init", "--team", id)
-	e.stateSet(func(m map[string]any) {
-		m["phase"] = "launched"
-		dig(m, "roles", "W1").(map[string]any)["stale"] = true
-	})
-	has(t, e.mustFail("add", "--team", id, "--role", "advisor", "--engine", "cc"), "且它不能 drop；先用 nakama status 核对，必要时重新 up 新组", "唯一 Worker stale：拒绝且不建议 drop")
-	eq(t, e.str("phase"), "launched", "拒绝后仍 launched")
-}
-
-// #144 B1：全新 launched 组（无人 init）可直接 add；随后 init 按 initOrder（Worker、Advisor、Owner）逐个首次初始化，没有 TEAM_UPDATE，新成员无 mid-task 段。
-func TestLaunchedGroupAddThenInit(t *testing.T) {
-	e := newEnv(t)
-	e.config("normal")
-	e.mustRun("up")
-	id := e.teamID()
-	eq(t, e.str("phase"), "launched", "up 后为 launched，未 init")
-	e.mustRun("add", "--team", id, "--engine", "cc")
-	start := len(e.argvs())
-	e.mustRun("init", "--team", id)
-	eq(t, e.str("phase"), "initialized", "init 后 initialized")
-	var got []string
-	for _, v := range e.argvs()[start:] {
-		if len(v) > 3 && v[0] == "agent" && v[1] == "prompt" {
-			got = append(got, v[2])
-			eq(t, isTeamUpdate(v[3]), false, "全新组 init 不发 TEAM_UPDATE："+v[2])
-		}
-	}
-	want := []string{id + "_execute", id + "_advisor", e.str("roles", "O1", "name")}
-	eq(t, strings.Join(got, ","), strings.Join(want, ","), "按 initOrder 逐个首次初始化")
-	hasNot(t, e.lastPrompt(id+"_advisor"), "任务已在进行中加入", "新成员首次初始化不带 mid-task 段")
-}
-
-// #144 B2：部分 init 组（A1 未 init）add 后：未 init 的 A1 恰好增加一次完整初始化，已 init 的 W1 恰好增加一次 TEAM_UPDATE，新 W2 收一次初始化。
-func TestLaunchedPartialInitAdd(t *testing.T) {
-	e := newEnv(t)
-	e.config("normal")
-	e.mustRun("up", "--advisor", "cc")
-	id := e.teamID()
-	e.mustRun("init", "--team", id)
 	e.stateSet(func(m map[string]any) {
 		m["phase"] = "launched"
 		dig(m, "roles", "A1").(map[string]any)["inited"] = false
 	})
-	a1, w1 := len(e.prompts(id+"_advisor")), len(e.prompts(id+"_execute"))
-	e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
-	e.mustRun("init", "--team", id)
-	eq(t, e.str("phase"), "initialized", "init 后 initialized")
-	eq(t, len(e.prompts(id+"_advisor")), a1+1, "A1 恰好增加一次投递")
-	eq(t, isTeamUpdate(e.lastPrompt(id+"_advisor")), false, "A1 收到完整初始化而非 TEAM_UPDATE")
-	eq(t, len(e.prompts(id+"_execute")), w1+1, "W1 恰好增加一次投递")
-	eq(t, isTeamUpdate(e.lastPrompt(id+"_execute")), true, "已 init 的 W1 只收到 TEAM_UPDATE")
-	eq(t, len(e.prompts(id+"_execute2")), 1, "新 W2 收到一次初始化")
-	eq(t, isTeamUpdate(e.lastPrompt(id+"_execute2")), false, "新 W2 不收 TEAM_UPDATE")
+	has(t, e.mustFail("add", "--team", id, "--role", "worker", "--engine", "cc"), "尚未完成初始化", "有未 init 成员：add 拒绝")
+	has(t, e.mustFail("swap", "--team", id, "--role", "advisor"), "尚未完成初始化", "swap 拒绝")
+	e.mustRun("drop", "--team", id)
+	eq(t, e.str("roles", "A1"), "<nil>", "drop 仍可移除未稳定成员")
 }
 
-// [TEAM_UPDATE] 以 team_rev 行开头；初始化 prompt 的规则正文里也会出现该字样，所以只看前缀。
-func isTeamUpdate(p string) bool { return strings.HasPrefix(p, "[TEAM_UPDATE] team_rev=") }
-
-// #144 B3：up 后未 init 的 W1 直接 swap：init 之后旧 W1 的投递总数仍为 0，新实例收到一次初始化。
-func TestLaunchedSwapUninitNoOldDelivery(t *testing.T) {
+// #144：建组后、从未 init 的组可以增删成员。
+func TestChangeAllowedBeforeFirstInit(t *testing.T) {
 	e := newEnv(t)
 	e.config("normal")
 	e.mustRun("up")
 	id := e.teamID()
-	e.mustRun("swap", "--team", id, "--role", "worker")
-	e.mustRun("init", "--team", id)
-	eq(t, len(e.prompts(id+"_execute")), 0, "旧 W1 投递总数为 0")
-	eq(t, len(e.prompts(id+"_execute2")), 1, "新 W2 收到一次初始化")
-	eq(t, e.str("phase"), "initialized", "init 后 initialized")
+	eq(t, e.str("phase"), "launched", "建组后未 init")
+	e.mustRun("add", "--team", id, "--role", "worker", "--engine", "cc")
+	eq(t, e.str("phase"), "launched", "从未 init 的组仍是 launched")
+	has(t, e.mustRun("status", "--team", id), "W2", "新成员已加入")
 }
 
 // #70①：任务目录被误删。
@@ -547,6 +474,19 @@ func TestTaskDirLostRecovery(t *testing.T) {
 		t.Fatal("符号链接被改动")
 	}
 	eq(t, e.str("task_dir"), dir, "不改 TaskDir")
+}
+
+// #145：忙碌延后不报错，但身份核验失败是真失败，仍须非零退出。
+func TestTeamUpdateIdentityDriftStillFails(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up", "--advisor", "cc")
+	id := e.teamID()
+	e.mustRun("init", "--team", id)
+	e.stateSet(func(m map[string]any) {
+		dig(m, "roles", "W1", "identity").(map[string]any)["terminal_id"] = "term-drifted"
+	})
+	has(t, e.mustFail("drop", "--team", id, "--role", "advisor"), "实例身份漂移", "身份漂移仍报错并非零退出")
 }
 
 func TestTeamUpdateHintUnknownPointsToResolve(t *testing.T) {
