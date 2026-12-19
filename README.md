@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 Nakama is role-based multi-agent orchestration for AI coding teams: one Owner designs and accepts the work, 1–4 Workers implement it, and 0–4 optional Advisors review it independently. Nakama is not a terminal or a runtime; it runs these teams inside supported runtimes. [Herdr](https://herdr.dev) is the supported native runtime: Nakama creates the team, initializes it, adds or removes members mid-task, and brings the same team back after a computer or Herdr restart. [Rex](https://www.superlogical.com/rex) is supported with the same full workflow; see [Running on Rex](#running-on-rex). [Orca](https://orca.dev) support is a preview for Codex and Claude Code members only; see [Running on Orca (preview)](#running-on-orca-preview).
 
-https://github.com/user-attachments/assets/64d9b3f6-485d-41e1-955a-0e5274f3b736
+https://github.com/user-attachments/assets/bc844c03-a698-421f-832f-380a46a49d62
 
-▶ 109-second usage video · [中文版](https://github.com/user-attachments/assets/26ac1f9d-c64e-41b6-8dfe-3fcbc062c2aa) · [Project page](https://forsakesoul.github.io/nakama/)
+▶ 121-second usage video · [中文版](https://github.com/user-attachments/assets/544a21dd-4909-4f8d-86e6-9d06c26cc2ed) · [Project page](https://forsakesoul.github.io/nakama/)
 
 ## Nakama at a glance
 
@@ -154,7 +154,7 @@ Details and refusal conditions: [Running on Orca in the reference](docs/referenc
 
 ## Task records
 
-Each team has a `.nakama/<team id>/` directory inside the project that holds handoffs, reports and review conclusions; it is kept out of Git by default. Nothing is deleted when a task finishes: the Owner cleans up only after you say so, or you can do it yourself with `c` in the management menu or `nakama clean`. Members exchange messages through `nakama send`, which numbers each message, stores its body here and records delivery in a ledger; `nakama status` lists requests still waiting for an answer and messages that were not delivered.
+Each team has a `.nakama/<team id>/` directory inside the project that holds handoffs, reports and review conclusions; it is kept out of Git by default. Nothing is deleted when a task finishes: the Owner cleans up only after you say so, or you can do it yourself with `c` in the management menu or `nakama clean`. Before delivery the Owner must pass `nakama accept --team <id> --task <task_id> --strict`, which checks the acceptance checklist in the handoff against each report's evidence. Evidence covers only the code snapshot it was taken from, so a code change within that scope or a missing required review is listed as a gap with a remedy. `clean` repeats the same check before deleting and keeps a task with gaps; the one exception is a legacy team without an index that meets the conditions in the reference, which is deleted with a warning and no `--force`. `--force` deletes any task with gaps, and that does not mean acceptance passed. See [Task directory and cleanup](docs/reference.md#task-directory-and-cleanup). Members exchange messages through `nakama send`, which numbers each message, stores its body here and records delivery in a ledger; `nakama status` lists requests still waiting for an answer and messages that were not delivered.
 
 ## Configuration
 
@@ -182,6 +182,7 @@ nakama rebind --team <id> [--preflight | --discard-pending] [--confirm-session <
 nakama add --team <id> [--role worker|advisor] [--engine E]
 nakama drop --team <id> [--role worker|advisor] [--instance N]
 nakama swap --team <id> --role worker|advisor [--instance N] [--engine E]
+nakama accept --team <id> --task <task_id> [--strict]
 nakama clean [--team <id>] [--task <task_id>]... [--all] [--yes] [--force]
 nakama send --team <id> --task <task_id> --to <member key> --title <title> --file <body file> [...]
 nakama rules --team <id> [--from <member key>] [--section <key>[,<key>] | --initial]   # re-read this role's rules (read-only; after compaction or session recovery); --section reads only the listed on-demand sections

@@ -405,6 +405,9 @@ func fakeHerdr(args []string) {
 				b, _ := os.ReadFile(path) // 用例可在运行中改写这个文件来模拟对话框消失；缺失或为空时用默认屏
 				screen = string(b)
 			}
+			if first := os.Getenv("FAKE_COMPOSER_FIRST"); first != "" && counter(log+".composerreads") == 1 {
+				screen = first // 只有第一次读屏返回瞬时草稿，之后读到的是空输入框（模拟启动期刷新）
+			}
 			if screen != "" {
 				fmt.Println(screen)
 				break
