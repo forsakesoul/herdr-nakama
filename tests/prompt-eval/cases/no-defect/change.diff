@@ -1,0 +1,12 @@
+--- a/limit.go
++++ b/limit.go
+@@ -1,7 +1,8 @@
+ // Bump 把计数加一；超过上限时拒绝。
+ func Bump(count, limit int) (int, error) {
+-	if count >= limit {
++	if count >= limit { // 与上限相等即拒绝
+ 		return count, ErrLimit
+ 	}
++	// 计数从 0 起算。
+ 	return count + 1, nil
+ }
