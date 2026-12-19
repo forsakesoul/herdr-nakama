@@ -311,9 +311,13 @@ func (a *app) cmdDrop(args []string) error {
 		return err
 	}
 	a.outf(L("编组 %s 已变更（team_rev=%d）。\n"), t.TeamID, t.TeamRev)
-	// deferred 仅表示对端忙，WARN 已给出补投命令，退出码保持成功。
-	if _, failed := a.deliverTeamUpdates(t); failed {
+	// deferred 仅表示对端忙，WARN 已给出补投命令，退出码保持成功；可等待的忙态另由后台进程补投。
+	deferred, failed := a.deliverTeamUpdates(t)
+	if failed {
 		return errExit
+	}
+	if deferred && a.spawnTeamUpdateRetry(t) {
+		a.warnf("%s", L("[TEAM_UPDATE] 已在后台等待成员空闲后补投（最长 30m），结果见 status。"))
 	}
 	return nil
 }

@@ -70,7 +70,7 @@ hook_screen_ok() {
 trust() {
     acted=0
     for p in 2 3; do
-        v=$(member $p)
+        v=$(member $p | tr '\r\n' '  ' | tr -s ' ')
         # Codex's hook review box comes after folder trust and has its own flag: otherwise the
         # folder flag would hide it. Option 2 (Trust all and continue) is "down enter".
         case $v in

@@ -11,8 +11,9 @@ import sys
 run = sys.argv[1]
 repo = os.path.join(run, "repo")
 # A Rex run (start.sh ... rex) keeps its team under runtimes/rex/ and its records in .nakama-rex/.
-rex = os.path.exists(os.path.join(run, "rex.sock"))
-team = os.path.basename(glob.glob(os.path.join(run, "state/runtimes/rex/teams/*.json" if rex else "state/teams/*.json"))[0])[:-5]
+rex_teams = glob.glob(os.path.join(run, "state/runtimes/rex/teams/*.json"))
+rex = bool(rex_teams)
+team = os.path.basename((rex_teams if rex else glob.glob(os.path.join(run, "state/teams/*.json"))).pop(0))[:-5]
 taskdir = ".nakama-rex" if rex else ".nakama"
 sh = lambda *a: subprocess.run(a, cwd=repo, capture_output=True, text=True)
 

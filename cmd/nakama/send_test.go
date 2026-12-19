@@ -909,16 +909,20 @@ func TestStatusResumedReportUsesConsumedControl(t *testing.T) {
 	report := func(from, status, control, stopped string) {
 		send(from, "O1", "--responds-to", req, "--status", status, "--set", "resume_req="+control, "--set", "resumes="+stopped)
 	}
-	report("W1", "DONE", "op/O1-999", stop)
-	report("W1", "DONE", resume, "op/W1-999")
+	// 显式填错的恢复字段直接拒绝，不写消息；来源不是原收件人的回报只留台账证据，不结清原请求。
+	failSend := func(args ...string) string {
+		return e.mustFail(append([]string{"send", "--team", id, "--from", "W1", "--to", "O1", "--task", "op", "--file", body, "--title", "test"}, args...)...)
+	}
+	has(t, failSend("--responds-to", req, "--status", "DONE", "--set", "resume_req=op/O1-999", "--set", "resumes="+stop), "恢复字段不一致", "错误控制被拒绝")
+	has(t, failSend("--responds-to", req, "--status", "DONE", "--set", "resume_req="+resume, "--set", "resumes=op/W1-999"), "恢复字段不一致", "错误关联被拒绝")
+	send("A1", "O1", "--responds-to", req, "--status", "DONE")
 	report("A1", "DONE", resume, stop)
-	send("W1", "O1", "--responds-to", req, "--status", "DONE")
-	has(t, view(), "WAITING  "+req, "错误来源、缺失或错误关联都不能结清原请求")
+	has(t, view(), "WAITING  "+req, "错误来源不能结清原请求")
 	report("W1", "BLOCKED", resume, stop)
 	has(t, view(), "BLOCKED  "+req, "正确关联的再次停点")
 	report("W1", "DONE", resume, stop)
 	has(t, view(), "BLOCKED  "+req, "旧控制不能越过新停点")
-	nextStop := "op/W1-004"
+	nextStop := "op/W1-001"
 	send("O1", "W1", "--reply", "async", "--set", "execution_request="+req, "--set", "resumes="+nextStop)
 	report("W1", "DONE", "op/O1-002", nextStop)
 	has(t, view(), "open=0", "当前控制及停点均匹配后结清")
@@ -1209,4 +1213,52 @@ func TestDeclarationMessageIsNotOpen(t *testing.T) {
 	}
 	send("声明：a", "```nakama-declaration\n{\"kind\":\"ruling\",\"handoff\":\"op/O1-000\",\"id\":\"gate\",\"reason\":\"裁决\"}\n```\n")
 	has(t, open(), "open=0", "声明消息不计入未答复请求")
+}
+
+// #151：恢复后的回报漏带 resume_req/resumes 时由 send 补齐；显式填错则拒绝且不写消息；无恢复时不补。
+func TestResumeFieldsAutoFilled(t *testing.T) {
+	e := newEnv(t)
+	e.config("normal")
+	e.mustRun("up")
+	id, body := e.teamID(), e.ctx
+	e.mustRun("init", "--team", id)
+	send := func(from, to string, flags ...string) []string {
+		return append([]string{"send", "--team", id, "--from", from, "--to", to, "--task", "op", "--file", body, "--title", "test"}, flags...)
+	}
+	view := func() string { return e.mustRun("status", "--team", id) }
+
+	// (a) 首个停点后的恢复，DONE 漏带字段：补齐并结单。
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", "op/O1-000")...)
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "execution_request=op/O1-000", "--set", "resumes=op/W1-000")...)
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", "op/O1-000")...)
+	has(t, view(), "open=0", "漏带字段的 DONE 被补齐并结单")
+
+	// (b) 第二个停点 BLOCKED 漏带字段：补齐后下一条恢复控制能命中，回报仍可结单。
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", "op/O1-002")...)
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "execution_request=op/O1-002", "--set", "resumes=op/W1-002")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", "op/O1-002")...)
+	has(t, view(), "BLOCKED  op/O1-002", "漏带字段的 BLOCKED 被补齐并记为停点")
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "execution_request=op/O1-002", "--set", "resumes=op/W1-003")...)
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", "op/O1-002")...)
+	has(t, view(), "open=0", "补齐后的停点可由下一条恢复控制结单")
+
+	// (c) 显式填成别的控制：报错、不写消息。
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "BLOCKED", "--responds-to", "op/O1-005")...)
+	e.mustRun(send("O1", "W1", "--reply", "async", "--set", "execution_request=op/O1-005", "--set", "resumes=op/W1-005")...)
+	before := view()
+	has(t, e.mustFail(send("W1", "O1", "--status", "DONE", "--responds-to", "op/O1-005", "--set", "resume_req=op/O1-999")...), "恢复字段不一致", "显式填错被拒绝")
+	eq(t, view(), before, "拒绝时不写台账行")
+
+	// (d) 无恢复在途的回报不补字段。
+	e.mustRun(send("O1", "W1", "--reply", "async")...)
+	e.mustRun(send("W1", "O1", "--status", "DONE", "--responds-to", "op/O1-007")...)
+	ledger, err := os.ReadFile(filepath.Join(e.str("task_dir"), "op", "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(ledger)), "\n")
+	hasNot(t, lines[len(lines)-1], "resume_req", "无恢复时不补 resume_req")
 }
